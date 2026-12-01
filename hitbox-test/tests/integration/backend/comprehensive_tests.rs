@@ -1,3 +1,4 @@
+use hitbox_backend::format::{MessagePackFormat, PostcardFormat};
 use hitbox_backend::{Backend, CacheBackend};
 use hitbox_configuration::backend::{
     BackendConfig, Compression, FeOxDb, KeyFormat, KeySerialization, Moka, Redis, ValueFormat,
@@ -8,8 +9,8 @@ use hitbox_moka::MokaBackend;
 use hitbox_redis::RedisBackend;
 use hitbox_test::backend::{
     run_backend_tests, test_bitcode_key_bincode_value, test_bitcode_key_json_value,
-    test_compression_is_used, test_postcard_value, test_url_encoded_key_bincode_value,
-    test_url_encoded_key_json_value,
+    test_compression_is_used, test_url_encoded_key_bincode_value, test_url_encoded_key_json_value,
+    test_value_format,
 };
 use std::sync::LazyLock;
 use testcontainers::{ContainerAsync, runners::AsyncRunner};
@@ -25,6 +26,7 @@ static TEST_CONFIGS: LazyLock<Vec<(KeySerialization, ValueSerialization, Compres
             ValueSerialization::Json,
             ValueSerialization::Bincode,
             ValueSerialization::Postcard,
+            ValueSerialization::MessagePack,
         ];
 
         for key_format in &key_formats {
@@ -83,7 +85,10 @@ async fn run_comprehensive_backend_tests<B>(
         (KeySerialization::Bitcode, ValueSerialization::Bincode) => {
             test_bitcode_key_bincode_value(backend).await
         }
-        (_, ValueSerialization::Postcard) => test_postcard_value(backend).await,
+        (_, ValueSerialization::Postcard) => test_value_format(backend, &PostcardFormat).await,
+        (_, ValueSerialization::MessagePack) => {
+            test_value_format(backend, &MessagePackFormat).await
+        }
         #[cfg(feature = "rkyv_format")]
         (KeySerialization::UrlEncoded, ValueSerialization::Rkyv) => {
             // Rkyv with UrlEncoded keys - basic tests already cover this

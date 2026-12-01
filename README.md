@@ -586,21 +586,54 @@ For comparison: localhost Redis adds ~150 µs, same-datacenter Redis adds ~20 ms
 
 ### Which Serialization Format Should I Choose?
 
-| Choose | When | Read (5KB) | Write (5KB) |
-|--------|------|------------|-------------|
-| **Bincode** | Default choice, balanced performance | 1.8 µs | 4.9 µs |
-| **Rkyv** | Read-heavy, large payloads | 1.1 µs | 4.9 µs |
-| **RON** | Debugging, human-readable | 3.0 µs | 3.9 µs |
+| Choose | When |
+|--------|------|
+| **MessagePack** | Your cached types use `#[serde(flatten)]`, `#[serde(untagged)]`, tagged enums, `skip_serializing_if` or dynamic values such as `serde_json::Value`, or their fields change between deployments. |
+| **Postcard** | You control the cached types and care about throughput or memory footprint: HTTP responses, stable structs. |
+| **Rkyv** | Reads dominate, you can derive the archive traits on every cached type, and you measured a benefit. |
+| **RON** | You want to inspect cache entries while debugging. |
+| **JSON** | You need JSON interoperability or existing tooling. |
 
-**Performance at scale (1MB payload):**
+What each choice costs:
 
-| Format | Read | Write | Notes |
-|--------|------|-------|-------|
-| Rkyv | 166 µs | 301 µs | Zero-copy deserialization shines |
-| Bincode | 197 µs | 215 µs | Fastest writes |
-| RON | 308 µs | 2.21 ms | Human-readable, good for debugging |
+- **MessagePack** writes struct fields by name. Every serde feature works, and a reader accepts values written before a field was added with `#[serde(default)]`, reordered or removed. Field names make structs larger and slower to read than Postcard; HTTP responses are not affected.
+- **Postcard** stores fields by position and no types. Types that use `flatten`, `untagged`, internally or adjacently tagged enums, `skip_serializing_if` or `serde_json::Value` fail at runtime, not at compile time. When two fields of the same type swap places, old entries decode into the wrong fields without an error.
+- **Rkyv** is a crate-wide feature (`rkyv_format`): once it is on, every cached type in the build needs the rkyv derives. Hitbox validates the bytes and builds an owned value on each read, so it is read-optimized, not zero-copy.
+- **RON** can't read back some combinations of serde attributes that it writes, and has no `u128`.
+- **JSON** stores byte strings, such as HTTP bodies, as arrays of numbers.
 
-*Note: JSON format is also supported but ~300x slower on reads — not recommended for production. Use RON instead if you need human-readable cache values for debugging.*
+Bincode is still available, but bincode 2 is unmaintained ([RUSTSEC-2025-0141](https://rustsec.org/advisories/RUSTSEC-2025-0141)).
+
+**Latency by input**, one `Backend::get` (read) or `Backend::set` (write) on Moka, median of 100 samples:
+
+| Input | | Postcard | MessagePack | Rkyv | Bincode | RON | JSON |
+|-------|-|----------|-------------|------|---------|-----|------|
+| HTTP response, 10 KB body | read | 644 ns | 686 ns | 617 ns | 731 ns | 3.16 µs | 330 µs |
+| | write | 1.08 µs | 1.11 µs | 1.18 µs | 1.08 µs | 26 µs | 26 µs |
+| HTTP response, 1 MB body | read | 33.2 µs | 33 µs | 33.2 µs | 40.3 µs | 122 µs | 34 ms |
+| | write | 35.4 µs | 35.7 µs | 71.3 µs | 35.7 µs | 2.94 ms | 2.68 ms |
+| 100 flat records | read | 21.3 µs | 29.4 µs | 17.9 µs | 21.9 µs | 225 µs | 117 µs |
+| | write | 16.2 µs | 17.9 µs | 16.4 µs | 16.4 µs | 77.4 µs | 38 µs |
+| 100 nested orders | read | 48.7 µs | 91.5 µs | 42.2 µs | 53.5 µs | 814 µs | 416 µs |
+| | write | 43.2 µs | 50.7 µs | 41.5 µs | 43.5 µs | 248 µs | 125 µs |
+| 10,000 numeric points | read | 29.7 µs | 44.2 µs | 2.74 µs | 26.1 µs | 3.17 ms | 762 µs |
+| | write | 52.2 µs | 41.8 µs | 7.1 µs | 30.1 µs | 886 µs | 320 µs |
+| 100 events with `flatten`, `untagged`, `Value` | read | — | 92.7 µs | — | — | — | 239 µs |
+| | write | — | 57.1 µs | — | — | — | 81 µs |
+
+**Stored size** of the same inputs, in bytes:
+
+| Input | Postcard | MessagePack | Rkyv | Bincode | RON | JSON |
+|-------|----------|-------------|------|---------|-----|------|
+| HTTP response, 10 KB body | 10,314 | 10,317 | 10,364 | 10,315 | 10,375 | 41,103 |
+| 100 flat records | 6,776 | 12,235 | 10,808 | 7,276 | 14,730 | 16,032 |
+| 100 nested orders | 14,621 | 44,230 | 35,208 | 15,596 | 52,754 | 57,881 |
+| 10,000 numeric points | 140,004 | 180,025 | 160,016 | 170,006 | 325,723 | 325,727 |
+| 100 events | — | 13,716 | — | — | — | 19,232 |
+
+MessagePack stays within 10% of Postcard on reads and 3% on writes for HTTP responses, byte blobs and string maps, at the same size. On structs it reads 1.1–2× slower and takes 1.3–3× the space; both grow with nesting, because every nested struct repeats its field names. With a size-bounded cache, larger entries also mean fewer entries.
+
+These numbers come from `hitbox-test/benches/backend_format.rs` on an AMD Ryzen AI Max+ PRO 395 with Rust 1.100, pinned to one core. The Rkyv column is a separate build with `rkyv_format`. See [Running Benchmarks](#running-benchmarks) to reproduce them.
 
 ### Should I Use Backend Composition (L1/L2)?
 
@@ -640,7 +673,25 @@ cargo bench -p hitbox-test --features rkyv_format
 cargo bench -p hitbox-test --bench load_test --features rkyv_format -- --duration 10 --connections 50 --sleep 50
 ```
 
+To reproduce the serialization format tables, run the format benchmark twice on an idle machine and build the tables from the saved baselines. Inputs are generated in code with no randomness, and `Cargo.lock` pins the dependencies:
+
+```bash
+# Each run is pinned to one core (BENCH_CORE, default 2) and takes about 50 minutes.
+# On Linux it refuses to start on battery, without the performance governor or under load.
+hitbox-test/benches/scripts/format-bench.sh r1
+hitbox-test/benches/scripts/format-bench.sh rkyv-r1 rkyv
+hitbox-test/benches/scripts/format-bench.sh r2
+hitbox-test/benches/scripts/format-bench.sh rkyv-r2 rkyv
+
+# Median times, MessagePack ratios, the difference between the two runs, stored sizes
+hitbox-test/benches/scripts/format-table.py r1 r2 --rkyv rkyv-r1 rkyv-r2
+```
+
+Compare formats only within one machine and one pair of runs. In the published run, Postcard, MessagePack and Bincode rows differed by at most 2.5% between the two runs.
+
 ### Benchmark Environment
+
+The serialization format tables name their own environment. The other numbers come from:
 
 | Component | Details |
 |-----------|---------|
