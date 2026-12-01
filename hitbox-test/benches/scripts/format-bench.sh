@@ -7,7 +7,8 @@
 #
 # The run is pinned to one core (BENCH_CORE, default 2). On Linux the script refuses to
 # start on battery, without the `performance` governor or with a 1-minute load above 1.5;
-# set BENCH_FORCE=1 to run anyway. Logs go to <target>/format-bench/<label>.log, with one
+# set BENCH_FORCE=1 to run anyway. Logs go to <target>/format-bench/<label>.log: the
+# commit, toolchain, CPU and format crate versions, then one
 # `size <group>/<format>/<input>: <bytes>` line per stored value.
 #
 # Run it twice with different labels and compare with format-table.py: rows whose two
@@ -57,6 +58,10 @@ command -v taskset >/dev/null && PIN=(taskset -c "$CORE")
     echo "commit: $(git rev-parse HEAD)$(git diff --quiet || echo ' (modified)')"
     echo "rustc: $(rustc --version)"
     echo "cpu: $(grep -m1 'model name' /proc/cpuinfo 2>/dev/null | cut -d: -f2- || uname -m)"
+    # Cargo.lock isn't committed, so record the versions this run resolved
+    echo "crates: $(awk '/^name = /{n=$3} /^version = /{gsub(/"/,"",n); gsub(/"/,"",$3);
+        if (n ~ /^(postcard|rmp-serde|bincode|serde_json|ron|rkyv|serde|moka)$/) printf "%s %s, ", n, $3}' \
+        "$ROOT/Cargo.lock")"
     echo "core: $CORE, started $(date -u +%FT%TZ)"
 } | tee "$OUT/$LABEL.log"
 "${PIN[@]}" cargo bench -p hitbox-test "${FEATURES[@]}" --bench backend_format -- \

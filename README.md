@@ -633,7 +633,7 @@ Bincode is still available, but bincode 2 is unmaintained ([RUSTSEC-2025-0141](h
 
 MessagePack stays within 10% of Postcard on reads and 3% on writes for HTTP responses, byte blobs and string maps, at the same size. On structs it reads 1.1–2× slower and takes 1.3–3× the space; both grow with nesting, because every nested struct repeats its field names. With a size-bounded cache, larger entries also mean fewer entries.
 
-These numbers come from `hitbox-test/benches/backend_format.rs` on an AMD Ryzen AI Max+ PRO 395 with Rust 1.100, pinned to one core. The Rkyv column is a separate build with `rkyv_format`. See [Running Benchmarks](#running-benchmarks) to reproduce them.
+These numbers come from `hitbox-test/benches/backend_format.rs` on an AMD Ryzen AI Max+ PRO 395 with Rust 1.100, pinned to one core, with postcard 1.2.0, rmp-serde 1.3.1, bincode 2.0.1, rkyv 0.8.18, ron 0.12.3 and serde_json 1.0.154. The Rkyv column is a separate build with `rkyv_format`. See [Running Benchmarks](#running-benchmarks) to reproduce them.
 
 ### Should I Use Backend Composition (L1/L2)?
 
@@ -673,7 +673,7 @@ cargo bench -p hitbox-test --features rkyv_format
 cargo bench -p hitbox-test --bench load_test --features rkyv_format -- --duration 10 --connections 50 --sleep 50
 ```
 
-To reproduce the serialization format tables, run the format benchmark twice on an idle machine and build the tables from the saved baselines. Inputs are generated in code with no randomness, and `Cargo.lock` pins the dependencies:
+To reproduce the serialization format tables, run the format benchmark twice on an idle machine and build the tables from the saved baselines. Inputs are generated in code with no randomness. The repository has no `Cargo.lock`, so each run's log records the commit, toolchain and format crate versions it used:
 
 ```bash
 # Each run is pinned to one core (BENCH_CORE, default 2) and takes about 50 minutes.
