@@ -565,16 +565,15 @@ fn bench_key(key_num: u64) -> CacheKey {
     CacheKey::from_str("bench", &format!("key-{}", key_num))
 }
 
-async fn write_one<R, B>(backend: &B, value: &R::Cached, key_num: u64)
+async fn write_one<R, B>(backend: &B, value: &CacheValue<R::Cached>, key_num: u64)
 where
     R: CacheableResponse,
-    R::Cached: Cacheable + Clone,
+    R::Cached: Cacheable,
     B: Backend + CacheBackend,
 {
-    let value = CacheValue::new(value.clone(), None, None);
     let mut ctx = CacheContext::default().boxed();
     backend
-        .set::<R>(&bench_key(key_num), &value, &mut ctx)
+        .set::<R>(&bench_key(key_num), value, &mut ctx)
         .await
         .unwrap();
 }
@@ -611,12 +610,14 @@ fn bench_write<R, S>(
     println!("size {group_name}/{name}/{}: {size}", input.param);
 
     let backend = moka_backend(format);
+    // Built once: the timed part is `set` alone, without a copy of the input
+    let value = CacheValue::new(input.value.clone(), None, None);
     group.bench_function(BenchmarkId::new(name, &input.param), |b| {
         let mut counter = 0u64;
         b.to_async(runtime).iter(|| {
             let key_num = counter % KEYS;
             counter = counter.wrapping_add(1);
-            write_one::<R, _>(&backend, &input.value, key_num)
+            write_one::<R, _>(&backend, &value, key_num)
         });
     });
 }
@@ -633,9 +634,10 @@ fn bench_read<R, S>(
     S: Format + 'static,
 {
     let backend = moka_backend(format);
+    let value = CacheValue::new(input.value.clone(), None, None);
     runtime.block_on(async {
         for key_num in 0..KEYS {
-            write_one::<R, _>(&backend, &input.value, key_num).await;
+            write_one::<R, _>(&backend, &value, key_num).await;
         }
         // A format that can't decode the input would time a miss.
         assert!(
