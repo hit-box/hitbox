@@ -596,7 +596,7 @@ For comparison: localhost Redis adds ~150 µs, same-datacenter Redis adds ~20 ms
 
 What each choice costs:
 
-- **MessagePack** writes struct fields by name. Every serde feature works, and a reader accepts values written before a field was added with `#[serde(default)]`, reordered or removed. Field names make structs larger and slower to read than Postcard; HTTP responses are not affected.
+- **MessagePack** writes struct fields by name. `flatten`, `untagged`, tagged enums, `skip_serializing_if` and `serde_json::Value` work, and a reader accepts values written before a field was added with `#[serde(default)]`, reordered or removed. Field names make structs larger and slower to read than Postcard; HTTP responses are not affected. As in JSON, `Some(None)` in an `Option<Option<T>>` reads back as `None`.
 - **Postcard** stores fields by position and no types. Types that use `flatten`, `untagged`, internally or adjacently tagged enums, `skip_serializing_if` or `serde_json::Value` fail at runtime, not at compile time. When two fields of the same type swap places, old entries decode into the wrong fields without an error.
 - **Rkyv** is a crate-wide feature (`rkyv_format`): once it is on, every cached type in the build needs the rkyv derives. Hitbox validates the bytes and builds an owned value on each read, so it is read-optimized, not zero-copy.
 - **RON** can't read back some combinations of serde attributes that it writes, and has no `u128`.

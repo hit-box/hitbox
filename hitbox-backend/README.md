@@ -81,7 +81,7 @@ This provides typed `get`, `set`, and `delete` operations with automatic seriali
 
 *\*\* Postcard isn't self-describing: types that use `#[serde(untagged)]`, `#[serde(flatten)]`, internally or adjacently tagged enums, `#[serde(skip_serializing_if)]` or `serde_json::Value` fail at runtime. Use MessagePack for them.*
 
-*\*\*\* MessagePack writes struct fields by name, so every serde feature works. Byte strings such as HTTP bodies cost the same as in Postcard; structs take 1.3–3× the space and read 1.1–2× slower, more with deeper nesting.*
+*\*\*\* MessagePack writes struct fields by name, so the serde features that Postcard rejects work. As in JSON, `Some(None)` in a nested `Option` reads back as `None`. Byte strings such as HTTP bodies cost the same as in Postcard; structs take 1.3–3× the space and read 1.1–2× slower, more with deeper nesting.*
 
 ## Compression Options
 
