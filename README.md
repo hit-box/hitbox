@@ -608,18 +608,18 @@ Bincode is still available, but bincode 2 is unmaintained ([RUSTSEC-2025-0141](h
 
 | Input | | Postcard | MessagePack | Rkyv | Bincode | RON | JSON |
 |-------|-|----------|-------------|------|---------|-----|------|
-| HTTP response, 10 KB body | read | 644 ns | 686 ns | 617 ns | 731 ns | 3.16 µs | 330 µs |
-| | write | 1.08 µs | 1.11 µs | 1.18 µs | 1.08 µs | 26 µs | 26 µs |
-| HTTP response, 1 MB body | read | 33.2 µs | 33 µs | 33.2 µs | 40.3 µs | 122 µs | 34 ms |
-| | write | 35.4 µs | 35.7 µs | 71.3 µs | 35.7 µs | 2.94 ms | 2.68 ms |
-| 100 flat records | read | 21.3 µs | 29.4 µs | 17.9 µs | 21.9 µs | 225 µs | 117 µs |
-| | write | 16.2 µs | 17.9 µs | 16.4 µs | 16.4 µs | 77.4 µs | 38 µs |
-| 100 nested orders | read | 48.7 µs | 91.5 µs | 42.2 µs | 53.5 µs | 814 µs | 416 µs |
-| | write | 43.2 µs | 50.7 µs | 41.5 µs | 43.5 µs | 248 µs | 125 µs |
-| 10,000 numeric points | read | 29.7 µs | 44.2 µs | 2.74 µs | 26.1 µs | 3.17 ms | 762 µs |
-| | write | 52.2 µs | 41.8 µs | 7.1 µs | 30.1 µs | 886 µs | 320 µs |
-| 100 events with `flatten`, `untagged`, `Value` | read | — | 92.7 µs | — | — | — | 239 µs |
-| | write | — | 57.1 µs | — | — | — | 81 µs |
+| HTTP response, 10 KB body | read | 654 ns | 689 ns | 650 ns | 740 ns | 3.36 µs | 389 µs |
+| | write | 982 ns | 986 ns | 1.09 µs | 982 ns | 26.3 µs | 26.3 µs |
+| HTTP response, 1 MB body | read | 33.6 µs | 32.3 µs | 32.5 µs | 39.5 µs | 132 µs | 39.5 ms |
+| | write | 35.2 µs | 35.2 µs | 71.3 µs | 35.5 µs | 2.97 ms | 2.7 ms |
+| 100 flat records | read | 20.8 µs | 26.7 µs | 18 µs | 22.5 µs | 233 µs | 120 µs |
+| | write | 3.42 µs | 4.93 µs | 3.49 µs | 3.6 µs | 68.6 µs | 25 µs |
+| 100 nested orders | read | 45.7 µs | 73.6 µs | 41 µs | 52.8 µs | 852 µs | 427 µs |
+| | write | 9.51 µs | 16.3 µs | 7.17 µs | 9.97 µs | 241 µs | 89.7 µs |
+| 10,000 numeric points | read | 30.4 µs | 47.5 µs | 2.65 µs | 27.1 µs | 3.16 ms | 822 µs |
+| | write | 50.2 µs | 42.8 µs | 5.3 µs | 22.8 µs | 893 µs | 320 µs |
+| 100 events with `flatten`, `untagged`, `Value` | read | — | 89.5 µs | — | — | — | 240 µs |
+| | write | — | 15.5 µs | — | — | — | 40.8 µs |
 
 **Stored size** of the same inputs, in bytes:
 
@@ -631,7 +631,7 @@ Bincode is still available, but bincode 2 is unmaintained ([RUSTSEC-2025-0141](h
 | 10,000 numeric points | 140,004 | 180,025 | 160,016 | 170,006 | 325,723 | 325,727 |
 | 100 events | — | 13,716 | — | — | — | 19,232 |
 
-MessagePack stays within 10% of Postcard on reads and 3% on writes for HTTP responses, byte blobs and string maps, at the same size. On structs it reads 1.1–2× slower and takes 1.3–3× the space; both grow with nesting, because every nested struct repeats its field names. With a size-bounded cache, larger entries also mean fewer entries.
+MessagePack stays within 10% of Postcard on reads and writes for HTTP responses, byte blobs and string maps, at the same size. On structs it reads 1.1–1.7× slower, writes up to 1.7× slower and takes 1.3–3× the space; the costs grow with nesting, because every nested struct repeats its field names. With a size-bounded cache, larger entries also mean fewer entries.
 
 These numbers come from `hitbox-test/benches/backend_format.rs` on an AMD Ryzen AI Max+ PRO 395 with Rust 1.100, pinned to one core, with postcard 1.2.0, rmp-serde 1.3.1, bincode 2.0.1, rkyv 0.8.18, ron 0.12.3 and serde_json 1.0.154. The Rkyv column is a separate build with `rkyv_format`. See [Running Benchmarks](#running-benchmarks) to reproduce them.
 
@@ -687,7 +687,7 @@ hitbox-test/benches/scripts/format-bench.sh rkyv-r2 rkyv
 hitbox-test/benches/scripts/format-table.py r1 r2 --rkyv rkyv-r1 rkyv-r2
 ```
 
-Compare formats only within one machine and one pair of runs. In the published run, Postcard, MessagePack and Bincode rows differed by at most 2.5% between the two runs.
+Compare formats only within one machine and one pair of runs. In the published run, Postcard, MessagePack and Bincode rows differed by at most 6.5% between the two runs.
 
 ### Benchmark Environment
 
