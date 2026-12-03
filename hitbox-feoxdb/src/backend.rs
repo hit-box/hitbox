@@ -7,7 +7,7 @@ use async_trait::async_trait;
 use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use feoxdb::{FeoxError, FeoxStore};
-use hitbox_backend::format::{Format, PostcardFormat};
+use hitbox_backend::format::{Format, MessagePackFormat};
 use hitbox_backend::{
     Backend, BackendError, BackendResult, CacheKeyFormat, Compressor, DeleteStatus,
     PassthroughCompressor,
@@ -108,7 +108,7 @@ fn decode_record(bytes: &[u8]) -> BackendResult<CacheValue<Raw>> {
 ///
 /// Cloning is cheap — clones share the same underlying database.
 #[derive(Clone)]
-pub struct FeOxDbBackend<S = PostcardFormat, C = PassthroughCompressor>
+pub struct FeOxDbBackend<S = MessagePackFormat, C = PassthroughCompressor>
 where
     S: Format,
     C: Compressor,
@@ -142,9 +142,9 @@ where
     }
 }
 
-impl FeOxDbBackend<PostcardFormat, PassthroughCompressor> {
+impl FeOxDbBackend<MessagePackFormat, PassthroughCompressor> {
     /// Starts building a new backend.
-    pub fn builder() -> FeOxDbBackendBuilder<PostcardFormat, PassthroughCompressor> {
+    pub fn builder() -> FeOxDbBackendBuilder<MessagePackFormat, PassthroughCompressor> {
         FeOxDbBackendBuilder::default()
     }
 
@@ -164,7 +164,7 @@ impl FeOxDbBackend<PostcardFormat, PassthroughCompressor> {
         Ok(Self {
             store: Arc::new(store),
             key_format: CacheKeyFormat::Bitcode,
-            serializer: PostcardFormat,
+            serializer: MessagePackFormat,
             compressor: PassthroughCompressor,
             label: BackendLabel::new_static("feoxdb"),
         })
@@ -185,7 +185,7 @@ impl FeOxDbBackend<PostcardFormat, PassthroughCompressor> {
 ///     .build()?;
 /// # Ok::<(), hitbox_feoxdb::FeOxDbError>(())
 /// ```
-pub struct FeOxDbBackendBuilder<S = PostcardFormat, C = PassthroughCompressor>
+pub struct FeOxDbBackendBuilder<S = MessagePackFormat, C = PassthroughCompressor>
 where
     S: Format,
     C: Compressor,
@@ -199,14 +199,14 @@ where
     label: BackendLabel,
 }
 
-impl Default for FeOxDbBackendBuilder<PostcardFormat, PassthroughCompressor> {
+impl Default for FeOxDbBackendBuilder<MessagePackFormat, PassthroughCompressor> {
     fn default() -> Self {
         Self {
             path: None,
             max_file_size: None,
             max_memory: None,
             key_format: CacheKeyFormat::Bitcode,
-            serializer: PostcardFormat,
+            serializer: MessagePackFormat,
             compressor: PassthroughCompressor,
             label: BackendLabel::new_static("feoxdb"),
         }
@@ -266,10 +266,11 @@ where
 
     /// Value serialization format.
     ///
-    /// `PostcardFormat` (default) is fast and compact. Its bytes carry no field
-    /// names, so types that use `#[serde(untagged)]`, `#[serde(flatten)]`,
-    /// `#[serde(skip_serializing_if)]` or `serde_json::Value` need `JsonFormat`,
-    /// which also keeps values readable for debugging.
+    /// `MessagePackFormat` (default) writes struct fields by name, so
+    /// `#[serde(untagged)]`, `#[serde(flatten)]`, `#[serde(skip_serializing_if)]`
+    /// and `serde_json::Value` work. `PostcardFormat` stores structs smaller and
+    /// reads them faster, but fails at runtime on those types. `JsonFormat` keeps
+    /// values readable for debugging.
     pub fn value_format<NewS>(self, serializer: NewS) -> FeOxDbBackendBuilder<NewS, C>
     where
         NewS: Format,

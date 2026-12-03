@@ -9,7 +9,7 @@ use hitbox::{BackendLabel, CacheKey, CacheValue, Raw};
 use hitbox_backend::{
     Backend, BackendError, BackendResult, CacheKeyFormat, Compressor, DeleteStatus,
     PassthroughCompressor,
-    format::{Format, PostcardFormat},
+    format::{Format, MessagePackFormat},
 };
 use redis::Client;
 use redis::aio::ConnectionManager;
@@ -328,7 +328,7 @@ impl RedisConnection {
 /// # Type Parameters
 ///
 /// * `S` - Serialization format for cache values. Implements [`Format`].
-///   Default: [`PostcardFormat`] (compact binary, recommended for production).
+///   Default: [`MessagePackFormat`] (self-describing binary).
 /// * `C` - Compression strategy for cache values. Implements [`Compressor`].
 ///   Default: [`PassthroughCompressor`] (no compression).
 ///
@@ -404,11 +404,11 @@ impl RedisConnection {
 ///   calculated as `now + PTTL`, which may drift by the network round-trip time
 ///
 /// [`Format`]: hitbox_backend::format::Format
-/// [`PostcardFormat`]: hitbox_backend::format::PostcardFormat
+/// [`MessagePackFormat`]: hitbox_backend::format::MessagePackFormat
 /// [`Compressor`]: hitbox_backend::Compressor
 /// [`PassthroughCompressor`]: hitbox_backend::PassthroughCompressor
 #[derive(Clone)]
-pub struct RedisBackend<S = PostcardFormat, C = PassthroughCompressor>
+pub struct RedisBackend<S = MessagePackFormat, C = PassthroughCompressor>
 where
     S: Format,
     C: Compressor,
@@ -439,13 +439,13 @@ where
     label: BackendLabel,
 }
 
-impl RedisBackend<PostcardFormat, PassthroughCompressor> {
+impl RedisBackend<MessagePackFormat, PassthroughCompressor> {
     /// Creates a new builder for `RedisBackend`.
     ///
     /// Use the builder to configure the connection mode, serialization format,
     /// key format, compression, and label. See [`RedisBackend`] for examples.
     #[must_use]
-    pub fn builder() -> RedisBackendBuilder<PostcardFormat, PassthroughCompressor> {
+    pub fn builder() -> RedisBackendBuilder<MessagePackFormat, PassthroughCompressor> {
         RedisBackendBuilder::default()
     }
 }
@@ -534,7 +534,7 @@ where
 ///
 /// Use [`RedisBackend::builder`] to create a new builder instance.
 /// See [`RedisBackend`] for usage examples.
-pub struct RedisBackendBuilder<S = PostcardFormat, C = PassthroughCompressor>
+pub struct RedisBackendBuilder<S = MessagePackFormat, C = PassthroughCompressor>
 where
     S: Format,
     C: Compressor,
@@ -553,11 +553,11 @@ where
     password: Option<String>,
 }
 
-impl Default for RedisBackendBuilder<PostcardFormat, PassthroughCompressor> {
+impl Default for RedisBackendBuilder<MessagePackFormat, PassthroughCompressor> {
     fn default() -> Self {
         Self {
             mode: None,
-            serializer: PostcardFormat,
+            serializer: MessagePackFormat,
             key_format: CacheKeyFormat::default(),
             compressor: PassthroughCompressor,
             label: BackendLabel::new_static("redis"),
@@ -661,21 +661,23 @@ where
     ///
     /// # Default
     ///
-    /// [`PostcardFormat`] (compact binary, recommended for production)
+    /// [`MessagePackFormat`] (self-describing binary)
     ///
     /// # Options
     ///
     /// | Format | Speed | Size | Human-readable |
     /// |--------|-------|------|----------------|
-    /// | [`PostcardFormat`] | Fast | Compact | No |
+    /// | [`MessagePackFormat`] | Fast | Compact | No |
+    /// | [`PostcardFormat`](hitbox_backend::format::PostcardFormat) | Fast | Smallest | No |
     /// | [`JsonFormat`](hitbox_backend::format::JsonFormat) | Slow | Large | Yes |
     /// | [`RonFormat`](hitbox_backend::format::RonFormat) | Medium | Medium | Yes |
     ///
-    /// Postcard bytes carry no field names, so types that use `#[serde(untagged)]`,
-    /// `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` or `serde_json::Value`
-    /// need `JsonFormat`.
+    /// MessagePack writes struct fields by name, so `#[serde(untagged)]`,
+    /// `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` and `serde_json::Value`
+    /// work. `PostcardFormat` stores structs smaller and reads them faster, but
+    /// fails at runtime on those types.
     ///
-    /// [`PostcardFormat`]: hitbox_backend::format::PostcardFormat
+    /// [`MessagePackFormat`]: hitbox_backend::format::MessagePackFormat
     pub fn value_format<NewS>(self, serializer: NewS) -> RedisBackendBuilder<NewS, C>
     where
         NewS: Format,

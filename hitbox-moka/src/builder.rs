@@ -9,7 +9,7 @@ use moka::policy::EvictionPolicy;
 
 use crate::backend::MokaBackend;
 use hitbox::{BackendLabel, CacheKey, CacheValue, Raw};
-use hitbox_backend::format::{Format, PostcardFormat};
+use hitbox_backend::format::{Format, MessagePackFormat};
 use hitbox_backend::{CacheKeyFormat, Compressor, PassthroughCompressor};
 use hitbox_core::CacheTag;
 
@@ -143,7 +143,7 @@ pub struct ByteCapacity(pub(crate) u64);
 ///
 /// **Note:** `GzipCompressor` and `ZstdCompressor` require enabling the `gzip`
 /// or `zstd` feature on `hitbox-backend`.
-pub struct MokaBackendBuilder<Cap, S = PostcardFormat, C = PassthroughCompressor>
+pub struct MokaBackendBuilder<Cap, S = MessagePackFormat, C = PassthroughCompressor>
 where
     S: Format,
     C: Compressor,
@@ -156,7 +156,7 @@ where
     eviction_policy: Option<EvictionPolicy>,
 }
 
-impl MokaBackendBuilder<NoCapacity, PostcardFormat, PassthroughCompressor> {
+impl MokaBackendBuilder<NoCapacity, MessagePackFormat, PassthroughCompressor> {
     /// Creates a new builder with no capacity configured.
     ///
     /// You must call [`max_entries()`](Self::max_entries) or
@@ -165,7 +165,7 @@ impl MokaBackendBuilder<NoCapacity, PostcardFormat, PassthroughCompressor> {
         Self {
             capacity: NoCapacity,
             key_format: CacheKeyFormat::Bitcode,
-            serializer: PostcardFormat,
+            serializer: MessagePackFormat,
             compressor: PassthroughCompressor,
             label: BackendLabel::new_static("moka"),
             eviction_policy: None,
@@ -173,7 +173,7 @@ impl MokaBackendBuilder<NoCapacity, PostcardFormat, PassthroughCompressor> {
     }
 }
 
-impl Default for MokaBackendBuilder<NoCapacity, PostcardFormat, PassthroughCompressor> {
+impl Default for MokaBackendBuilder<NoCapacity, MessagePackFormat, PassthroughCompressor> {
     fn default() -> Self {
         Self::new()
     }
@@ -324,19 +324,21 @@ where
     ///
     /// # Default
     ///
-    /// [`PostcardFormat`]
+    /// [`MessagePackFormat`]
     ///
     /// # Options
     ///
     /// | Format | Speed | Size | Human-readable |
     /// |--------|-------|------|----------------|
-    /// | [`PostcardFormat`] | Fast | Compact | No |
+    /// | [`MessagePackFormat`] | Fast | Compact | No |
+    /// | [`PostcardFormat`](hitbox_backend::format::PostcardFormat) | Fast | Smallest | No |
     /// | [`JsonFormat`](hitbox_backend::format::JsonFormat) | Slow | Large | Yes |
     /// | [`RonFormat`](hitbox_backend::format::RonFormat) | Medium | Medium | Yes |
     ///
-    /// Postcard bytes carry no field names, so types that use `#[serde(untagged)]`,
-    /// `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` or `serde_json::Value`
-    /// need `JsonFormat`.
+    /// MessagePack writes struct fields by name, so `#[serde(untagged)]`,
+    /// `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` and `serde_json::Value`
+    /// work. `PostcardFormat` stores structs smaller and reads them faster, but
+    /// fails at runtime on those types.
     pub fn value_format<NewS>(self, serializer: NewS) -> MokaBackendBuilder<Cap, NewS, C>
     where
         NewS: Format,

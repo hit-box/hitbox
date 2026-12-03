@@ -18,7 +18,7 @@ use postcard::{take_from_bytes, to_allocvec};
 
 use crate::{
     BackendError, CacheKeyFormat, Compressor, PassthroughCompressor,
-    format::{Format, FormatExt, PostcardFormat, TrailingBytes},
+    format::{Format, FormatExt, MessagePackFormat, TrailingBytes},
     metrics::{MetricLabels, Timer},
 };
 
@@ -132,9 +132,9 @@ pub trait Backend: Sync + Send {
         BackendLabel::new_static("backend")
     }
 
-    /// Serialization format for cached values. Default: [`PostcardFormat`].
+    /// Serialization format for cached values. Default: [`MessagePackFormat`].
     fn value_format(&self) -> &dyn Format {
-        &PostcardFormat
+        &MessagePackFormat
     }
 
     /// Key serialization format. Default: [`CacheKeyFormat::Bitcode`].

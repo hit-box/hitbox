@@ -7,7 +7,7 @@ use chrono::{DateTime, Utc};
 use futures::future::join_all;
 use hitbox::{BackendLabel, CacheKey, CacheValue, Raw};
 use hitbox_backend::Backend;
-use hitbox_backend::format::{Format, PostcardFormat};
+use hitbox_backend::format::{Format, MessagePackFormat};
 use hitbox_backend::{
     BackendResult, CacheKeyFormat, Compressor, DeleteStatus, PassthroughCompressor,
 };
@@ -25,7 +25,7 @@ use crate::metrics::{record_capacity, record_tag_records};
 /// # Type Parameters
 ///
 /// * `S` - Serialization format for cache values. Implements [`Format`].
-///   Default: [`PostcardFormat`].
+///   Default: [`MessagePackFormat`].
 /// * `C` - Compression strategy for cache values. Implements [`Compressor`].
 ///   Default: [`PassthroughCompressor`] (no compression).
 ///
@@ -77,12 +77,12 @@ use crate::metrics::{record_capacity, record_tag_records};
 ///   until Moka's background eviction runs
 ///
 /// [`Format`]: hitbox_backend::format::Format
-/// [`PostcardFormat`]: hitbox_backend::format::PostcardFormat
+/// [`MessagePackFormat`]: hitbox_backend::format::MessagePackFormat
 /// [`Compressor`]: hitbox_backend::Compressor
 /// [`PassthroughCompressor`]: hitbox_backend::PassthroughCompressor
 /// [`tag_record_count()`]: MokaBackend::tag_record_count
 #[derive(Clone)]
-pub struct MokaBackend<S = PostcardFormat, C = PassthroughCompressor>
+pub struct MokaBackend<S = MessagePackFormat, C = PassthroughCompressor>
 where
     S: Format,
     C: Compressor,
@@ -186,7 +186,7 @@ where
     }
 }
 
-impl MokaBackend<PostcardFormat, PassthroughCompressor> {
+impl MokaBackend<MessagePackFormat, PassthroughCompressor> {
     /// Creates a new builder for `MokaBackend`.
     ///
     /// You must configure capacity using [`max_entries()`] or [`max_bytes()`] before
@@ -196,7 +196,7 @@ impl MokaBackend<PostcardFormat, PassthroughCompressor> {
     /// [`max_bytes()`]: crate::builder::MokaBackendBuilder::max_bytes
     pub fn builder() -> crate::builder::MokaBackendBuilder<
         crate::builder::NoCapacity,
-        PostcardFormat,
+        MessagePackFormat,
         PassthroughCompressor,
     > {
         crate::builder::MokaBackendBuilder::new()
