@@ -48,9 +48,18 @@ use ::bincode::{Decode, Encode};
 use ::postcard::ser_flavors::AllocVec;
 use ::postcard::{Serializer as PostcardSerializer, take_from_bytes};
 
+// MessagePack imports for concrete types
+use ::rmp_serde::config::{DefaultConfig, StructMapConfig};
+use ::rmp_serde::decode::ReadRefReader;
+use ::rmp_serde::{Deserializer as RmpDeserializer, Serializer as RmpSerializer};
+use serde::Deserialize;
+
 // Import the BincodeVecWriter from bincode module
 use self::bincode::{BincodeTrailingBytes, BincodeVecWriter};
 use self::postcard::TrailingBytes;
+
+/// rmp-serde deserializer over a byte slice.
+type MessagePackReader<'a> = RmpDeserializer<ReadRefReader<'a, [u8]>>;
 
 /// Opaque bincode encoder wrapper.
 ///
@@ -83,8 +92,28 @@ pub struct PostcardEncoder<'a>(pub(crate) &'a mut PostcardSerializer<AllocVec>);
 /// custom format implementations.
 pub struct PostcardDecoder<'a>(pub(crate) &'a [u8]);
 
+/// Opaque MessagePack encoder wrapper.
+///
+/// This type is exposed in [`FormatSerializer::MessagePack`] but cannot be
+/// constructed outside this crate. Use [`FormatSerializer::Serde`] for
+/// custom format implementations.
+pub struct MessagePackEncoder<'a>(
+    pub(crate) &'a mut RmpSerializer<Vec<u8>, StructMapConfig<DefaultConfig>>,
+);
+
+/// Opaque MessagePack decoder wrapper.
+///
+/// Holds the input; [`FormatDeserializer::deserialize`] decodes one value from it
+/// and rejects bytes left after that value.
+///
+/// This type is exposed in [`FormatDeserializer::MessagePack`] but cannot be
+/// constructed outside this crate. Use [`FormatDeserializer::Serde`] for
+/// custom format implementations.
+pub struct MessagePackDecoder<'a>(pub(crate) &'a [u8]);
+
 mod bincode;
 mod json;
+mod message_pack;
 mod postcard;
 #[cfg(feature = "rkyv_format")]
 mod rkyv;
@@ -92,6 +121,7 @@ mod ron;
 
 pub use bincode::BincodeFormat;
 pub use json::JsonFormat;
+pub use message_pack::MessagePackFormat;
 pub use postcard::PostcardFormat;
 #[cfg(feature = "rkyv_format")]
 #[cfg_attr(docsrs, doc(cfg(feature = "rkyv_format")))]
@@ -159,6 +189,8 @@ pub enum FormatTypeId {
     Bincode,
     /// Postcard format.
     Postcard,
+    /// MessagePack format with named fields.
+    MessagePack,
     /// RON format.
     Ron,
     /// Rkyv format.
@@ -169,7 +201,8 @@ pub enum FormatTypeId {
 
 /// Serializer passed to [`Format::with_serializer`] callbacks.
 ///
-/// Wraps different serialization backends (serde, rkyv, bincode, postcard) in a unified interface.
+/// Wraps different serialization backends (serde, rkyv, bincode, postcard, MessagePack) in a
+/// unified interface.
 /// Call [`serialize`](Self::serialize) with any [`Cacheable`] value.
 pub enum FormatSerializer<'a> {
     /// Serde-based serializer (used by JSON, RON).
@@ -181,6 +214,8 @@ pub enum FormatSerializer<'a> {
     Bincode(BincodeEncoder<'a>),
     /// Postcard serializer (opaque, cannot be constructed externally).
     Postcard(PostcardEncoder<'a>),
+    /// MessagePack serializer (opaque, cannot be constructed externally).
+    MessagePack(MessagePackEncoder<'a>),
 }
 
 impl<'a> FormatSerializer<'a> {
@@ -217,6 +252,8 @@ impl<'a> FormatSerializer<'a> {
             // With `rkyv_format`, `T` also has rkyv's `serialize`, so name the serde trait.
             FormatSerializer::Postcard(enc) => Serialize::serialize(value, &mut *enc.0)
                 .map_err(|e| FormatError::Serialize(Box::new(e))),
+            FormatSerializer::MessagePack(enc) => Serialize::serialize(value, &mut *enc.0)
+                .map_err(|e| FormatError::Serialize(Box::new(e))),
         }
     }
 }
@@ -235,6 +272,8 @@ pub enum FormatDeserializer<'a> {
     Bincode(BincodeDecoder<'a>),
     /// Postcard deserializer (opaque, cannot be constructed externally).
     Postcard(PostcardDecoder<'a>),
+    /// MessagePack deserializer (opaque, cannot be constructed externally).
+    MessagePack(MessagePackDecoder<'a>),
 }
 
 impl<'a> FormatDeserializer<'a> {
@@ -277,6 +316,14 @@ impl<'a> FormatDeserializer<'a> {
                         rest.len(),
                     ))))
                 }
+            }
+            FormatDeserializer::MessagePack(dec) => {
+                let mut reader = MessagePackReader::from_read_ref(dec.0);
+                // With `rkyv_format`, `T` also has rkyv's `deserialize`, so name the serde trait.
+                let value = <T as Deserialize>::deserialize(&mut reader)
+                    .map_err(|e| FormatError::Deserialize(Box::new(e)))?;
+                message_pack::ensure_consumed(&mut reader)?;
+                Ok(value)
             }
         }
     }
@@ -458,6 +505,7 @@ mod tests {
         let spare: Vec<_> = [
             &BincodeFormat as &dyn Format,
             &JsonFormat,
+            &MessagePackFormat,
             &PostcardFormat,
             &RonFormat,
         ]

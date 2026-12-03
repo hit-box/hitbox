@@ -7,7 +7,7 @@ use hitbox_backend::WIRE_VERSION;
 #[cfg(feature = "rkyv_format")]
 use hitbox_backend::format::RkyvFormat;
 use hitbox_backend::format::{
-    BincodeFormat, Format, FormatExt, JsonFormat, PostcardFormat, RonFormat,
+    BincodeFormat, Format, FormatExt, JsonFormat, MessagePackFormat, PostcardFormat, RonFormat,
 };
 use hitbox_core::{BoxContext, CacheContext};
 use hitbox_http::{BufferedBody, CacheableHttpResponse, SerializableHttpResponse};
@@ -22,6 +22,7 @@ fn formats() -> Vec<(&'static str, Box<dyn Format>)> {
     let mut formats: Vec<(&'static str, Box<dyn Format>)> = vec![
         ("bincode", Box::new(BincodeFormat)),
         ("json", Box::new(JsonFormat)),
+        ("message_pack", Box::new(MessagePackFormat)),
         ("postcard", Box::new(PostcardFormat)),
         ("ron", Box::new(RonFormat)),
     ];

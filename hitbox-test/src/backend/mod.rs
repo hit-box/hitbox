@@ -1,7 +1,7 @@
 use std::future::Ready;
 
 use chrono::{DateTime, Utc};
-use hitbox_backend::format::{FormatExt, PostcardFormat};
+use hitbox_backend::format::{Format, FormatExt};
 use hitbox_backend::{Backend, CacheBackend, CacheKeyFormat, DeleteStatus};
 use hitbox_core::tag::{CacheTag, CacheTags, TagExtractor};
 use hitbox_core::{
@@ -825,11 +825,12 @@ pub async fn test_bitcode_key_bincode_value<B: Backend + CacheBackend>(backend: 
     assert_eq!(*result.unwrap().data(), response);
 }
 
-/// Test Postcard value format with any key format: the stored value is exactly what
-/// `PostcardFormat` writes.
-pub async fn test_postcard_value<B: Backend + CacheBackend>(backend: &B) {
-    let key = CacheKey::from_str("format-test", "postcard");
-    let response = TestResponse::new(104, "postcard-test", vec![13, 14, 15]);
+/// Test a value format with any key format: the stored value is exactly what `format`
+/// writes, and it reads back.
+pub async fn test_value_format<B: Backend + CacheBackend>(backend: &B, format: &dyn Format) {
+    let name = format!("{:?}", format.format_type_id());
+    let key = CacheKey::from_str("format-test", &name);
+    let response = TestResponse::new(104, name.as_str(), vec![13, 14, 15]);
     let value = CacheValue::new(response.clone(), None, None);
 
     let mut ctx: BoxContext = CacheContext::default().boxed();
@@ -847,10 +848,10 @@ pub async fn test_postcard_value<B: Backend + CacheBackend>(backend: &B) {
         .compressor()
         .decompress(raw_value.data().clone())
         .expect("failed to decompress");
-    let expected = PostcardFormat
+    let expected = format
         .serialize(&response, &CacheContext::default())
         .expect("failed to serialize");
-    assert_eq!(decompressed, expected, "Value should be in Postcard format");
+    assert_eq!(decompressed, expected, "Value should be in {name} format");
 
     let mut ctx: BoxContext = CacheContext::default().boxed();
     let result: Option<CacheValue<TestResponse>> = backend
