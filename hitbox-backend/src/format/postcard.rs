@@ -15,9 +15,14 @@ use crate::context::Context;
 /// Uses [postcard](https://docs.rs/postcard), whose wire format is stable since 1.0.
 /// Not human-readable and not self-describing: the bytes carry no field names or
 /// types, so serde features that need them fail at runtime. Types that use
-/// `#[serde(untagged)]`, `#[serde(skip_serializing_if)]` or `serde_json::Value`
-/// fail to decode, and types that use `#[serde(flatten)]` fail to encode. Use
-/// [`JsonFormat`](super::JsonFormat) for such types.
+/// `#[serde(untagged)]`, internally or adjacently tagged enums,
+/// `#[serde(skip_serializing_if)]` or `serde_json::Value` fail to decode, and types
+/// that use `#[serde(flatten)]` fail to encode. Use
+/// [`MessagePackFormat`](super::MessagePackFormat) for such types.
+///
+/// Fields are read by position: if a cached type changes while old entries are
+/// stored, a read can fail or, when two fields of the same type swap places,
+/// return wrong values.
 ///
 /// Decoding rejects input with bytes left after the value.
 #[derive(Debug, Clone, Copy, Default)]

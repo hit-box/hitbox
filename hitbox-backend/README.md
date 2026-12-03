@@ -11,7 +11,7 @@ The crate is organized around several key concepts:
 
 - **[`Backend`]** - Low-level dyn-compatible trait for raw byte storage operations (read/write/remove)
 - **[`CacheBackend`]** - High-level trait with typed operations that handle serialization
-- **[`Format`](format::Format)** - Serialization format abstraction (JSON, Bincode, Postcard, RON, Rkyv)
+- **[`Format`](format::Format)** - Serialization format abstraction (JSON, Bincode, Postcard, MessagePack, RON, Rkyv)
 - **[`Compressor`]** - Compression abstraction (Passthrough, Gzip, Zstd)
 - **[`CompositionBackend`]** - Multi-tier caching (L1/L2)
 
@@ -72,13 +72,16 @@ This provides typed `get`, `set`, and `delete` operations with automatic seriali
 |--------|-------|------|----------------|
 | [`PostcardFormat`](format::PostcardFormat) (default) | Fast | Compact | No** |
 | [`BincodeFormat`](format::BincodeFormat) | Fast | Compact | No |
+| [`MessagePackFormat`](format::MessagePackFormat) | Fast*** | Compact*** | No |
 | [`JsonFormat`](format::JsonFormat) | Slow | Large | Partial* |
 | [`RonFormat`](format::RonFormat) | Medium | Medium | Yes |
-| `RkyvFormat` | Fastest | Compact | No |
+| `RkyvFormat` | Fastest reads | Compact | No |
 
 *\* JSON serializes binary data as byte arrays `[104, 101, ...]`, not readable strings.*
 
-*\*\* Postcard isn't self-describing: types that use `#[serde(untagged)]`, `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` or `serde_json::Value` fail at runtime. Use JSON for them.*
+*\*\* Postcard isn't self-describing: types that use `#[serde(untagged)]`, `#[serde(flatten)]`, internally or adjacently tagged enums, `#[serde(skip_serializing_if)]` or `serde_json::Value` fail at runtime. Use MessagePack for them.*
+
+*\*\*\* MessagePack writes struct fields by name, so the serde features that Postcard rejects work. As in JSON, `Some(None)` in a nested `Option` reads back as `None`. Byte strings such as HTTP bodies cost the same as in Postcard; structs take 1.3–3× the space and read or write up to 1.7× slower, more with deeper nesting.*
 
 ## Compression Options
 

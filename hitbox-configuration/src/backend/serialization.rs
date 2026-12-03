@@ -1,5 +1,7 @@
 use hitbox_backend::CacheKeyFormat;
-use hitbox_backend::format::{BincodeFormat, Format, JsonFormat, PostcardFormat};
+use hitbox_backend::format::{
+    BincodeFormat, Format, JsonFormat, MessagePackFormat, PostcardFormat,
+};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -46,6 +48,7 @@ pub enum ValueSerialization {
     Json,
     Bincode,
     Postcard,
+    MessagePack,
     #[cfg(feature = "rkyv_format")]
     Rkyv,
 }
@@ -56,6 +59,7 @@ impl ValueSerialization {
             ValueSerialization::Json => Arc::new(JsonFormat),
             ValueSerialization::Bincode => Arc::new(BincodeFormat),
             ValueSerialization::Postcard => Arc::new(PostcardFormat),
+            ValueSerialization::MessagePack => Arc::new(MessagePackFormat),
             #[cfg(feature = "rkyv_format")]
             ValueSerialization::Rkyv => {
                 use hitbox_backend::format::RkyvFormat;
