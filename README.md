@@ -162,7 +162,7 @@ See the [memoization_derive](./examples/examples/memoization_derive.rs) example 
 - [Tag Invalidation](#tag-invalidation) Expire every entry carrying a tag, with tags derived from requests or responses
 - [Pluggable Backends](#pluggable-backends) Choose Moka, Redis, FeOxDB, or implement the Backend trait for your own storage
 - [Composable Backends](#composable-backends) Combine backends into L1/L2/L3 tiers for optimal performance
-- [Serialization](#serialization) Choose between bincode, rkyv, JSON, or RON formats
+- [Serialization](#serialization) Choose between MessagePack (default), postcard, rkyv, JSON, or RON formats
 - [Compression](#compression) Reduce storage size with zstd or gzip compression
 - [Observability](#observability) Track cache status, latency, backend I/O, and offload tasks
 - [Predicate and Extractor Traits](#predicate-and-extractor-traits) Protocol-agnostic traits to control caching and generate cache keys
@@ -278,7 +278,7 @@ backend.invalidate(&CacheTag::new("user_id=42")).await?;
 
 ## Pluggable Backends
 
-Backends store cached data. Each backend implements the `Backend` trait with `read`, `write`, and `remove` operations. All backends support configurable serialization format (Bincode, JSON, RON, Rkyv), key format (Bitcode, UrlEncoded), compression (Gzip, Zstd), and custom naming for metrics. Implement the `Backend` trait to add your own storage.
+Backends store cached data. Each backend implements the `Backend` trait with `read`, `write`, and `remove` operations. All backends support configurable serialization format (MessagePack by default, Postcard, JSON, RON, Rkyv), key format (Bitcode, UrlEncoded), compression (Gzip, Zstd), and custom naming for metrics. Implement the `Backend` trait to add your own storage.
 
 | Backend | Type | Configuration |
 |---------|------|---------------|
@@ -292,14 +292,12 @@ Backends store cached data. Each backend implements the `Backend` trait with `re
 // Moka (in-memory)
 let moka = MokaBackend::builder()
     .max_entries(10_000)
-    .value_format(BincodeFormat)
     .compressor(ZstdCompressor::default())
     .build();
 
 // Redis (distributed)
 let redis = RedisBackend::builder()
     .connection(ConnectionMode::single("redis://127.0.0.1/"))
-    .value_format(BincodeFormat)
     .build()?;
 
 // FeOxDB (embedded persistent)
@@ -352,7 +350,7 @@ let cache = Cache::builder()
 
 ## Serialization
 
-Hitbox supports multiple serialization formats via the `Format` trait. Bincode offers the best write throughput and excellent read performance. Rkyv provides zero-copy deserialization for maximum read speed but slower writes. RON balances performance with human-readable output. JSON is slowest but useful for debugging. Choose based on your read/write ratio and debugging needs.
+Hitbox supports multiple serialization formats via the `Format` trait. MessagePack, the default, writes struct fields by name, so `#[serde(untagged)]`, `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` and `serde_json::Value` work. Postcard stores structs smaller and reads them faster, but isn't self-describing and fails at runtime on those types. Rkyv is the fastest to read but needs its derives on every cached type. RON balances performance with human-readable output. JSON is slowest but useful for debugging. Choose based on your read/write ratio and debugging needs. Stored entries don't record which format or compressor wrote them: when you change either, or change a cached type, use a fresh store or flush the old one.
 
 ## Compression
 
@@ -463,7 +461,7 @@ backend:
   key:
     format: Bitcode
   value:
-    format: Bincode
+    format: MessagePack
     compression:
       type: Zstd
       level: 3
@@ -588,7 +586,7 @@ For comparison: localhost Redis adds ~150 µs, same-datacenter Redis adds ~20 ms
 
 | Choose | When |
 |--------|------|
-| **MessagePack** | Your cached types use `#[serde(flatten)]`, `#[serde(untagged)]`, tagged enums, `skip_serializing_if` or dynamic values such as `serde_json::Value`, or their fields change between deployments. |
+| **MessagePack** (default) | Your cached types use `#[serde(flatten)]`, `#[serde(untagged)]`, tagged enums, `skip_serializing_if` or dynamic values such as `serde_json::Value`, or their fields change between deployments. |
 | **Postcard** | You control the cached types and care about throughput or memory footprint: HTTP responses, stable structs. |
 | **Rkyv** | Reads dominate, you can derive the archive traits on every cached type, and you measured a benefit. |
 | **RON** | You want to inspect cache entries while debugging. |

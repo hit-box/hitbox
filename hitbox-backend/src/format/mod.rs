@@ -56,7 +56,7 @@ use serde::Deserialize;
 
 // Import the BincodeVecWriter from bincode module
 use self::bincode::{BincodeTrailingBytes, BincodeVecWriter};
-use self::postcard::TrailingBytes;
+pub(crate) use self::postcard::TrailingBytes;
 
 /// rmp-serde deserializer over a byte slice.
 type MessagePackReader<'a> = RmpDeserializer<ReadRefReader<'a, [u8]>>;
