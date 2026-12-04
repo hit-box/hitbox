@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `serialize_tags` and `deserialize_tags` write and read postcard instead of bincode, and `deserialize_tags` rejects bytes left after the tags ([#319](https://github.com/hit-box/hitbox/pull/319))
 
 ### Deprecated
-- `BincodeFormat` and the `Bincode` variants of `FormatSerializer`, `FormatDeserializer` and `FormatTypeId`: bincode 2 is unmaintained (RUSTSEC-2025-0141), so 0.4 removes them. Use `MessagePackFormat` or `PostcardFormat` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `BincodeFormat` and the `Bincode` variants of `FormatSerializer`, `FormatDeserializer` and `FormatTypeId`: bincode 2 is unmaintained (RUSTSEC-2025-0141), so 0.4 removes them. Use `MessagePackFormat` or `PostcardFormat` ([#323](https://github.com/hit-box/hitbox/pull/323))
 
 ### Fixed
 - Bincode, JSON and RON formats and the gzip and zstd compressors return buffers without spare capacity, so in-process backends such as moka no longer hold up to 2× the memory their byte limit counts ([#302](https://github.com/hit-box/hitbox/pull/302))
