@@ -375,7 +375,7 @@ impl Format for CompositionFormat {
 mod tests {
     use super::*;
     use crate::PassthroughCompressor;
-    use crate::format::{BincodeFormat, FormatExt, JsonFormat};
+    use crate::format::{FormatExt, JsonFormat, PostcardFormat};
     use hitbox_core::CacheContext;
     use serde::{Deserialize, Serialize};
 
@@ -428,8 +428,8 @@ mod tests {
     #[test]
     fn test_same_format_shares_payload() {
         let composition = CompositionFormat::new(
-            Arc::new(BincodeFormat),
-            Arc::new(BincodeFormat),
+            Arc::new(PostcardFormat),
+            Arc::new(PostcardFormat),
             Arc::new(PassthroughCompressor),
             Arc::new(PassthroughCompressor),
             SmolStr::new_static("test.l1"),
@@ -454,8 +454,8 @@ mod tests {
         use crate::{Compressor, GzipCompressor};
 
         let composition = CompositionFormat::new(
-            Arc::new(BincodeFormat),
-            Arc::new(BincodeFormat),
+            Arc::new(PostcardFormat),
+            Arc::new(PostcardFormat),
             Arc::new(PassthroughCompressor),
             Arc::new(GzipCompressor::new()),
             SmolStr::new_static("test.l1"),
@@ -480,7 +480,7 @@ mod tests {
     fn test_different_formats() {
         let composition = CompositionFormat::new(
             Arc::new(JsonFormat),
-            Arc::new(BincodeFormat),
+            Arc::new(PostcardFormat),
             Arc::new(PassthroughCompressor),
             Arc::new(PassthroughCompressor),
             SmolStr::new_static("test.l1"),
@@ -518,7 +518,7 @@ mod tests {
 
         let composition_diff = CompositionFormat::new(
             Arc::new(JsonFormat),
-            Arc::new(BincodeFormat),
+            Arc::new(PostcardFormat),
             Arc::new(PassthroughCompressor),
             Arc::new(PassthroughCompressor),
             SmolStr::new_static("test.l1"),

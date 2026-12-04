@@ -1,3 +1,6 @@
+// Bincode is deprecated but still supported in 0.3, so its round trips stay covered.
+#![allow(deprecated)]
+
 use std::path::Path;
 use std::{env, fs};
 

@@ -29,5 +29,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Endpoint` now stores `policy` as `Arc<PolicyConfig>` ([#253](https://github.com/hit-box/hitbox/pull/253))
 - Adapted to hitbox-http 0.3 Config-based extractor/predicate API, added `Transform::Truncate` ([#202](https://github.com/hit-box/hitbox/pull/202))
 
+### Deprecated
+- `ValueSerialization::Bincode` (`format: Bincode`): 0.4 removes bincode support. Use `MessagePack` or `Postcard` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+
 ### Fixed
 - README doctest missing type annotations for `Endpoint::builder()` ([#253](https://github.com/hit-box/hitbox/pull/253))

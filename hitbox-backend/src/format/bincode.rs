@@ -1,3 +1,5 @@
+#![allow(deprecated)] // implements the deprecated `BincodeFormat` until 0.4
+
 use bytes::Bytes;
 use hitbox_core::{BoxContext, Raw};
 use thiserror::Error;
@@ -43,6 +45,14 @@ impl ::bincode::enc::write::Writer for BincodeVecWriter {
 ///
 /// Produces the smallest output among serde-based formats with good performance.
 /// Not human-readable. Uses bincode's standard configuration.
+///
+/// Deprecated: bincode 2 is unmaintained (RUSTSEC-2025-0141). Use
+/// [`MessagePackFormat`](super::MessagePackFormat), the default since 0.3, or
+/// [`PostcardFormat`](super::PostcardFormat).
+#[deprecated(
+    since = "0.3.0",
+    note = "use `MessagePackFormat`, the default since 0.3, or `PostcardFormat`; bincode support is removed in 0.4"
+)]
 #[derive(Debug, Clone, Copy, Default)]
 pub struct BincodeFormat;
 

@@ -600,7 +600,7 @@ What each choice costs:
 - **RON** can't read back some combinations of serde attributes that it writes, and has no `u128`.
 - **JSON** stores byte strings, such as HTTP bodies, as arrays of numbers.
 
-Bincode is still available, but bincode 2 is unmaintained ([RUSTSEC-2025-0141](https://rustsec.org/advisories/RUSTSEC-2025-0141)).
+Bincode is deprecated and will be removed in 0.4: bincode 2 is unmaintained ([RUSTSEC-2025-0141](https://rustsec.org/advisories/RUSTSEC-2025-0141)).
 
 **Latency by input**, one `Backend::get` (read) or `Backend::set` (write) on Moka, median of 100 samples:
 

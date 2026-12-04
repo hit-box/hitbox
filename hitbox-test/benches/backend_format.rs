@@ -25,6 +25,9 @@
 //! Each write group prints the stored size of every input in every format before timing.
 //! Writes and reads cycle through 100 keys, so a row holds at most 100 entries.
 
+// Compares formats, including the deprecated BincodeFormat.
+#![allow(deprecated)]
+
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 

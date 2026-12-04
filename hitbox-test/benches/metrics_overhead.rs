@@ -3,6 +3,9 @@
 //! A Prometheus recorder is installed either way, so comparing a run with
 //! `--features metrics` against one without shows what recording costs.
 
+// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
+#![allow(deprecated)]
+
 use std::thread;
 use std::time::Duration;
 

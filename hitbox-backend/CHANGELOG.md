@@ -27,6 +27,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `Backend::value_format` defaults to `MessagePackFormat` instead of `BincodeFormat`, so third-party backends that don't override it write MessagePack. MessagePack writes struct fields by name; `PostcardFormat` stores structs smaller but fails at runtime on `#[serde(untagged)]`, `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` and `serde_json::Value` ([#319](https://github.com/hit-box/hitbox/pull/319))
 - **Breaking:** `serialize_tags` and `deserialize_tags` write and read postcard instead of bincode, and `deserialize_tags` rejects bytes left after the tags ([#319](https://github.com/hit-box/hitbox/pull/319))
 
+### Deprecated
+- `BincodeFormat` and the `Bincode` variants of `FormatSerializer`, `FormatDeserializer` and `FormatTypeId`: bincode 2 is unmaintained (RUSTSEC-2025-0141), so 0.4 removes them. Use `MessagePackFormat` or `PostcardFormat` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+
 ### Fixed
 - Bincode, JSON and RON formats and the gzip and zstd compressors return buffers without spare capacity, so in-process backends such as moka no longer hold up to 2× the memory their byte limit counts ([#302](https://github.com/hit-box/hitbox/pull/302))
 - `CacheKeyFormat::UrlEncoded` reads `_prefix` and `_version` by position, so key parts with those names round-trip instead of replacing the key's metadata ([#318](https://github.com/hit-box/hitbox/pull/318))
