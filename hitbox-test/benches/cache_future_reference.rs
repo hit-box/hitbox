@@ -10,6 +10,9 @@
 //!
 //! Run with: cargo bench -p hitbox-test --bench cache_future_reference
 
+// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
+#![allow(deprecated)]
+
 use std::future::Ready;
 use std::sync::Arc;
 use std::time::Duration;

@@ -11,7 +11,7 @@ The crate is organized around several key concepts:
 
 - **[`Backend`]** - Low-level dyn-compatible trait for raw byte storage operations (read/write/remove)
 - **[`CacheBackend`]** - High-level trait with typed operations that handle serialization
-- **[`Format`](format::Format)** - Serialization format abstraction (JSON, Bincode, Postcard, MessagePack, RON, Rkyv)
+- **[`Format`](format::Format)** - Serialization format abstraction (MessagePack, Postcard, JSON, RON, Rkyv, and the deprecated Bincode)
 - **[`Compressor`]** - Compression abstraction (Passthrough, Gzip, Zstd)
 - **[`CompositionBackend`]** - Multi-tier caching (L1/L2)
 
@@ -72,7 +72,7 @@ This provides typed `get`, `set`, and `delete` operations with automatic seriali
 |--------|-------|------|----------------|
 | [`MessagePackFormat`](format::MessagePackFormat) (default) | Fast*** | Compact*** | No |
 | [`PostcardFormat`](format::PostcardFormat) | Fast | Compact | No** |
-| [`BincodeFormat`](format::BincodeFormat) | Fast | Compact | No |
+| [`BincodeFormat`](format::BincodeFormat) (deprecated, removed in 0.4) | Fast | Compact | No |
 | [`JsonFormat`](format::JsonFormat) | Slow | Large | Partial* |
 | [`RonFormat`](format::RonFormat) | Medium | Medium | Yes |
 | `RkyvFormat` | Fastest reads | Compact | No |

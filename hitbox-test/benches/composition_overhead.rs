@@ -1,3 +1,6 @@
+// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
+#![allow(deprecated)]
+
 use bytes::Bytes;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use hitbox::offload::OffloadManager;

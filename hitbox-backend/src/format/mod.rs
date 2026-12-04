@@ -119,6 +119,7 @@ mod postcard;
 mod rkyv;
 mod ron;
 
+#[allow(deprecated)]
 pub use bincode::BincodeFormat;
 pub use json::JsonFormat;
 pub use message_pack::MessagePackFormat;
@@ -186,6 +187,10 @@ pub enum FormatTypeId {
     /// JSON format.
     Json,
     /// Bincode format.
+    #[deprecated(
+        since = "0.3.0",
+        note = "use `MessagePackFormat`, the default since 0.3, or `PostcardFormat`; bincode support is removed in 0.4"
+    )]
     Bincode,
     /// Postcard format.
     Postcard,
@@ -211,6 +216,10 @@ pub enum FormatSerializer<'a> {
     #[cfg(feature = "rkyv_format")]
     Rkyv(&'a mut AlignedVec),
     /// Bincode serializer (opaque, cannot be constructed externally).
+    #[deprecated(
+        since = "0.3.0",
+        note = "use `MessagePackFormat`, the default since 0.3, or `PostcardFormat`; bincode support is removed in 0.4"
+    )]
     Bincode(BincodeEncoder<'a>),
     /// Postcard serializer (opaque, cannot be constructed externally).
     Postcard(PostcardEncoder<'a>),
@@ -222,6 +231,7 @@ impl<'a> FormatSerializer<'a> {
     /// Serializes a value using the underlying format.
     ///
     /// Dispatches to the appropriate serialization backend automatically.
+    #[allow(deprecated)] // dispatches the deprecated `Bincode` variant until 0.4
     pub fn serialize<T>(&mut self, value: &T) -> Result<(), FormatError>
     where
         T: Cacheable,
@@ -269,6 +279,10 @@ pub enum FormatDeserializer<'a> {
     #[cfg(feature = "rkyv_format")]
     Rkyv(&'a [u8]),
     /// Bincode deserializer (opaque, cannot be constructed externally).
+    #[deprecated(
+        since = "0.3.0",
+        note = "use `MessagePackFormat`, the default since 0.3, or `PostcardFormat`; bincode support is removed in 0.4"
+    )]
     Bincode(BincodeDecoder<'a>),
     /// Postcard deserializer (opaque, cannot be constructed externally).
     Postcard(PostcardDecoder<'a>),
@@ -280,6 +294,7 @@ impl<'a> FormatDeserializer<'a> {
     /// Deserializes a value using the underlying format.
     ///
     /// Dispatches to the appropriate deserialization backend automatically.
+    #[allow(deprecated)] // dispatches the deprecated `Bincode` variant until 0.4
     pub fn deserialize<T>(&mut self) -> Result<T, FormatError>
     where
         T: Cacheable,
@@ -501,6 +516,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)] // bincode is still supported in 0.3
     fn serialized_buffers_have_no_spare_capacity() {
         let spare: Vec<_> = [
             &BincodeFormat as &dyn Format,

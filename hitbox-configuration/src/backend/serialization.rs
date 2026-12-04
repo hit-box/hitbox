@@ -1,7 +1,7 @@
 use hitbox_backend::CacheKeyFormat;
-use hitbox_backend::format::{
-    BincodeFormat, Format, JsonFormat, MessagePackFormat, PostcardFormat,
-};
+#[allow(deprecated)] // `Bincode` stays configurable until 0.4
+use hitbox_backend::format::BincodeFormat;
+use hitbox_backend::format::{Format, JsonFormat, MessagePackFormat, PostcardFormat};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
@@ -46,6 +46,8 @@ impl KeySerialization {
 #[derive(Debug, Clone, Deserialize, Serialize, PartialEq, Eq)]
 pub enum ValueSerialization {
     Json,
+    /// Deprecated: bincode support is removed in 0.4. Use `MessagePack`, the default of
+    /// every built-in backend since 0.3, or `Postcard`.
     Bincode,
     Postcard,
     MessagePack,
@@ -57,6 +59,7 @@ impl ValueSerialization {
     pub fn to_serializer(&self) -> Arc<dyn Format> {
         match self {
             ValueSerialization::Json => Arc::new(JsonFormat),
+            #[allow(deprecated)]
             ValueSerialization::Bincode => Arc::new(BincodeFormat),
             ValueSerialization::Postcard => Arc::new(PostcardFormat),
             ValueSerialization::MessagePack => Arc::new(MessagePackFormat),
