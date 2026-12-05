@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** binary formats store a response as two byte strings, a postcard-encoded head (status, version, headers, trailers) and the body, so headers no longer pass through the outer format: a Moka read with 20 headers takes 1.3 µs instead of 2.2 µs, one with 6 headers 0.82 µs instead of 1.0 µs, and a 1 MB write 38 µs instead of 64 µs; JSON and RON keep their shape ([#317](https://github.com/hit-box/hitbox/pull/317))
 
 ### Fixed
+- `Transform::Truncate` counts characters and no longer panics when the length falls inside a multi-byte character, such as a percent-decoded non-ASCII query value ([#328](https://github.com/hit-box/hitbox/pull/328))
 - jq integer overflow near `i64::MAX`/`i64::MIN` ([#294](https://github.com/hit-box/hitbox/pull/294))
 - JSON and RON formats keep header and trailer values with non-ASCII bytes (such as a raw UTF-8 filename in `Content-Disposition`); `http_serde` dropped them, so cache hits returned responses without those headers ([#313](https://github.com/hit-box/hitbox/pull/313))
 
