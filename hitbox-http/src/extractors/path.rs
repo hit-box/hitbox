@@ -1,13 +1,13 @@
-use actix_router::ResourceDef;
 use async_trait::async_trait;
 use hitbox::{Extractor, KeyPart, KeyParts};
 
 use crate::CacheableHttpRequest;
+use crate::path::{PathPattern, PathPatternError};
 
 /// Extracts path parameters as cache key parts.
 ///
-/// Uses [actix-router](https://docs.rs/actix-router) patterns to match and
-/// extract named segments from the request path.
+/// Uses [path patterns](crate::path) to match and extract named segments from the
+/// request path. A path that does not match the pattern adds no key parts.
 ///
 /// # Type Parameters
 ///
@@ -17,8 +17,9 @@ use crate::CacheableHttpRequest;
 /// # Pattern Syntax
 ///
 /// - `{name}` — captures a path segment (characters until `/`)
-/// - `{name:regex}` — captures with regex constraint (e.g., `{id:\d+}`)
-/// - `{tail}*` — captures remaining path (e.g., `/blob/{path}*` matches `/blob/a/b/c`)
+/// - `{*tail}` — captures the rest of the path (e.g., `/blob/{*path}` matches `/blob/a/b/c`)
+///
+/// See the [`path`](crate::path) module for the details.
 ///
 /// # Examples
 ///
@@ -46,17 +47,17 @@ use crate::CacheableHttpRequest;
 /// |--------------|---------|---------------------|
 /// | `/users/42` | `/users/{id}` | `id=42` |
 /// | `/api/v2/items` | `/api/{version}/items` | `version=v2` |
-/// | `/files/docs/report.pdf` | `/files/{path}*` | `path=docs/report.pdf` |
+/// | `/files/docs/report.pdf` | `/files/{*path}` | `path=docs/report.pdf` |
 /// | `/orders/123/items/456` | `/orders/{order_id}/items/{item_id}` | `order_id=123&item_id=456` |
 #[derive(Debug)]
 pub struct Path<E> {
     inner: E,
-    resource: ResourceDef,
+    pattern: PathPattern,
 }
 
 /// Configuration for the path extractor.
 ///
-/// Wraps a path pattern string using [actix-router](https://docs.rs/actix-router) syntax.
+/// Wraps a compiled [path pattern](crate::path).
 ///
 /// # Examples
 ///
@@ -70,33 +71,67 @@ pub struct Path<E> {
 /// ```
 #[derive(Debug, Clone)]
 pub struct PathConfig {
-    pub(crate) pattern: String,
+    pub(crate) pattern: PathPattern,
 }
 
 impl PathConfig {
     /// Creates a path extractor configuration with the given pattern.
     ///
     /// See [`Path`] for pattern syntax documentation.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the pattern is malformed, which suits a pattern written in the
+    /// code. Use [`try_pattern`](Self::try_pattern) for a pattern that comes from
+    /// outside, such as a configuration file.
     pub fn pattern(pattern: impl Into<String>) -> Self {
-        PathConfig {
-            pattern: pattern.into(),
-        }
+        Self::try_pattern(pattern).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Creates a path extractor configuration, rejecting a malformed pattern.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PathPatternError`] when the pattern is malformed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hitbox_http::extractors::PathConfig;
+    ///
+    /// assert!(PathConfig::try_pattern("/users/{user_id}").is_ok());
+    /// assert!(PathConfig::try_pattern("/users/{user_id").is_err());
+    /// ```
+    pub fn try_pattern(pattern: impl Into<String>) -> Result<Self, PathPatternError> {
+        PathPattern::new(pattern).map(|pattern| PathConfig { pattern })
+    }
+}
+
+impl From<PathPattern> for PathConfig {
+    fn from(pattern: PathPattern) -> Self {
+        PathConfig { pattern }
     }
 }
 
 impl From<&str> for PathConfig {
+    /// Shorthand for [`PathConfig::pattern`], with the same panic on a malformed
+    /// pattern.
     fn from(pattern: &str) -> Self {
         PathConfig::pattern(pattern)
     }
 }
 
 impl From<String> for PathConfig {
+    /// Shorthand for [`PathConfig::pattern`], with the same panic on a malformed
+    /// pattern.
     fn from(pattern: String) -> Self {
         PathConfig::pattern(pattern)
     }
 }
 
 impl From<&String> for PathConfig {
+    /// Shorthand for [`PathConfig::pattern`], with the same panic on a malformed
+    /// pattern.
     fn from(pattern: &String) -> Self {
         PathConfig::pattern(pattern.as_str())
     }
@@ -128,10 +163,9 @@ where
     E: Extractor,
 {
     fn path(self, config: impl Into<PathConfig>) -> Path<Self> {
-        let config = config.into();
         Path {
             inner: self,
-            resource: ResourceDef::from(config.pattern.as_str()),
+            pattern: config.into().pattern,
         }
     }
 }
@@ -146,10 +180,11 @@ where
     type Subject = E::Subject;
 
     async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject> {
-        let mut path = actix_router::Path::new(subject.parts().uri.path());
-        self.resource.capture_match_info(&mut path);
-        let mut matched_parts = path
-            .iter()
+        let mut matched_parts = self
+            .pattern
+            .captures(subject.parts().uri.path())
+            .unwrap_or_default()
+            .into_iter()
             .map(|(key, value)| KeyPart::new(key, Some(value)))
             .collect::<Vec<_>>();
         let mut parts = self.inner.get(subject).await;

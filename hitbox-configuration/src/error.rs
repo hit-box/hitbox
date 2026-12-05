@@ -35,6 +35,13 @@ pub enum ConfigError {
         error: regex::Error,
     },
 
+    /// Invalid path pattern in a `Path` predicate or extractor
+    ///
+    /// The message is the pattern error's own: it names the pattern and what is
+    /// wrong with it.
+    #[error(transparent)]
+    InvalidPathPattern(#[from] hitbox_http::path::PathPatternError),
+
     /// Invalid predicate configuration
     #[error("Invalid predicate: {0}")]
     InvalidPredicate(String),

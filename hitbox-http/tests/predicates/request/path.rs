@@ -77,3 +77,42 @@ async fn test_request_path_from_conversions() {
     let prediction = predicate.check(request).await;
     assert!(matches!(prediction, PredicateResult::Cacheable(_)));
 }
+
+async fn regex_matches(regex: &str, path: &str) -> bool {
+    let request = CacheableHttpRequest::from_request(
+        Request::builder()
+            .uri(path)
+            .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+            .unwrap(),
+    );
+    let predicate = NeutralRequestPredicate::new().path(path::Operation::regex(regex).unwrap());
+    matches!(
+        predicate.check(request).await,
+        PredicateResult::Cacheable(_)
+    )
+}
+
+#[tokio::test]
+async fn test_request_path_regex_matches_the_path() {
+    assert!(regex_matches(r"^/users/\d+$", "/users/42").await);
+    assert!(!regex_matches(r"^/users/\d+$", "/users/alice").await);
+    assert!(!regex_matches(r"^/users/\d+$", "/users/42/posts").await);
+}
+
+#[tokio::test]
+async fn test_request_path_regex_is_searched_for_anywhere_in_the_path() {
+    assert!(regex_matches(r"\.(css|js)$", "/static/app.js").await);
+    assert!(regex_matches("users", "/api/users/42").await);
+    assert!(!regex_matches(r"\.(css|js)$", "/static/app.json").await);
+}
+
+#[tokio::test]
+async fn test_request_path_regex_does_not_see_the_query() {
+    assert!(!regex_matches("page", "/items?page=2").await);
+    assert!(regex_matches("^/items$", "/items?page=2").await);
+}
+
+#[test]
+fn test_request_path_regex_that_does_not_compile_is_an_error() {
+    assert!(path::Operation::regex(r"^/users/(\d+$").is_err());
+}

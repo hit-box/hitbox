@@ -41,7 +41,7 @@ impl Extractor {
     {
         match self {
             Extractor::Method(method) => Ok(method.into_extractors(inner)),
-            Extractor::Path(path) => Ok(path.into_extractors(inner)),
+            Extractor::Path(path) => path.into_extractors(inner),
             Extractor::Query(query) => query.into_extractors(inner),
             Extractor::Body(body) => body.into_extractors(inner),
             Extractor::Header(header) => header.into_extractors(inner),

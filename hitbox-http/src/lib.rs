@@ -6,6 +6,7 @@ mod cache_status;
 mod cacheable;
 pub mod extractors;
 pub mod jq;
+pub mod path;
 pub mod predicates;
 pub mod query;
 /// HTTP request types and cache policy evaluation.

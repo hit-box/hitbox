@@ -162,7 +162,7 @@ impl ConfigEndpoint {
             MaybeUndefined::Undefined => Ok(Box::new(
                 NeutralExtractor::<ReqBody>::new()
                     .method(MethodConfig::new())
-                    .path("{path}*"),
+                    .path("{*path}"),
             )),
             MaybeUndefined::Value(extractors) => extractors.iter().cloned().try_rfold(
                 Box::new(NeutralExtractor::<ReqBody>::new()) as RequestExtractor<ReqBody>,
