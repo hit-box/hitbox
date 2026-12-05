@@ -30,7 +30,6 @@ thiserror = { workspace = true }
 humantime-serde = "1"
 regex = { workspace = true }
 bytes = { workspace = true }
-rkyv = { workspace = true, optional = true }
 
 [features]
 default = []
@@ -39,7 +38,10 @@ feoxdb = ["hitbox-feoxdb"]
 redis = ["hitbox-redis"]
 gzip = ["hitbox-backend/gzip"]
 zstd = ["hitbox-backend/zstd"]
-rkyv_format = ["dep:rkyv", "hitbox-backend/rkyv_format"]
+# `rkyv_format` adds rkyv bounds to `hitbox::Cacheable`, so the cached HTTP response
+# type needs its rkyv support too: without `hitbox-http/rkyv_format` a project that
+# enables only this feature cannot compile `hitbox-tower`.
+rkyv_format = ["hitbox-backend/rkyv_format", "hitbox-http/rkyv_format"]
 
 
 [dev-dependencies]
