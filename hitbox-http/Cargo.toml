@@ -30,7 +30,6 @@ chrono = { workspace = true }
 hyper = { workspace = true }
 futures = { workspace = true }
 pin-project = { workspace = true }
-actix-router = "0.5"
 serde_qs = "0.15"
 serde = { workspace = true }
 serde_json = { workspace = true }
@@ -40,6 +39,7 @@ jaq-std = "3.0"
 # the subject's `http::Extensions`.
 jaq-json = { version = "2.0", features = ["sync"] }
 regex = { workspace = true }
+matchit = "0.9.2"
 tracing = { workspace = true }
 sha2 = "0.10"
 hex = "0.4"

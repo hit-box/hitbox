@@ -72,7 +72,7 @@ let backend = MokaBackend::builder().max_entries(1000).build();
 let config = Config::builder()
     .request_predicate(request::predicate().method(http::Method::GET))
     .response_predicate(response::predicate())
-    .extractor(request::extractor().method(MethodConfig::new()).path("/{path}*"))  // Key from method+path
+    .extractor(request::extractor().method(MethodConfig::new()).path("/{*path}"))  // Key from method+path
     .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
     .build();
 

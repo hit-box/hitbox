@@ -1,7 +1,7 @@
-use hitbox_http::extractors::path::PathExtractor;
+use hitbox_http::extractors::path::{PathConfig, PathExtractor};
 use serde::{Deserialize, Serialize};
 
-use crate::RequestExtractor;
+use crate::{ConfigError, RequestExtractor};
 
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
 pub struct Path(String);
@@ -11,15 +11,21 @@ impl Path {
         Self(resource.into())
     }
 
+    /// Adds this path extractor on top of `inner`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ConfigError::InvalidPathPattern`] when the pattern is malformed.
     pub fn into_extractors<ReqBody>(
         self,
         inner: RequestExtractor<ReqBody>,
-    ) -> RequestExtractor<ReqBody>
+    ) -> Result<RequestExtractor<ReqBody>, ConfigError>
     where
         ReqBody: hyper::body::Body + Send + 'static,
         ReqBody::Error: Send,
         ReqBody::Data: Send,
     {
-        Box::new(inner.path(&self.0))
+        let config = PathConfig::try_pattern(self.0)?;
+        Ok(Box::new(inner.path(config)))
     }
 }

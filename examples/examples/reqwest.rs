@@ -54,7 +54,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .extractor(
             request::extractor()
                 .method(MethodConfig::new())
-                .path("/{path}*"),
+                .path("/{*path}"),
         )
         .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
         .build();

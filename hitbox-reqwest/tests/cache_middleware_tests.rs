@@ -40,7 +40,7 @@ async fn test_cache_miss_then_hit() {
         .extractor(
             request::extractor()
                 .method(MethodConfig::new())
-                .path("/{path}*"),
+                .path("/{*path}"),
         )
         .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
         .build();
@@ -95,7 +95,7 @@ async fn test_response_integrity() {
         .extractor(
             request::extractor()
                 .method(MethodConfig::new())
-                .path("/{path}*"),
+                .path("/{*path}"),
         )
         .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
         .build();
@@ -167,7 +167,7 @@ async fn test_body_limit_exceeded_returns_full_body() {
         .extractor(
             request::extractor()
                 .method(MethodConfig::new())
-                .path("/{path}*"),
+                .path("/{*path}"),
         )
         .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
         .build();
