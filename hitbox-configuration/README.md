@@ -41,24 +41,63 @@ let config = Endpoint::<Empty<Bytes>, Empty<Bytes>>::builder()
 
 ## YAML Configuration Example
 
+A configuration file can hold a backend and a list of endpoints:
+
 ```yaml
 backend:
   type: Moka
   max_capacity: 10000
+  key:
+    format: Bitcode
+  value:
+    format: MessagePack
 
-request:
-  - Method: GET
-  - Path: "/api/users/{id}"
-
-response:
-  - Status: Success
-
-extractors:
-  - Method:
-  - Path: "/api/users/{id}"
-
-policy:
-  Enabled:
-    ttl: 60
-    stale: 300
+endpoints:
+  - name: user-by-id
+    request:
+      - Method: GET
+      - Path: "/api/users/{id}"
+    response:
+      - Status: Success
+    extractors:
+      - Method:
+      - Path: "/api/users/{id}"
+    policy:
+      Enabled:
+        ttl: 5m
 ```
+
+This endpoint caches the response to `GET /api/users/{id}` when its status is 2xx.
+The cache key holds the method and the `id`. An entry lives for five minutes.
+
+The crate has a type for each part of the file: [`Backend`] and [`ConfigEndpoints`].
+The layout of the file is yours:
+
+```rust,no_run
+use bytes::Bytes;
+use hitbox_configuration::{Backend, ConfigEndpoints, Endpoint, parse_config};
+use http_body_util::Full;
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+struct Config {
+    backend: Backend,
+    endpoints: ConfigEndpoints,
+}
+
+type Body = Full<Bytes>;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let yaml = std::fs::read_to_string("hitbox.yaml")?;
+    let config: Config = parse_config(&yaml)?;
+
+    // `into_backend` needs the feature of the backend: `moka` for this file
+    let backend = config.backend.into_backend()?;
+    let endpoints: Vec<Endpoint<Body, Body>> = config.endpoints.into_endpoints()?;
+
+    Ok(())
+}
+```
+
+Give the backend and the endpoints to the `Cache` layer of `hitbox-tower`:
+`Cache::builder().backend(backend).config(SelectiveConfig::new(endpoints)).build()`.
