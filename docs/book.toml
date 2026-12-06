@@ -1,0 +1,17 @@
+[book]
+title = "Hitbox"
+description = "The guide to the Hitbox caching framework"
+authors = ["Hitbox team"]
+language = "en"
+
+[build]
+# A chapter of `SUMMARY.md` with no file is an error
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/hit-box/hitbox"
+edit-url-template = "https://github.com/hit-box/hitbox/edit/main/docs/{path}"
+
+[output.html.playground]
+# The examples use the Hitbox crates, and the playground does not have them
+runnable = false

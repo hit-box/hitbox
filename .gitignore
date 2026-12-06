@@ -14,7 +14,9 @@ tarpaulin-report.html
 
 # Local development
 .context/
-docs/
+
+# Output of `mdbook build docs`
+/docs/book/
 
 # Coverage artifacts
 *.profraw

@@ -2,6 +2,8 @@
 
 mod app;
 pub mod backend;
+#[cfg(doctest)]
+mod book;
 pub mod cache_key;
 pub mod core;
 pub mod fsm;
