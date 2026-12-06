@@ -1,6 +1,6 @@
 //! Path predicate configuration.
 
-use hitbox_http::predicates::conditions::Or;
+use hitbox_http::predicates::conditions::{And, Or};
 use hitbox_http::predicates::request::path::Operation;
 use hitbox_http::predicates::request::{self, PathPredicate};
 use hyper::body::Body as HttpBody;
@@ -50,6 +50,9 @@ impl PathOperation {
                     Box::new(request::predicate().path(Operation::pattern(pattern)))
                 })
                 .reduce(|acc, predicate| Box::new(Or::new(predicate, acc)))
+                // `inner` holds the predicates that come after this one. They run second:
+                // a request that fails here keeps its body unread
+                .map(|any| Box::new(And::new(any, inner)) as RequestPredicate<ReqBody>)
                 .ok_or(ConfigError::EmptyPathList),
         }
     }
