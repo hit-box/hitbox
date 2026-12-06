@@ -2,7 +2,7 @@ pub mod header;
 pub mod status;
 
 use hitbox_http::predicates::NeutralResponsePredicate;
-use hitbox_http::predicates::conditions::Or;
+use hitbox_http::predicates::conditions::{And, Or};
 use hyper::body::Body as HttpBody;
 use serde::{Deserialize, Serialize};
 
@@ -71,6 +71,8 @@ impl Operation {
                                     as ResponsePredicate<ReqBody>)?;
                             Ok(Box::new(Or::new(predicate, acc)) as ResponsePredicate<ReqBody>)
                         })
+                        // `inner` holds the predicates that come before this one. They apply too
+                        .map(|any| Box::new(And::new(inner, any)) as ResponsePredicate<ReqBody>)
                     }
                 }
             }

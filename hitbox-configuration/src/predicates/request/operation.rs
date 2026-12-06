@@ -1,5 +1,5 @@
 use hitbox_http::predicates::NeutralRequestPredicate;
-use hitbox_http::predicates::conditions::{Not, Or};
+use hitbox_http::predicates::conditions::{And, Not, Or};
 use hyper::body::Body as HttpBody;
 use serde::{Deserialize, Serialize};
 
@@ -41,6 +41,9 @@ impl Operation {
                                     ))?;
                             Ok(Box::new(Or::new(predicate, acc)) as RequestPredicate<ReqBody>)
                         })
+                        // `inner` holds the predicates that come after this one. They run second:
+                        // a request that fails here keeps its body unread
+                        .map(|any| Box::new(And::new(any, inner)) as RequestPredicate<ReqBody>)
                     }
                 }
             }
@@ -50,7 +53,9 @@ impl Operation {
             Operation::Not(expression) => {
                 let predicate =
                     expression.into_predicates(Box::new(NeutralRequestPredicate::<_>::new()))?;
-                Ok(Box::new(Not::new(predicate)))
+                // `inner` holds the predicates that come after this one. They run second:
+                // a request that fails here keeps its body unread
+                Ok(Box::new(And::new(Not::new(predicate), inner)))
             }
         }
     }

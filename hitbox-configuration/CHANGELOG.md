@@ -34,3 +34,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - README doctest missing type annotations for `Endpoint::builder()` ([#253](https://github.com/hit-box/hitbox/pull/253))
+- An endpoint applies all its predicates: the predicates after `Or`, `Not` or `Path: {in: [...]}` in a `request` list, and those before `Or` in a `response` `And`, had no effect, so the endpoint cached requests and responses that it must not cache ([#332](https://github.com/hit-box/hitbox/pull/332))
