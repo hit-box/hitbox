@@ -5,13 +5,10 @@
 //! - Response with paginated JSON data (~5KB)
 //! - Multiple predicates (method, path, headers)
 //! - Multiple extractors (method, path, query, header with hash)
-//! - Moka backend with Bincode format
+//! - Moka backend with the default MessagePack format
 //! - Real CacheFuture state machine
 //!
 //! Run with: cargo bench -p hitbox-test --bench cache_future_reference
-
-// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
-#![allow(deprecated)]
 
 use std::future::Ready;
 use std::sync::Arc;
@@ -28,7 +25,6 @@ use hitbox::predicate::Predicate;
 use hitbox_backend::composition::policy::{
     CompositionPolicy, OptimisticParallelWritePolicy, RaceReadPolicy, RefillPolicy,
 };
-use hitbox_backend::format::BincodeFormat;
 use hitbox_backend::{CacheBackend, CompositionBackend, PassthroughCompressor};
 use hitbox_configuration::{Backend as ConfigBackend, ConfigEndpoints, Endpoint};
 use hitbox_core::DisabledOffload;
@@ -269,7 +265,6 @@ fn bench_compare_cache_write(c: &mut Criterion) {
     // ===== Static backend setup =====
     let static_backend = MokaBackend::builder()
         .max_entries(10000)
-        .value_format(BincodeFormat)
         .compressor(PassthroughCompressor)
         .build();
 
@@ -336,7 +331,6 @@ fn bench_compare_cache_read(c: &mut Criterion) {
     // ===== Static backend setup =====
     let static_backend = MokaBackend::builder()
         .max_entries(10000)
-        .value_format(BincodeFormat)
         .compressor(PassthroughCompressor)
         .build();
 
@@ -424,12 +418,10 @@ fn bench_compare_composition_read(c: &mut Criterion) {
     // ===== Static CompositionBackend setup (concrete types) =====
     let static_l1 = MokaBackend::builder()
         .max_entries(10000)
-        .value_format(BincodeFormat)
         .compressor(PassthroughCompressor)
         .build();
     let static_l2 = MokaBackend::builder()
         .max_entries(10000)
-        .value_format(BincodeFormat)
         .compressor(PassthroughCompressor)
         .build();
     // Use RaceReadPolicy for read benchmarks
@@ -468,14 +460,12 @@ fn bench_compare_composition_read(c: &mut Criterion) {
     let dyn_l1: Arc<dyn Backend + Send> = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );
     let dyn_l2: Arc<dyn Backend + Send> = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );
@@ -541,12 +531,10 @@ fn bench_compare_composition_write(c: &mut Criterion) {
     // ===== Static CompositionBackend setup (concrete types) =====
     let static_l1 = MokaBackend::builder()
         .max_entries(10000)
-        .value_format(BincodeFormat)
         .compressor(PassthroughCompressor)
         .build();
     let static_l2 = MokaBackend::builder()
         .max_entries(10000)
-        .value_format(BincodeFormat)
         .compressor(PassthroughCompressor)
         .build();
     // Use OptimisticParallelWritePolicy for write benchmarks
@@ -576,14 +564,12 @@ fn bench_compare_composition_write(c: &mut Criterion) {
     let dyn_l1: Arc<dyn Backend + Send> = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );
     let dyn_l2: Arc<dyn Backend + Send> = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );
@@ -773,7 +759,6 @@ fn bench_compare_cache_future_hit(c: &mut Criterion) {
     let static_backend = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );
@@ -924,7 +909,6 @@ fn bench_compare_cache_future_miss(c: &mut Criterion) {
     let static_backend = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );
@@ -1141,7 +1125,6 @@ fn bench_compare_body_cache_future_hit(c: &mut Criterion) {
     let static_backend = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );
@@ -1291,7 +1274,6 @@ fn bench_compare_body_cache_future_miss(c: &mut Criterion) {
     let static_backend = Arc::new(
         MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build(),
     );

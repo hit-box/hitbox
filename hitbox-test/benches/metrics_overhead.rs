@@ -3,9 +3,6 @@
 //! A Prometheus recorder is installed either way, so comparing a run with
 //! `--features metrics` against one without shows what recording costs.
 
-// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
-#![allow(deprecated)]
-
 use std::thread;
 use std::time::Duration;
 
@@ -14,7 +11,6 @@ use criterion::{Criterion, criterion_group, criterion_main};
 use hitbox::offload::OffloadManager;
 use hitbox::{CacheKey, CacheableResponse};
 use hitbox_backend::composition::policy::{CompositionPolicy, RefillPolicy};
-use hitbox_backend::format::BincodeFormat;
 use hitbox_backend::{CacheBackend, CompositionBackend, PassthroughCompressor};
 use hitbox_core::{CacheContext, CacheValue};
 use hitbox_http::{BufferedBody, CacheableHttpResponse, SerializableHttpResponse};
@@ -49,10 +45,9 @@ async fn generate_response(size_bytes: usize) -> SerializableHttpResponse {
     }
 }
 
-fn moka() -> MokaBackend<BincodeFormat> {
+fn moka() -> MokaBackend {
     MokaBackend::builder()
         .max_entries(10000)
-        .value_format(BincodeFormat)
         .compressor(PassthroughCompressor)
         .build()
 }

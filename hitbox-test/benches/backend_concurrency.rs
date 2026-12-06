@@ -1,9 +1,5 @@
-// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
-#![allow(deprecated)]
-
 use bytes::Bytes;
 use hitbox::{CacheKey, CacheableResponse};
-use hitbox_backend::format::BincodeFormat;
 use hitbox_backend::{Backend, CacheBackend, PassthroughCompressor};
 use hitbox_core::{CacheContext, CacheValue};
 use hitbox_feoxdb::FeOxDbBackend;
@@ -277,7 +273,6 @@ async fn main() {
         let backend = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -340,7 +335,6 @@ async fn main() {
         let backend = Arc::new(
             FeOxDbBackend::builder()
                 .path(db_path.to_string_lossy().to_string())
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build()
                 .unwrap(),
@@ -422,7 +416,6 @@ async fn main() {
         let backend = Arc::new(
             RedisBackend::builder()
                 .connection(hitbox_redis::ConnectionMode::single(redis_url.clone()))
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build()
                 .expect("Failed to create Redis backend"),

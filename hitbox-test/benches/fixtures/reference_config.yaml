@@ -7,7 +7,7 @@ backend:
   key:
     format: Bitcode
   value:
-    format: Bincode
+    format: MessagePack
     compression:
       type: Disabled
 
