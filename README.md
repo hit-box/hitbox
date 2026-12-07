@@ -508,79 +508,91 @@ Change caching rules at runtime - no recompilation needed.
 
 ## Benchmarks
 
-These benchmarks help you understand the performance characteristics of Hitbox and make informed decisions about configuration. All micro-benchmarks use [Criterion.rs](https://github.com/bheisler/criterion.rs) with 100 samples.
+These benchmarks help you understand the performance characteristics of Hitbox and make informed decisions about configuration. All micro-benchmarks use [Criterion.rs](https://github.com/bheisler/criterion.rs) with 100 samples. Every number comes from one machine, described in [Benchmark Environment](#benchmark-environment), and is the mean of the medians of two runs. Backends use the default MessagePack format unless a table says otherwise.
 
 ### Is Hitbox Worth It?
 
-**Worst case (100% cache misses):** Hitbox adds only **~20 µs** (microseconds, not milliseconds) overhead per request. This is negligible for most services.
+**Worst case (100% cache misses):** Hitbox adds about **9 µs** (microseconds, not milliseconds) per request. This is negligible for most services.
 
-**With cache hits:** Even if your handler is trivial (just returning static JSON with no I/O or CPU-heavy operations), cache hits are faster because they skip response serialization. Reading pre-serialized bytes from cache (~2 µs) is faster than serializing a struct to JSON every time.
+**With cache hits:** Even if your handler is trivial (just returning static JSON with no I/O or CPU-heavy operations), cache hits are faster because they skip response serialization. Reading pre-serialized bytes from cache (~0.8 µs) is faster than serializing a struct to JSON every time.
 
 **With slow upstreams:** The improvement scales with your upstream latency.
 
-**Load test (50ms simulated backend latency):**
+**Load test (50 ms simulated backend latency, 50 connections, Moka with the Rkyv format):**
 
 | Metric | Without Cache | With Hitbox | Improvement |
 |--------|---------------|-------------|-------------|
-| Throughput | 970 req/s | 167,270 req/s | **172x** |
-| Avg Latency | 51.6 ms | 0.295 ms | **175x** |
-| p99 Latency | 52.7 ms | 0.917 ms | **57x** |
+| Throughput | 971 req/s | 563,400 req/s | **580x** |
+| Avg Latency | 51.5 ms | 0.088 ms | **588x** |
+| p99 Latency | 52.5 ms | 0.218 ms | **241x** |
 
-The slower your upstream, the bigger the win from caching.
+The load generator runs on the same machine as the server. The slower your upstream, the bigger the win from caching.
 
 ### What Latency Does Hitbox Add?
 
-**On cache HIT:** Hitbox *replaces* your upstream latency with just ~10-12 µs — this is a win.
+**On cache HIT:** Hitbox *replaces* your upstream latency with about 5 µs — this is a win.
 
-**On cache MISS:** Hitbox *adds* ~20 µs overhead on top of your upstream latency.
+**On cache MISS:** Hitbox *adds* about 9 µs on top of your upstream latency.
 
-The exact overhead depends on your predicates, extractors, and backend choice. Here's a typical breakdown:
+The exact overhead depends on your predicates, extractors, and backend choice. Here's a typical breakdown of a hit:
 
 | Component | Latency Added |
 |-----------|---------------|
-| Predicate evaluation (method + path + 2 headers) | ~1.3 µs |
-| Cache key extraction | ~5.5 µs |
-| Backend read (Moka, 5KB response) | ~2 µs |
-| **Total overhead** | **~10-12 µs** |
+| Predicate evaluation (method + path + 2 headers) | 0.9–1.2 µs |
+| Cache key extraction (method, path, query, hashed header) | 3.0–3.3 µs |
+| Backend read (Moka, 5 KB response) | 0.8 µs |
+| **Total** | **5.1–5.6 µs** |
 
-For comparison: localhost Redis adds ~150 µs, same-datacenter Redis adds ~20 ms, and a database query adds 1-500 ms.
+For comparison: a read from Redis on the same host takes about 12 µs, a Redis read over a network is bounded by the round trip, and a database query takes 1–500 ms.
 
 **Predicate latency by type:**
 
 | Predicate Type | Latency |
 |----------------|---------|
-| Method match | 520 ns |
-| Path match | 570 ns |
-| Header check | 540 ns |
-| Query parameter | 1.9 µs |
-| 7-predicate chain | 3.3 µs |
-| JQ body predicate | 25-65 µs |
+| Method match | 275 ns |
+| Path match | 306 ns |
+| Header check | 291 ns |
+| Query parameter | 940 ns |
+| 7-predicate chain | 2.0 µs |
 
-**Optimization tip:** Predicates short-circuit on failure (628 ns). Place likely-to-fail predicates first to exit early.
+**JQ body predicates and extractors** parse the body as JSON, so their cost follows the body size, not the number of expressions:
+
+| Body | One JQ predicate | Three predicates and three extractors |
+|------|------------------|---------------------------------------|
+| 1 KB | 5.9 µs | 13 µs |
+| 32 KB | 216 µs | 234 µs |
+| 500 KB | 3.6 ms | 3.9 ms |
+
+A chain stops at the first predicate that fails. Predicates are cheap, so the order matters little: failing on the first of several predicates took 382 ns and passing all of them 412 ns.
 
 **When Hitbox overhead matters:**
-- If your upstream is < 100 µs (rare), caching may not help
-- If using JQ body predicates, add ~25-65 µs to the overhead
-- If your response is > 100KB, serialization becomes the bottleneck (see format selection below)
+- If your upstream answers in under 10 µs (rare), caching may not help
+- If you use JQ on bodies, add the JSON parse of the body: microseconds for 1 KB, milliseconds for hundreds of kilobytes
+- If your response is > 100 KB, copying and serialization become the bottleneck (see format selection below)
 
 ### Which Backend Should I Choose?
 
-| Choose | When | Latency (5KB) | Trade-off |
-|--------|------|---------------|-----------|
-| **Moka** | Single instance, maximum speed | ~2 µs | No persistence, no sharing |
-| **Moka + Redis** | Multiple instances, need consistency | ~2 µs hit, ~150 µs refill | Best of both worlds |
-| **Redis** | Distributed cache, shared state | ~160 µs | Network latency |
-| **FeOxDB** | Persistence without Redis | ~50 µs | Local only |
+| Choose | When | Read (1 KB) | Trade-off |
+|--------|------|-------------|-----------|
+| **Moka** | Single instance, maximum speed | 0.5 µs | No persistence, no sharing |
+| **Moka + Redis** | Multiple instances, need consistency | 1 µs hit in Moka, a Redis read on refill | Best of both worlds |
+| **Redis** | Distributed cache, shared state | 12 µs on the same host | Network latency |
+| **FeOxDB** | Persistence without Redis | 5 µs | Local only |
 
-**Backend latency comparison:**
+**Backend latency comparison** for an HTTP response with a body of the given size:
 
-| Backend | 1KB Read | 100KB Read | Best For |
-|---------|----------|------------|----------|
-| Moka | 1.4 µs | 58 µs | Hot path, single instance |
-| FeOxDB | 51 µs | 196 µs | Persistent local cache |
-| Redis | 174 µs | 328 µs | Distributed, shared cache |
+| Backend | | 1 KB | 10 KB | 100 KB | Best For |
+|---------|-|------|-------|--------|----------|
+| Moka | read | 515 ns | 635 ns | 4.3 µs | Hot path, single instance |
+| | write | 905 ns | 1.1 µs | 5.0 µs | |
+| FeOxDB | read | 5.3 µs | 7.0 µs | 12 µs | Persistent local cache |
+| | write | 11 µs | 16 µs | 58 µs | |
+| Redis | read | 12 µs | 14 µs | 28 µs | Distributed, shared cache |
+| | write | 11 µs | 13 µs | 28 µs | |
 
-*Note: Redis benchmarks were run with localhost. Your network latency will vary depending on your deployment (same datacenter, cross-region, etc.).*
+*Note: Redis ran as a native `redis-server` on the loopback interface of the same machine, with no container between. Your network latency will dominate in a real deployment (same datacenter, cross-region, etc.). The two runs of the Redis rows for 10 KB and 100 KB differed by 9–21%, more than the other rows (under 5%).*
+
+**Metrics:** the `metrics` feature records timings and sizes for every backend operation. It adds about 0.55 µs to each read or write: a 1 KB Moka read takes 425 ns without the feature and 990 ns with it.
 
 ### Which Serialization Format Should I Choose?
 
@@ -602,22 +614,22 @@ What each choice costs:
 
 Bincode is deprecated and will be removed in 0.4: bincode 2 is unmaintained ([RUSTSEC-2025-0141](https://rustsec.org/advisories/RUSTSEC-2025-0141)).
 
-**Latency by input**, one `Backend::get` (read) or `Backend::set` (write) on Moka, median of 100 samples:
+**Latency by input**, one `Backend::get` (read) or `Backend::set` (write) on Moka:
 
 | Input | | Postcard | MessagePack | Rkyv | Bincode | RON | JSON |
 |-------|-|----------|-------------|------|---------|-----|------|
-| HTTP response, 10 KB body | read | 654 ns | 689 ns | 650 ns | 740 ns | 3.36 µs | 389 µs |
-| | write | 982 ns | 986 ns | 1.09 µs | 982 ns | 26.3 µs | 26.3 µs |
-| HTTP response, 1 MB body | read | 33.6 µs | 32.3 µs | 32.5 µs | 39.5 µs | 132 µs | 39.5 ms |
-| | write | 35.2 µs | 35.2 µs | 71.3 µs | 35.5 µs | 2.97 ms | 2.7 ms |
-| 100 flat records | read | 20.8 µs | 26.7 µs | 18 µs | 22.5 µs | 233 µs | 120 µs |
-| | write | 3.42 µs | 4.93 µs | 3.49 µs | 3.6 µs | 68.6 µs | 25 µs |
-| 100 nested orders | read | 45.7 µs | 73.6 µs | 41 µs | 52.8 µs | 852 µs | 427 µs |
-| | write | 9.51 µs | 16.3 µs | 7.17 µs | 9.97 µs | 241 µs | 89.7 µs |
-| 10,000 numeric points | read | 30.4 µs | 47.5 µs | 2.65 µs | 27.1 µs | 3.16 ms | 822 µs |
-| | write | 50.2 µs | 42.8 µs | 5.3 µs | 22.8 µs | 893 µs | 320 µs |
-| 100 events with `flatten`, `untagged`, `Value` | read | — | 89.5 µs | — | — | — | 240 µs |
-| | write | — | 15.5 µs | — | — | — | 40.8 µs |
+| HTTP response, 10 KB body | read | 651 ns | 662 ns | 597 ns | 721 ns | 3.3 µs | 334 µs |
+| | write | 974 ns | 975 ns | 1.05 µs | 964 ns | 15.6 µs | 26.6 µs |
+| HTTP response, 1 MB body | read | 33.5 µs | 33.8 µs | 33.3 µs | 41.5 µs | 128 µs | 34.4 ms |
+| | write | 35.6 µs | 35.3 µs | 70.2 µs | 35.3 µs | 1.45 ms | 2.7 ms |
+| 100 flat records | read | 22.3 µs | 28 µs | 18.5 µs | 22.7 µs | 237 µs | 111 µs |
+| | write | 3.35 µs | 5.16 µs | 3.45 µs | 3.51 µs | 68.7 µs | 25.8 µs |
+| 100 nested orders | read | 47 µs | 75.5 µs | 41.6 µs | 54 µs | 849 µs | 405 µs |
+| | write | 9.52 µs | 16.8 µs | 7.31 µs | 10.2 µs | 225 µs | 93.8 µs |
+| 10,000 numeric points | read | 31.2 µs | 48.8 µs | 2.86 µs | 30 µs | 3.25 ms | 754 µs |
+| | write | 51.7 µs | 80.2 µs | 5.74 µs | 27.5 µs | 908 µs | 324 µs |
+| 100 events with `flatten`, `untagged`, `Value` | read | — | 90.1 µs | — | — | — | 242 µs |
+| | write | — | 15.7 µs | — | — | — | 41.7 µs |
 
 **Stored size** of the same inputs, in bytes:
 
@@ -629,21 +641,24 @@ Bincode is deprecated and will be removed in 0.4: bincode 2 is unmaintained ([RU
 | 10,000 numeric points | 140,004 | 180,025 | 160,016 | 170,006 | 325,723 | 325,727 |
 | 100 events | — | 13,716 | — | — | — | 19,232 |
 
-MessagePack stays within 10% of Postcard on reads and writes for HTTP responses, byte blobs and string maps, at the same size. On structs it reads 1.1–1.7× slower, writes up to 1.7× slower and takes 1.3–3× the space; the costs grow with nesting, because every nested struct repeats its field names. With a size-bounded cache, larger entries also mean fewer entries.
+MessagePack stays within 4% of Postcard on reads and writes for HTTP responses, byte blobs and string maps, at the same size. On structs it reads 1.1–1.7× slower, writes 1.1–1.8× slower and takes 1.3–3× the space; the costs grow with nesting, because every nested struct repeats its field names. With a size-bounded cache, larger entries also mean fewer entries.
 
-These numbers come from `hitbox-test/benches/backend_format.rs` on an AMD Ryzen AI Max+ PRO 395 with Rust 1.100, pinned to one core, with postcard 1.2.0, rmp-serde 1.3.1, bincode 2.0.1, rkyv 0.8.18, ron 0.12.3 and serde_json 1.0.154. The Rkyv column is a separate build with `rkyv_format`. See [Running Benchmarks](#running-benchmarks) to reproduce them.
+Read these tables for the broad pattern, not as a ranking of close formats. In the published pair of runs, Postcard, MessagePack and Bincode rows differed by at most 5.1% between the two runs. Between builds the difference can be much larger: after a compiler patch release and small unrelated source changes, a few rows moved by 20–90% with the same format crate versions.
+
+These numbers come from `hitbox-test/benches/backend_format.rs`, pinned to one core, with postcard 1.2.0, rmp-serde 1.3.1, bincode 2.0.1, rkyv 0.8.18, ron 0.12.3 and serde_json 1.0.154. The Rkyv column is a separate build with `rkyv_format`. See [Running Benchmarks](#running-benchmarks) to reproduce them.
 
 ### Should I Use Backend Composition (L1/L2)?
 
-Composition adds overhead but provides benefits like local caching with distributed backup:
+Composition adds overhead but provides benefits like local caching with distributed backup. To show the cost of composition itself, every layer in this benchmark is Moka and the read is a hit in the first layer:
 
-| Configuration | Read (5KB) | Write (5KB) | Use Case |
-|---------------|------------|-------------|----------|
-| Moka only | 1.9 µs | 4.0 µs | Single server |
-| Moka + Redis (2-tier) | 3.2 µs | 7.5 µs | Multi-server with local cache |
-| 3-tier | 5.0 µs | 11.9 µs | Complex hierarchies |
+| Configuration | Read (1 KB) | Write (1 KB) | Use Case |
+|---------------|-------------|--------------|----------|
+| Moka only | 0.44 µs | 0.94 µs | Single server |
+| 2 layers | 1.0 µs | 2.2 µs | Multi-server with local cache |
+| 3 layers (one composition inside another) | 2.0 µs | 4.2 µs | Complex hierarchies |
+| 4 layers | 3.2 µs | 6.5 µs | |
 
-**Each tier adds ~3-4 µs** for small payloads. For large payloads, serialization dominates.
+**Each layer adds about 1 µs to a read and 2 µs to a write** for small payloads. A write goes to every layer, so with a real second layer its latency is that of the slowest backend. For large payloads, copying dominates.
 
 ### Cache Key Format
 
@@ -671,33 +686,42 @@ cargo bench -p hitbox-test --features rkyv_format
 cargo bench -p hitbox-test --bench load_test --features rkyv_format -- --duration 10 --connections 50 --sleep 50
 ```
 
-To reproduce the serialization format tables, run the format benchmark twice on an idle machine and build the tables from the saved baselines. Inputs are generated in code with no randomness. The repository has no `Cargo.lock`, so each run's log records the commit, toolchain and format crate versions it used:
+The Redis benchmarks connect to `REDIS_URL` when it is set, and start a container otherwise.
+
+To reproduce the published numbers, run each benchmark twice on an idle machine with `run-bench.sh` and compare the two saved baselines. Inputs are generated in code with no randomness. The repository has no `Cargo.lock`, so each run's log records the commit, toolchain and crate versions it used:
 
 ```bash
-# Each run is pinned to one core (BENCH_CORE, default 2) and takes about 50 minutes.
+# usage: run-bench.sh <label> <package> <bench> [--features <list>] [<filter>]
+# Each run is pinned to one core (BENCH_CORE, default 2).
 # On Linux it refuses to start on battery, without the performance governor or under load.
-hitbox-test/benches/scripts/format-bench.sh r1
-hitbox-test/benches/scripts/format-bench.sh rkyv-r1 rkyv
-hitbox-test/benches/scripts/format-bench.sh r2
-hitbox-test/benches/scripts/format-bench.sh rkyv-r2 rkyv
+hitbox-test/benches/scripts/run-bench.sh r1 hitbox-test cache_future_reference
+hitbox-test/benches/scripts/run-bench.sh r1 hitbox-http predicate_performance
+
+# The serialization format tables: about 50 minutes per run, 20 for the Rkyv build
+hitbox-test/benches/scripts/run-bench.sh r1 hitbox-test backend_format
+hitbox-test/benches/scripts/run-bench.sh rkyv-r1 hitbox-test backend_format --features rkyv_format rkyv
+hitbox-test/benches/scripts/run-bench.sh r2 hitbox-test backend_format
+hitbox-test/benches/scripts/run-bench.sh rkyv-r2 hitbox-test backend_format --features rkyv_format rkyv
 
 # Median times, MessagePack ratios, the difference between the two runs, stored sizes
 hitbox-test/benches/scripts/format-table.py r1 r2 --rkyv rkyv-r1 rkyv-r2
 ```
 
-Compare formats only within one machine and one pair of runs. In the published run, Postcard, MessagePack and Bincode rows differed by at most 6.5% between the two runs.
+Compare numbers only within one machine, one build and one pair of runs.
 
 ### Benchmark Environment
 
-The serialization format tables name their own environment. The other numbers come from:
-
 | Component | Details |
 |-----------|---------|
-| CPU | Intel Core i9-13900H (10 cores, 20 threads) |
-| RAM | 64 GB DDR5-4800 |
-| Disk | NVMe SSD (Micron 2400) |
-| OS | Linux |
-| Rust | 1.91.1 |
+| CPU | AMD Ryzen AI Max+ PRO 395 (16 cores, 32 threads) |
+| RAM | 128 GB |
+| Disk | NVMe SSD (SK hynix PC801) |
+| OS | Linux 7.3 (Debian) |
+| Rust | 1.100.1 |
+| Redis | 8.0.6, native, loopback |
+| Load generator | oha 1.14.0 |
+
+Criterion benchmarks ran pinned to one core, on AC power with the `performance` governor. The load test and the concurrency test ran unpinned.
 
 *Your absolute numbers may vary, but ratios between options should be similar.*
 
