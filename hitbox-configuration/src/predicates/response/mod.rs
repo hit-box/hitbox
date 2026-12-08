@@ -2,7 +2,7 @@ pub mod header;
 pub mod status;
 
 use hitbox_http::predicates::NeutralResponsePredicate;
-use hitbox_http::predicates::conditions::Or;
+use hitbox_http::predicates::conditions::{And, Or};
 use hyper::body::Body as HttpBody;
 use serde::{Deserialize, Serialize};
 
@@ -65,12 +65,16 @@ impl Operation {
                         let first_predicate = first
                             .into_predicates(Box::new(NeutralResponsePredicate::new())
                                 as ResponsePredicate<ReqBody>)?;
-                        iter.try_fold(first_predicate, |acc, expression| {
-                            let predicate = expression
-                                .into_predicates(Box::new(NeutralResponsePredicate::new())
-                                    as ResponsePredicate<ReqBody>)?;
-                            Ok(Box::new(Or::new(predicate, acc)) as ResponsePredicate<ReqBody>)
-                        })
+                        let any = iter.try_fold(
+                            first_predicate,
+                            |acc, expression| -> Result<ResponsePredicate<ReqBody>, ConfigError> {
+                                let predicate = expression
+                                    .into_predicates(Box::new(NeutralResponsePredicate::new())
+                                        as ResponsePredicate<ReqBody>)?;
+                                Ok(Box::new(Or::new(predicate, acc)))
+                            },
+                        )?;
+                        Ok(Box::new(And::new(inner, any)))
                     }
                 }
             }

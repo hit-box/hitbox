@@ -368,3 +368,36 @@ response:
     // If we got here without panic, the regex compiled successfully
     drop(predicates);
 }
+
+async fn check_response(yaml: &str, status: u16) -> bool {
+    use hitbox::predicate::PredicateResult;
+    use hitbox_http::{BufferedBody, CacheableHttpResponse};
+    use http::Response as HttpResponse;
+
+    let response: Response = serde_saphyr::from_str(yaml).unwrap();
+    let predicate = response.into_predicates().unwrap();
+    let response = CacheableHttpResponse::from_response(
+        HttpResponse::builder()
+            .status(status)
+            .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+            .unwrap(),
+    );
+    matches!(
+        predicate.check(response).await,
+        PredicateResult::Cacheable(_)
+    )
+}
+
+#[tokio::test]
+async fn test_or_inside_and_keeps_the_predicates_before_it() {
+    let yaml = r"
+And:
+  - Status: 404
+  - Or:
+    - Status: 200
+    - Status: 404
+";
+    assert!(check_response(yaml, 404).await);
+    assert!(!check_response(yaml, 200).await);
+    assert!(!check_response(yaml, 500).await);
+}

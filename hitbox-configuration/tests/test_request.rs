@@ -547,3 +547,88 @@ policy:
     // Both explicit and implicit should work the same
     assert!(yaml_output.contains("exists"));
 }
+
+async fn check_flat(predicates: Vec<Predicate>, method: &str, path: &str) -> bool {
+    let predicate: RequestPredicate<_> = Request::Flat(predicates).into_predicates().unwrap();
+    let request = CacheableHttpRequest::from_request(
+        HttpRequest::builder()
+            .method(method)
+            .uri(path)
+            .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+            .unwrap(),
+    );
+    matches!(
+        predicate.check(request).await,
+        PredicateResult::Cacheable(_)
+    )
+}
+
+#[tokio::test]
+async fn test_path_pattern_keeps_the_predicates_after_it() {
+    let predicates = || {
+        vec![
+            Predicate::Path(PathOperation::Pattern("/a".to_owned())),
+            Predicate::Method(MethodOperation::Eq("GET".to_owned())),
+        ]
+    };
+    assert!(check_flat(predicates(), "GET", "/a").await);
+    assert!(!check_flat(predicates(), "POST", "/a").await);
+}
+
+#[tokio::test]
+async fn test_path_in_keeps_the_predicates_after_it() {
+    let predicates = || {
+        vec![
+            Predicate::Path(PathOperation::In {
+                r#in: vec!["/a".to_owned(), "/b".to_owned()],
+            }),
+            Predicate::Method(MethodOperation::Eq("GET".to_owned())),
+        ]
+    };
+    assert!(check_flat(predicates(), "GET", "/a").await);
+    assert!(!check_flat(predicates(), "POST", "/a").await);
+}
+
+async fn check_tree(yaml: &str, method: &str, path: &str) -> bool {
+    let request: Request = serde_saphyr::from_str(yaml).unwrap();
+    assert!(matches!(request, Request::Tree(_)));
+    let predicate: RequestPredicate<_> = request.into_predicates().unwrap();
+    let request = CacheableHttpRequest::from_request(
+        HttpRequest::builder()
+            .method(method)
+            .uri(path)
+            .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+            .unwrap(),
+    );
+    matches!(
+        predicate.check(request).await,
+        PredicateResult::Cacheable(_)
+    )
+}
+
+#[tokio::test]
+async fn test_or_inside_and_keeps_the_predicates_after_it() {
+    let yaml = r"
+And:
+  - Or:
+    - Method: GET
+    - Method: HEAD
+  - Path: /a
+";
+    assert!(check_tree(yaml, "GET", "/a").await);
+    assert!(!check_tree(yaml, "GET", "/b").await);
+    assert!(!check_tree(yaml, "POST", "/a").await);
+}
+
+#[tokio::test]
+async fn test_not_inside_and_keeps_the_predicates_after_it() {
+    let yaml = r"
+And:
+  - Not:
+      Method: POST
+  - Path: /a
+";
+    assert!(check_tree(yaml, "GET", "/a").await);
+    assert!(!check_tree(yaml, "GET", "/b").await);
+    assert!(!check_tree(yaml, "POST", "/a").await);
+}
