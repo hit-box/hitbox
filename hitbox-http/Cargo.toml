@@ -41,7 +41,7 @@ jaq-std = "3.0"
 jaq-json = { version = "2.0", features = ["sync"] }
 regex = { workspace = true }
 tracing = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 hex = "0.4"
 
 http-serde = "2.1.1"
