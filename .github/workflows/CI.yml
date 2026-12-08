@@ -45,6 +45,9 @@ jobs:
       - name: Run BDD integration tests
         run: cargo test-bdd
 
+      - name: Compile the Rust examples of the book
+        run: cargo test-book
+
       - name: Upload unit test results
         if: always()
         uses: actions/upload-artifact@v7
@@ -150,6 +153,17 @@ jobs:
         run: cargo doc --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+
+  book:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+      - name: Install mdBook
+        uses: taiki-e/install-action@v2
+        with:
+          tool: mdbook@0.5.4
+      - name: Build the book
+        run: mdbook build docs
 
   spellcheck:
     runs-on: ubuntu-latest
