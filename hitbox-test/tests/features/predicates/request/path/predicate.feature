@@ -214,3 +214,21 @@ Feature: Request Path Predicate Functionality
     Then response status is 200
     And response header "X-Cache-Status" is "MISS"
     And cache has 2 records
+
+  @request @path @in
+  Scenario: Path In operation - a predicate after the list still applies
+    Given request predicates
+      ```yaml
+      - Path:
+          in:
+            - /v1/authors/robert-sheckley/books
+            - /v1/authors/isaac-asimov/books
+      - Method: POST
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
