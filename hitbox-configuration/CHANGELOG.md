@@ -35,3 +35,4 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - `Path: {in: [...]}` in a predicate list, and `Or` and `Not` inside `And`, no longer drop the predicates listed next to them, which made the endpoint cache requests and responses that those predicates exclude ([#340](https://github.com/hit-box/hitbox/pull/340))
 - README doctest missing type annotations for `Endpoint::builder()` ([#253](https://github.com/hit-box/hitbox/pull/253))
+- `rkyv_format` also enables `hitbox-http/rkyv_format`: with this crate's feature alone the cached HTTP response type lacked rkyv support, so `hitbox-tower` did not compile; the unused direct `rkyv` dependency is dropped ([#329](https://github.com/hit-box/hitbox/pull/329))
