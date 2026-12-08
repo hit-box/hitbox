@@ -2,6 +2,7 @@ use thiserror::Error;
 
 /// Configuration error types
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum ConfigError {
     /// YAML parsing error
     #[error("YAML parsing error: {0}")]
@@ -67,12 +68,6 @@ fn endpoint_name(name: &Option<String>) -> String {
     name.as_deref()
         .map(|name| format!(" (`{name}`)"))
         .unwrap_or_default()
-}
-
-impl From<http::method::InvalidMethod> for ConfigError {
-    fn from(e: http::method::InvalidMethod) -> Self {
-        ConfigError::InvalidMethod(String::new(), e)
-    }
 }
 
 /// Parse YAML configuration from a string
