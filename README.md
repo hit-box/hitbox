@@ -466,25 +466,24 @@ backend:
       type: Zstd
       level: 3
 
-request:
-  - Method: GET
-  - Path: "/api/authors/{author_id}"
-
-response:
-  - Status: Success
-
-extractors:
-  - Method:
-  - Path: "/api/authors/{author_id}"
-  - Query: page
-
-policy:
-  Enabled:
-    ttl: 60
-    stale: 300
+endpoints:
+  - name: author
+    request:
+      - Method: GET
+      - Path: "/api/authors/{author_id}"
+    response:
+      - Status: Success
+    extractors:
+      - Method:
+      - Path: "/api/authors/{author_id}"
+      - Query: page
     policy:
-      stale: OffloadRevalidate
-    concurrency: 1
+      Enabled:
+        ttl: 5m
+        stale: 1m
+        policy:
+          stale: OffloadRevalidate
+        concurrency: 1
 ```
 
 Change caching rules at runtime - no recompilation needed.
