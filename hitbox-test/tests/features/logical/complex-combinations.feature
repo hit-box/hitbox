@@ -567,8 +567,8 @@ Feature: Logical Complex Predicate Combinations
       ```yaml
       And:
         - Or:
-            - Method: POST
-            - Method: PUT
+            - Method: GET
+            - Method: HEAD
         - Path: /v1/authors/robert-sheckley/books/victim-prime
       ```
     When execute request
@@ -685,8 +685,8 @@ Feature: Logical Complex Predicate Combinations
       ```yaml
       And:
         - Or:
-            - Method: POST
-            - Method: PUT
+            - Method: GET
+            - Method: HEAD
         - Not:
             Query:
               skip: "yes"
@@ -735,6 +735,43 @@ Feature: Logical Complex Predicate Combinations
             Path: /v1/authors/robert-sheckley/books/invalid-book-id
         - Header:
             x-required-header: "required-value"
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
+
+  # A predicate next to Or or Not must still apply
+
+  @logical @complex
+  Scenario: And + Not - Not(Method=POST) AND Path - path doesn't match - not cached
+    Given request predicates
+      ```yaml
+      And:
+        - Not:
+            Method: POST
+        - Path: /v1/authors/robert-sheckley/books
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
+
+  @logical @complex
+  Scenario: Response And + Or - Status=404 AND (Status=200 OR Status=404) - 200 is not cached
+    Given response predicates
+      ```yaml
+      And:
+        - Status: 404
+        - Or:
+            - Status: 200
+            - Status: 404
       ```
     When execute request
       ```hurl

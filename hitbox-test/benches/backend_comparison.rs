@@ -1,10 +1,6 @@
-// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
-#![allow(deprecated)]
-
 use bytes::Bytes;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use hitbox::{CacheKey, CacheableResponse};
-use hitbox_backend::format::BincodeFormat;
 use hitbox_backend::{Backend, CacheBackend, PassthroughCompressor};
 use hitbox_core::{CacheContext, CacheValue};
 use hitbox_feoxdb::FeOxDbBackend;
@@ -108,12 +104,11 @@ fn moka_backend_benchmarks(c: &mut Criterion) {
 
         let backend = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -137,7 +132,6 @@ fn moka_backend_benchmarks(c: &mut Criterion) {
 
         let backend = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -155,7 +149,7 @@ fn moka_backend_benchmarks(c: &mut Criterion) {
         });
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -179,12 +173,11 @@ fn moka_backend_benchmarks(c: &mut Criterion) {
 
         let backend = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -217,13 +210,12 @@ fn feoxdb_backend_benchmarks(c: &mut Criterion) {
 
         let backend = FeOxDbBackend::builder()
             .path(db_path.to_string_lossy().to_string())
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build()
             .unwrap();
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -250,7 +242,6 @@ fn feoxdb_backend_benchmarks(c: &mut Criterion) {
 
         let backend = FeOxDbBackend::builder()
             .path(db_path.to_string_lossy().to_string())
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build()
             .unwrap();
@@ -269,7 +260,7 @@ fn feoxdb_backend_benchmarks(c: &mut Criterion) {
         });
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -296,13 +287,12 @@ fn feoxdb_backend_benchmarks(c: &mut Criterion) {
 
         let backend = FeOxDbBackend::builder()
             .path(db_path.to_string_lossy().to_string())
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build()
             .unwrap();
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -354,13 +344,12 @@ fn redis_backend_benchmarks(c: &mut Criterion) {
 
         let backend = RedisBackend::builder()
             .connection(hitbox_redis::ConnectionMode::single(redis_url.clone()))
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build()
             .expect("Failed to create Redis backend");
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -384,7 +373,6 @@ fn redis_backend_benchmarks(c: &mut Criterion) {
 
         let backend = RedisBackend::builder()
             .connection(hitbox_redis::ConnectionMode::single(redis_url.clone()))
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build()
             .expect("Failed to create Redis backend");
@@ -403,7 +391,7 @@ fn redis_backend_benchmarks(c: &mut Criterion) {
         });
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;
@@ -427,13 +415,12 @@ fn redis_backend_benchmarks(c: &mut Criterion) {
 
         let backend = RedisBackend::builder()
             .connection(hitbox_redis::ConnectionMode::single(redis_url.clone()))
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build()
             .expect("Failed to create Redis backend");
 
         group.bench_with_input(
-            BenchmarkId::new("bincode_passthrough", size_name),
+            BenchmarkId::new("passthrough", size_name),
             &size_bytes,
             |b, _| {
                 let mut counter = 0u64;

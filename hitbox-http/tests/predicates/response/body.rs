@@ -286,3 +286,102 @@ mod constructor_tests {
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 }
+
+/// The limit counts the bytes of the body, not the upper bound of its size hint.
+#[cfg(test)]
+mod limit_tests {
+    use std::convert::Infallible;
+
+    use futures::stream;
+    use http_body::{Body as _, Frame};
+    use http_body_util::{Full, Limited, StreamBody};
+
+    use super::*;
+
+    type Chunks = stream::Iter<std::array::IntoIter<Result<Frame<Bytes>, Infallible>, 1>>;
+
+    /// A body that does not know its length before the read. `Limited` gives its size
+    /// hint an upper bound of 1024 bytes.
+    fn body_of_unknown_length(data: &'static str) -> Limited<StreamBody<Chunks>> {
+        let chunks = stream::iter([Ok(Frame::data(Bytes::from(data)))]);
+        Limited::new(StreamBody::new(chunks), 1024)
+    }
+
+    fn response<B: http_body::Body>(body: B) -> CacheableHttpResponse<B> {
+        CacheableHttpResponse::from_response(
+            Response::builder()
+                .body(BufferedBody::Passthrough(body))
+                .unwrap(),
+        )
+    }
+
+    #[tokio::test]
+    async fn body_under_the_limit_with_a_larger_upper_bound_is_cacheable() {
+        let body = body_of_unknown_length("ok");
+        assert_eq!(body.size_hint().lower(), 0);
+        assert_eq!(body.size_hint().upper(), Some(1024));
+
+        let predicate = NeutralResponsePredicate::new().body(Operation::limit(10));
+        let prediction = predicate.check(response(body)).await;
+
+        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    }
+
+    /// A predicate that reads the body makes its size exact. The limit must give the
+    /// same decision before such a predicate and after it.
+    #[tokio::test]
+    async fn limit_gives_the_same_decision_before_and_after_a_read_of_the_body() {
+        let eq = || Operation::plain(PlainOperation::Eq("ok".into()));
+
+        let limit_before_the_read = NeutralResponsePredicate::new()
+            .body(Operation::limit(10))
+            .body(eq());
+        let prediction = limit_before_the_read
+            .check(response(body_of_unknown_length("ok")))
+            .await;
+        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+
+        let limit_after_the_read = NeutralResponsePredicate::new()
+            .body(eq())
+            .body(Operation::limit(10));
+        let prediction = limit_after_the_read
+            .check(response(body_of_unknown_length("ok")))
+            .await;
+        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    }
+
+    #[tokio::test]
+    async fn body_of_unknown_length_over_the_limit_is_not_cacheable() {
+        let data = "a body of more than ten bytes";
+        let predicate = NeutralResponsePredicate::new().body(Operation::limit(10));
+
+        let prediction = predicate
+            .check(response(body_of_unknown_length(data)))
+            .await;
+
+        let PredicateResult::NonCacheable(response) = prediction else {
+            panic!("a body over the limit must not be cacheable");
+        };
+        // The bytes that the predicate read are still in the body
+        let Ok(collected) = response.into_response().into_body().collect().await else {
+            panic!("the body must be readable");
+        };
+        assert_eq!(collected.data, data);
+    }
+
+    #[tokio::test]
+    async fn body_of_known_length_over_the_limit_is_rejected_before_a_read() {
+        let body = Full::new(Bytes::from("a".repeat(100)));
+        let predicate = NeutralResponsePredicate::new().body(Operation::limit(10));
+
+        let prediction = predicate.check(response(body)).await;
+
+        let PredicateResult::NonCacheable(response) = prediction else {
+            panic!("a body over the limit must not be cacheable");
+        };
+        assert!(matches!(
+            response.into_response().into_body(),
+            BufferedBody::Passthrough(_)
+        ));
+    }
+}

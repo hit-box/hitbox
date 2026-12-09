@@ -25,7 +25,7 @@ use serde_json::Value;
 use tracing::warn;
 
 pub use super::transform::Transform;
-use super::transform::{apply_hash, apply_transform_chain};
+use super::transform::{apply_transform_chain, hash_bytes};
 use crate::CacheableHttpRequest;
 pub use crate::jq::JqExpression;
 use crate::jq::ParsedBody;
@@ -577,12 +577,11 @@ where
         };
         let (payload, payload_trailers) = (collected.data, collected.trailers);
 
-        let body_bytes = payload.to_vec();
-        let body_str = String::from_utf8_lossy(&body_bytes);
-
+        // The hash covers the bytes of the body. Text of the body would not do: a body
+        // that is not UTF-8 has no exact text, and two such bodies could get one key.
         let extracted_parts = match &self.extraction {
             BodyExtraction::Hash => {
-                let hash = apply_hash(&body_str);
+                let hash = hash_bytes(&payload);
                 vec![KeyPart::new("body", Some(hash))]
             }
             BodyExtraction::Jq(jq) => {
@@ -590,13 +589,13 @@ where
                     Some(input) => extract_jq_parts(jq.outputs(input)),
                     None => {
                         warn!("Jq body extraction failed: invalid JSON, falling back to body hash");
-                        let hash = apply_hash(&body_str);
+                        let hash = hash_bytes(&payload);
                         vec![KeyPart::new("body", Some(hash))]
                     }
                 }
             }
             BodyExtraction::Regex(regex_ext) => extract_regex_parts(
-                &body_str,
+                &String::from_utf8_lossy(&payload),
                 &regex_ext.regex,
                 &regex_ext.key,
                 regex_ext.global,
