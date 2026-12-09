@@ -21,13 +21,16 @@
 //! # let _: &Query<Query<Method<NeutralExtractor<Empty<Bytes>>>>> = &extractor;
 //! ```
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected};
+use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection};
 use regex::Regex;
 
 pub use super::transform::Transform;
 use super::transform::apply_transform_chain;
 use crate::CacheableHttpRequest;
+use crate::query::parse;
 
 /// Selects which query parameters to extract.
 #[derive(Debug, Clone)]
@@ -228,12 +231,18 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
-        let query_map = subject
-            .parts()
-            .uri
-            .query()
-            .and_then(crate::query::parse)
-            .unwrap_or_default();
+        // A query that does not parse has no key. An empty map in its place would
+        // give the request the key of the same path without a query
+        let query_map = match subject.parts().uri.query().map(parse) {
+            None => HashMap::new(),
+            Some(Some(query_map)) => query_map,
+            Some(None) => {
+                return Err(KeyRejected::new(
+                    subject,
+                    KeyRejection::new("query", "the query string failed to parse"),
+                ));
+            }
+        };
 
         let mut extracted_parts: Vec<KeyPart> = match &self.name_selector {
             NameSelector::Exact(name) => query_map

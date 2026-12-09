@@ -554,7 +554,7 @@ fn extract_regex_parts(
 impl<ReqBody, E> Extractor for Body<E>
 where
     ReqBody: HttpBody + Send + 'static,
-    ReqBody::Error: Send,
+    ReqBody::Error: Debug + Send,
     ReqBody::Data: Send,
     E: Extractor<Subject = CacheableHttpRequest<ReqBody>> + Send + Sync,
 {
@@ -570,6 +570,11 @@ where
         let collected = match body.collect().await {
             Ok(c) => c,
             Err(error_body) => {
+                // The cause tells a dropped connection from a body over a size limit
+                let message = match error_body.pending_error() {
+                    Some(error) => format!("the request body failed to read: {error:?}"),
+                    None => "the request body failed to read".to_owned(),
+                };
                 let request = CacheableHttpRequest::from_request(http::Request::from_parts(
                     parts, error_body,
                 ));
@@ -577,7 +582,7 @@ where
                 // the body in its error state
                 return Err(KeyRejected::new(
                     request,
-                    KeyRejection::new("body", "the request body failed to read"),
+                    KeyRejection::new("body", message),
                 ));
             }
         };

@@ -865,13 +865,14 @@ impl<U> CheckRequestCachePolicy<U> {
     }
 }
 
-/// Makes a rejected cache key visible: a span field, a log event and a metric.
+/// Makes a rejected cache key visible: a span field, a debug event and a metric.
 ///
 /// A request with a rejected key goes to the upstream on each call, which looks like
-/// a permanent miss without this record.
+/// a permanent miss without this record. The event is at the debug level because a
+/// client can cause a rejection with each request, and a warning would fill the log.
 pub(crate) fn record_key_rejection(span: &Span, rejection: &KeyRejection) {
     span.record("cache.key_rejected", rejection.source());
-    warn!(
+    debug!(
         parent: span,
         source = rejection.source(),
         reason = rejection.message(),

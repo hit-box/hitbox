@@ -501,6 +501,17 @@ impl<B> BufferedBody<B>
 where
     B: HttpBody,
 {
+    /// Returns the read error that the body holds and has not yet yielded.
+    pub(crate) fn pending_error(&self) -> Option<&B::Error> {
+        match self {
+            BufferedBody::Partial(partial) => match &partial.remaining {
+                Remaining::Error(error) => error.as_ref(),
+                Remaining::Body(_) => None,
+            },
+            BufferedBody::Complete { .. } | BufferedBody::Passthrough(_) => None,
+        }
+    }
+
     /// Collects the entire body into memory, preserving HTTP/2 trailers.
     ///
     /// Consumes all remaining bytes and trailers from the stream and returns

@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- A request whose cache key an extractor rejects goes to the upstream without a cache read or write, in `CacheFuture` and in `SelectiveCacheFuture` (later configs are not tried); it is visible as the `cache.key_rejected` span field, a warning event and the `hitbox_key_rejected_total` counter with a `source` label ([#344](https://github.com/hit-box/hitbox/pull/344))
+- A request whose cache key an extractor rejects goes to the upstream without a cache read or write, in `CacheFuture` and in `SelectiveCacheFuture` (later configs are not tried); it is visible as the `cache.key_rejected` span field, a debug event and the `hitbox_key_rejected_total` counter with a `source` label ([#344](https://github.com/hit-box/hitbox/pull/344))
 - Tag invalidation in the cache FSM: request tags are looked up concurrently with the cache read, response tags stored on an entry are checked after a hit, and an entry whose tag was invalidated after it was created is treated as a miss, as is any entry whose tag lookup fails. Entries are stamped with the time their upstream call started, so an invalidation issued during that call still expires them ([#280](https://github.com/hit-box/hitbox/pull/280))
 - `ConfigBuilder::request_tags()` / `response_tags()` and `CacheFuture::new_with_tags()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 - `hitbox::tag` module re-exporting the tag primitives, and `TagInvalidation` in `hitbox::policy` ([#280](https://github.com/hit-box/hitbox/pull/280))
