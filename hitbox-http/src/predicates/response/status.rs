@@ -49,6 +49,7 @@ impl StatusClass {
 /// - [`Range`](Self::Range): Matches codes within an inclusive range
 /// - [`Class`](Self::Class): Matches all codes in a status class (1xx, 2xx, etc.)
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Operation {
     /// Match a specific status code.
     Eq(http::StatusCode),

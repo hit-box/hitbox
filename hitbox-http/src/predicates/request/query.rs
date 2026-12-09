@@ -14,6 +14,7 @@ use hitbox::predicate::{Predicate, PredicateResult};
 /// - [`Exist`](Self::Exist) — Parameter must be present
 /// - [`In`](Self::In) — Parameter value must be one of the specified values
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Operation {
     /// Match if the parameter equals the value. Format: `(name, expected_value)`.
     Eq(String, String),

@@ -94,6 +94,7 @@ use crate::BufferedBody;
 /// };
 /// ```
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Operation {
     /// Use when you need to limit cached response sizes.
     ///

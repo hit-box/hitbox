@@ -22,6 +22,7 @@ use crate::jq::ParsedBody;
 /// - [`Exist`](Self::Exist) — The jq result must be non-null
 /// - [`In`](Self::In) — The jq result must be one of the specified values
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum JqOperation {
     /// Match if the jq result equals this value.
     Eq(Value),
