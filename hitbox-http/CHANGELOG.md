@@ -8,8 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 - `jq_body` benchmark comparing jq predicates and extractors with 0.2 ([#294](https://github.com/hit-box/hitbox/pull/294))
+- `hitbox_http::path` with `PathPattern` and `PathPatternError`: a malformed path pattern is an error that names the pattern and the reason; `path::Operation::try_pattern` and `PathConfig::try_pattern` build the predicate and the extractor without panicking, and both take a `PathPattern` ([#327](https://github.com/hit-box/hitbox/pull/327))
+- `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
+- **Breaking:** path patterns are matched by `matchit`, the router that axum uses, not by `actix-router`: `path::Operation::Pattern` holds a `PathPattern` instead of `actix_router::ResourceDef`, and the dependency is dropped together with the second copy of `http` it pulled in; a pattern may have more than 16 segments, and at most 25 parameters ([#327](https://github.com/hit-box/hitbox/pull/327))
+- **Breaking:** path patterns follow the `matchit` syntax: the rest of the path is `{*name}` instead of `{name}*` and is never empty (`/files/{*path}` does not match `/files/`), one path segment holds one `{name}`, a name is used once, and `{name:regex}` is replaced by the `Regex` operation of the path predicate; a pattern in one of the two earlier forms, or with a trailing `*` such as `/api/*`, is rejected with a message that names the new form ([#327](https://github.com/hit-box/hitbox/pull/327))
 - jq predicates and extractors share one parse of the body per request or response ([#294](https://github.com/hit-box/hitbox/pull/294))
 - **Breaking:** jq runs on jaq 3; some jq-derived keys change (indexing `null`, number literal text, big integers, `NaN` bodies) ([#294](https://github.com/hit-box/hitbox/pull/294))
 - **Breaking:** `JqExtraction` is replaced by `JqExpression` (`hitbox_http::jq`); `CacheableSubject` gains `extensions_mut`; `Operation::check` takes `&mut Extensions` ([#294](https://github.com/hit-box/hitbox/pull/294))

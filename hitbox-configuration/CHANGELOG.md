@@ -6,12 +6,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
+- **Breaking:** `extractors::path::Path::into_extractors` returns `Result`, as the other extractors do ([#327](https://github.com/hit-box/hitbox/pull/327))
+- **Breaking:** path patterns follow the `matchit` syntax of hitbox-http: the rest of the path is `{*name}` instead of `{name}*` and is never empty (`Path: /files/{*path}` does not match `/files/`), and `{name:regex}` is replaced by `Path: {regex: ...}` ([#327](https://github.com/hit-box/hitbox/pull/327))
+- **Breaking:** a `Path` predicate mapping holds one operation: a second key, such as `regex` next to `in`, is an error; it was ignored ([#327](https://github.com/hit-box/hitbox/pull/327))
 - Body `jq` extractors use `JqExpression` on jaq 3 ([#294](https://github.com/hit-box/hitbox/pull/294))
 - **Breaking:** YAML is parsed with serde-saphyr 2.1, so `ConfigError::Yaml` wraps its `Error`, and null for a list or mapping, wrong-case `null`/`true`/`false` spellings and non-finite untyped floats are now errors; it no longer pulls a `smallvec` pre-release that needs Rust 1.100 ([#316](https://github.com/hit-box/hitbox/pull/316))
 - **Breaking:** `Method` and `Version` extractors are unit structs, so `- Method:` keeps parsing under serde-saphyr 2.1 ([#316](https://github.com/hit-box/hitbox/pull/316))
 - Drop the unused `bytesize` dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
 
 ### Added
+- `Path: {regex: ...}` request predicate matches the path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 - `Postcard` value format ([#311](https://github.com/hit-box/hitbox/pull/311))
 - `MessagePack` value format ([#322](https://github.com/hit-box/hitbox/pull/322))
 - `tags:` endpoint section with `request` and `response` lists: request tags accept `Static` and every extractor variant (`Path`, `Method`, `Query`, `Header`, `Body`, `Version`), response tags accept `Static` and `Header` ([#280](https://github.com/hit-box/hitbox/pull/280))
@@ -34,4 +38,5 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `Path: {in: [...]}` in a predicate list, and `Or` and `Not` inside `And`, no longer drop the predicates listed next to them, which made the endpoint cache requests and responses that those predicates exclude ([#340](https://github.com/hit-box/hitbox/pull/340))
+- A malformed path pattern in a `Path` predicate, a `Path: {in: [...]}` list, a `Path` extractor or a `Path` tag is `ConfigError::InvalidPathPattern` with the pattern and the reason; `into_endpoint()` panicked on it. A trailing `*` (`Path: /api/*`), which matched no request, is rejected the same way ([#327](https://github.com/hit-box/hitbox/pull/327))
 - README doctest missing type annotations for `Endpoint::builder()` ([#253](https://github.com/hit-box/hitbox/pull/253))

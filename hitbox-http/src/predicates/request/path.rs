@@ -1,28 +1,41 @@
 //! Path pattern matching predicate.
 //!
 //! Provides [`Path`] predicate and [`Operation`] for matching request paths against
-//! [actix-router](https://docs.rs/actix-router) patterns.
+//! [path patterns](crate::path) and regular expressions.
 
 use crate::CacheableHttpRequest;
-use actix_router::ResourceDef;
+use crate::path::{PathPattern, PathPatternError};
 use async_trait::async_trait;
 use hitbox::predicate::{Predicate, PredicateResult};
+use regex::Regex;
 
 /// Matching operations for request paths.
 ///
 /// # Pattern Syntax
 ///
 /// - `{name}` — matches a path segment
-/// - `{name:regex}` — matches with regex constraint
-/// - `{tail}*` — matches remaining path segments
+/// - `{*tail}` — matches the rest of the path
+///
+/// See the [`path`](crate::path) module for the details.
 #[derive(Debug)]
 pub enum Operation {
     /// Match a path against a pattern.
-    Pattern(ResourceDef),
+    Pattern(PathPattern),
+    /// Match a path against a regular expression.
+    ///
+    /// The regex is searched for anywhere in the path. Anchor it with `^` and `$`
+    /// to match the whole path.
+    Regex(Regex),
 }
 
 impl Operation {
     /// Match a path against a pattern.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the pattern is malformed, which suits a pattern written in the
+    /// code. Use [`try_pattern`](Self::try_pattern) for a pattern that comes from
+    /// outside, such as a configuration file.
     ///
     /// # Examples
     ///
@@ -32,17 +45,79 @@ impl Operation {
     /// let op = Operation::pattern("/api/users/{id}");
     /// ```
     pub fn pattern(value: impl Into<String>) -> Self {
-        Operation::Pattern(ResourceDef::new(value.into()))
+        Self::try_pattern(value).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Match a path against a pattern, rejecting a malformed one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PathPatternError`] when the pattern is malformed.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hitbox_http::predicates::request::path::Operation;
+    ///
+    /// assert!(Operation::try_pattern("/api/users/{id}").is_ok());
+    /// assert!(Operation::try_pattern("/api/users/{id").is_err());
+    /// ```
+    pub fn try_pattern(value: impl Into<String>) -> Result<Self, PathPatternError> {
+        PathPattern::new(value).map(Operation::Pattern)
+    }
+
+    /// Match a path against a regular expression.
+    ///
+    /// The regex is searched for anywhere in the path. Anchor it with `^` and `$`
+    /// to match the whole path.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the regex is invalid.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hitbox_http::predicates::request::path::Operation;
+    ///
+    /// let op = Operation::regex(r"^/users/\d+$")?;
+    /// # Ok::<(), regex::Error>(())
+    /// ```
+    pub fn regex(pattern: &str) -> Result<Self, regex::Error> {
+        Regex::new(pattern).map(Operation::Regex)
+    }
+
+    fn is_match(&self, path: &str) -> bool {
+        match self {
+            Operation::Pattern(pattern) => pattern.is_match(path),
+            Operation::Regex(regex) => regex.is_match(path),
+        }
+    }
+}
+
+impl From<PathPattern> for Operation {
+    fn from(pattern: PathPattern) -> Self {
+        Operation::Pattern(pattern)
+    }
+}
+
+impl From<Regex> for Operation {
+    fn from(regex: Regex) -> Self {
+        Operation::Regex(regex)
     }
 }
 
 impl From<&str> for Operation {
+    /// Shorthand for [`Operation::pattern`], with the same panic on a malformed
+    /// pattern.
     fn from(pattern: &str) -> Self {
         Operation::pattern(pattern)
     }
 }
 
 impl From<String> for Operation {
+    /// Shorthand for [`Operation::pattern`], with the same panic on a malformed
+    /// pattern.
     fn from(pattern: String) -> Self {
         Operation::pattern(pattern)
     }
@@ -81,8 +156,8 @@ pub struct Path<P> {
 /// # For Callers
 ///
 /// Chain this to match requests by their URL path. The path is matched
-/// against an [actix-router](https://docs.rs/actix-router) pattern supporting
-/// dynamic segments like `{id}` and wildcards like `{tail}*`.
+/// against a [path pattern](crate::path) supporting dynamic segments like `{id}`
+/// and wildcards like `{*tail}`, or against a regular expression.
 ///
 /// # For Implementors
 ///
@@ -119,10 +194,7 @@ where
     async fn check(&self, request: Self::Subject) -> PredicateResult<Self::Subject> {
         match self.inner.check(request).await {
             PredicateResult::Cacheable(request) => {
-                let is_match = match &self.operation {
-                    Operation::Pattern(resource) => resource.is_match(request.parts().uri.path()),
-                };
-                if is_match {
+                if self.operation.is_match(request.parts().uri.path()) {
                     PredicateResult::Cacheable(request)
                 } else {
                     PredicateResult::NonCacheable(request)

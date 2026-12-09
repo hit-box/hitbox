@@ -125,7 +125,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .extractor(
             request::extractor()
                 .method(MethodConfig::new())
-                .path("/{path}*"),
+                .path("/{*path}"),
         )
         .policy(PolicyConfig::builder().ttl(Duration::from_secs(30)).build())
         .build();
