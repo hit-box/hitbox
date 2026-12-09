@@ -4,6 +4,7 @@ use hitbox::predicate::{Predicate, PredicateResult};
 
 /// Matching operations for HTTP methods.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Operation {
     /// Match a single HTTP method.
     Eq(http::Method),

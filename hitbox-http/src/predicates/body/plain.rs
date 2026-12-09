@@ -214,6 +214,7 @@ where
 /// All operations consume the body stream. The body is returned as
 /// [`BufferedBody::Complete`] or [`BufferedBody::Partial`] after checking.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum PlainOperation {
     /// Use when the entire body must match exactly.
     ///

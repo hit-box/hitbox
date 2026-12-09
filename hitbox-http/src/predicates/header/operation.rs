@@ -46,6 +46,7 @@ use regex::Regex;
 /// );
 /// ```
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Operation {
     /// Use when you need an exact match on a known header value.
     ///

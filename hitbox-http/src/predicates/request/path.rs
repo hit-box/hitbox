@@ -18,6 +18,7 @@ use regex::Regex;
 ///
 /// See the [`path`](crate::path) module for the details.
 #[derive(Debug)]
+#[non_exhaustive]
 pub enum Operation {
     /// Match a path against a pattern.
     Pattern(PathPattern),

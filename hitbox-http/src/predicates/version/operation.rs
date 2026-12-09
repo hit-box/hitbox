@@ -21,6 +21,7 @@ use http::Version;
 /// assert!(op.check(Version::HTTP_2));
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Operation {
     /// Use when caching should apply to a specific HTTP version only.
     ///
