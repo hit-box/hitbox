@@ -270,7 +270,7 @@ impl fmt::Display for PathPatternError {
             }
             Reason::SegmentRegex => f.write_str(
                 "a segment cannot have a regex; \
-                 match the path with the `regex` operation of the path predicate",
+                 use the `regex` operation of the path predicate or of the path extractor",
             ),
             Reason::TrailingStar => f.write_str(
                 "a trailing `*` matches only itself; \
@@ -517,7 +517,7 @@ mod tests {
                 message(source),
                 format!(
                     "invalid path pattern `{source}`: a segment cannot have a regex; \
-                     match the path with the `regex` operation of the path predicate"
+                     use the `regex` operation of the path predicate or of the path extractor"
                 )
             );
         }

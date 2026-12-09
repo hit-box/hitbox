@@ -42,6 +42,10 @@ pub enum ConfigError {
     #[error(transparent)]
     InvalidPathPattern(#[from] hitbox_http::path::PathPatternError),
 
+    /// A regex of a `Path` extractor that has no named capture group
+    #[error(transparent)]
+    InvalidPathRegex(#[from] hitbox_http::extractors::PathRegexError),
+
     /// Invalid predicate configuration
     #[error("Invalid predicate: {0}")]
     InvalidPredicate(String),

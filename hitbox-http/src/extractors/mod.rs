@@ -60,7 +60,7 @@ use hitbox::{Extractor, KeyParts};
 use crate::CacheableHttpRequest;
 
 pub use method::{Method, MethodConfig, MethodExtractor};
-pub use path::{Path, PathConfig, PathExtractor};
+pub use path::{Path, PathConfig, PathExtractor, PathRegexError};
 pub use version::{Version, VersionConfig, VersionExtractor};
 
 pub mod body;

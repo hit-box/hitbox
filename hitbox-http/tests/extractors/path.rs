@@ -1,9 +1,10 @@
 use bytes::Bytes;
 use hitbox::Extractor;
-use hitbox_http::extractors::{NeutralExtractor, path::PathExtractor};
+use hitbox_http::extractors::{NeutralExtractor, PathConfig, path::PathExtractor};
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
 use http::Request;
 use http_body_util::Empty;
+use regex::Regex;
 
 #[tokio::test]
 async fn test_request_path_extractor_some() {
@@ -36,4 +37,76 @@ async fn test_request_path_extractor_from_owned_string_ref() {
     let key_parts: Vec<_> = cache_key.parts().collect();
     let version_part = key_parts.iter().find(|p| p.key() == "version").unwrap();
     assert_eq!(version_part.value(), Some("v2"));
+}
+
+// --- Regular expressions ---
+
+async fn regex_key(regex: &str, path: &str) -> Vec<(String, Option<String>)> {
+    let request = Request::builder()
+        .uri(path)
+        .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+        .unwrap();
+    let request = CacheableHttpRequest::from_request(request);
+    let extractor = NeutralExtractor::new().path(PathConfig::regex(Regex::new(regex).unwrap()));
+    let (_subject, cache_key) = extractor.get(request).await.into_cache_key();
+    cache_key
+        .parts()
+        .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))
+        .collect()
+}
+
+fn part(key: &str, value: Option<&str>) -> (String, Option<String>) {
+    (key.to_owned(), value.map(str::to_owned))
+}
+
+#[tokio::test]
+async fn test_path_regex_named_groups_become_key_parts() {
+    let regex = r"^/users/(?P<user_id>\d+)/posts/(?P<post_id>\d+)$";
+
+    assert_eq!(
+        regex_key(regex, "/users/42/posts/7").await,
+        vec![part("user_id", Some("42")), part("post_id", Some("7"))]
+    );
+    // The constraint applies: a path that does not match adds no key parts
+    assert_eq!(regex_key(regex, "/users/alice/posts/7").await, vec![]);
+}
+
+#[tokio::test]
+async fn test_path_regex_group_without_a_match_has_no_value() {
+    let regex = r"^/users/(?P<user_id>\d+)(?:/posts/(?P<post_id>\d+))?$";
+
+    assert_eq!(
+        regex_key(regex, "/users/42").await,
+        vec![part("user_id", Some("42")), part("post_id", None)]
+    );
+}
+
+#[tokio::test]
+async fn test_path_regex_ignores_groups_without_a_name() {
+    let regex = r"^/(v\d+)/users/(?P<user_id>\d+)$";
+
+    assert_eq!(
+        regex_key(regex, "/v2/users/42").await,
+        vec![part("user_id", Some("42"))]
+    );
+}
+
+#[tokio::test]
+async fn test_path_regex_is_searched_for_anywhere_in_the_path() {
+    assert_eq!(
+        regex_key(r"/users/(?P<user_id>\d+)", "/api/v1/users/42/posts").await,
+        vec![part("user_id", Some("42"))]
+    );
+}
+
+#[test]
+fn test_path_regex_without_a_named_group_is_rejected() {
+    let error = PathConfig::try_regex(Regex::new(r"^/users/(\d+)$").unwrap()).unwrap_err();
+
+    assert_eq!(error.regex(), r"^/users/(\d+)$");
+    assert_eq!(
+        error.to_string(),
+        "invalid path extractor regex `^/users/(\\d+)$`: it has no named capture group; \
+         name each part of the key, as in `(?P<id>\\d+)`"
+    );
 }

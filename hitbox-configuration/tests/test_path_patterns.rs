@@ -131,7 +131,7 @@ fn segment_regex_of_the_earlier_syntax_is_an_error() {
     assert_eq!(
         error.to_string(),
         "invalid path pattern `/users/{id:\\d+}`: a segment cannot have a regex; \
-         match the path with the `regex` operation of the path predicate"
+         use the `regex` operation of the path predicate or of the path extractor"
     );
 }
 
@@ -292,4 +292,82 @@ async fn default_extractor_still_takes_the_method_and_the_whole_path() {
             ("path".to_owned(), Some("/api/users/42".to_owned())),
         ]
     );
+}
+
+#[tokio::test]
+async fn regex_extractor_takes_its_named_groups_as_key_parts() {
+    let endpoint = build(
+        r#"
+extractors:
+  - Path:
+      regex: '^/users/(?P<user_id>\d+)(?:/files/(?P<file>.+))?$'
+policy:
+  Enabled: {}
+"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        key(&endpoint, "/users/42/files/docs/report.pdf").await,
+        vec![
+            ("user_id".to_owned(), Some("42".to_owned())),
+            ("file".to_owned(), Some("docs/report.pdf".to_owned())),
+        ]
+    );
+    // A group that took no part in the match keeps its key part, without a value
+    assert_eq!(
+        key(&endpoint, "/users/42").await,
+        vec![
+            ("user_id".to_owned(), Some("42".to_owned())),
+            ("file".to_owned(), None),
+        ]
+    );
+    // The constraint of the segment applies: this path does not match
+    assert_eq!(key(&endpoint, "/users/alice").await, vec![]);
+}
+
+#[test]
+fn regex_extractor_without_a_named_group_is_an_error() {
+    let error =
+        build("extractors:\n  - Path:\n      regex: '^/users/(\\d+)$'\npolicy:\n  Enabled: {}\n")
+            .expect_err("a regex without a named group adds no key parts");
+
+    assert!(matches!(error, ConfigError::InvalidPathRegex(_)));
+    assert_eq!(
+        error.to_string(),
+        "invalid path extractor regex `^/users/(\\d+)$`: it has no named capture group; \
+         name each part of the key, as in `(?P<id>\\d+)`"
+    );
+}
+
+#[test]
+fn regex_extractor_that_does_not_compile_is_an_error() {
+    let error =
+        build("extractors:\n  - Path:\n      regex: '^/users/(?P<id>'\npolicy:\n  Enabled: {}\n")
+            .expect_err("the regex is malformed");
+
+    assert!(matches!(error, ConfigError::InvalidRegex { .. }));
+}
+
+#[test]
+fn path_extractor_mapping_holds_only_a_regex() {
+    let yaml = "extractors:\n  - Path:\n      regex: '(?P<id>x)'\n      pattern: /x\npolicy:\n  Enabled: {}\n";
+
+    assert!(serde_saphyr::from_str::<ConfigEndpoint>(yaml).is_err());
+}
+
+#[tokio::test]
+async fn regex_path_works_as_a_request_tag() {
+    let endpoint = build(
+        r#"
+tags:
+  request:
+    - Path:
+        regex: '^/users/(?P<user_id>\d+)$'
+policy:
+  Enabled: {}
+"#,
+    );
+
+    assert!(endpoint.is_ok());
 }
