@@ -1,12 +1,8 @@
-// These benches use the deprecated BincodeFormat to compare like for like with 0.2.
-#![allow(deprecated)]
-
 use bytes::Bytes;
 use criterion::{BenchmarkId, Criterion, Throughput, criterion_group, criterion_main};
 use hitbox::offload::OffloadManager;
 use hitbox::{CacheKey, CacheableResponse};
 use hitbox_backend::composition::policy::{CompositionPolicy, RefillPolicy};
-use hitbox_backend::format::BincodeFormat;
 use hitbox_backend::{Backend, CacheBackend, CompositionBackend, PassthroughCompressor};
 use hitbox_core::{CacheContext, CacheValue};
 use hitbox_http::{BufferedBody, CacheableHttpResponse};
@@ -51,7 +47,6 @@ fn bench_direct_moka(c: &mut Criterion) {
 
         let backend = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -110,13 +105,11 @@ fn bench_composition_concrete(c: &mut Criterion) {
 
         let l1 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
         let l2 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -179,13 +172,11 @@ fn bench_composition_outer_dyn(c: &mut Criterion) {
 
         let l1 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
         let l2 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -254,7 +245,6 @@ fn bench_composition_inner_dyn(c: &mut Criterion) {
         let l1: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -262,7 +252,6 @@ fn bench_composition_inner_dyn(c: &mut Criterion) {
         let l2: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -332,7 +321,6 @@ fn bench_composition_both_dyn(c: &mut Criterion) {
         let l1: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -340,7 +328,6 @@ fn bench_composition_both_dyn(c: &mut Criterion) {
         let l2: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -412,13 +399,11 @@ fn bench_nested_2_concrete(c: &mut Criterion) {
         // Create L1 composition (Moka + Moka)
         let l1_inner1 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
         let l1_inner2 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -427,7 +412,6 @@ fn bench_nested_2_concrete(c: &mut Criterion) {
         // Create L2 (simple Moka)
         let l2 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -492,7 +476,6 @@ fn bench_nested_2_dyn(c: &mut Criterion) {
         let l1_inner1: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -500,7 +483,6 @@ fn bench_nested_2_dyn(c: &mut Criterion) {
         let l1_inner2: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -514,7 +496,6 @@ fn bench_nested_2_dyn(c: &mut Criterion) {
         let l2: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -587,13 +568,11 @@ fn bench_nested_3_concrete(c: &mut Criterion) {
         // Create deepest level (Moka + Moka)
         let l1_deep1 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
         let l1_deep2 = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -602,7 +581,6 @@ fn bench_nested_3_concrete(c: &mut Criterion) {
         // Create middle level
         let l2_middle = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -611,7 +589,6 @@ fn bench_nested_3_concrete(c: &mut Criterion) {
         // Create top level
         let l2_top = MokaBackend::builder()
             .max_entries(10000)
-            .value_format(BincodeFormat)
             .compressor(PassthroughCompressor)
             .build();
 
@@ -674,7 +651,6 @@ fn bench_nested_3_dyn(c: &mut Criterion) {
         let l1_deep1: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -682,7 +658,6 @@ fn bench_nested_3_dyn(c: &mut Criterion) {
         let l1_deep2: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -696,7 +671,6 @@ fn bench_nested_3_dyn(c: &mut Criterion) {
         let l2_middle: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );
@@ -710,7 +684,6 @@ fn bench_nested_3_dyn(c: &mut Criterion) {
         let l2_top: Arc<dyn Backend + Send> = Arc::new(
             MokaBackend::builder()
                 .max_entries(10000)
-                .value_format(BincodeFormat)
                 .compressor(PassthroughCompressor)
                 .build(),
         );

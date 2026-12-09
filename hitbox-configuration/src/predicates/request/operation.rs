@@ -1,5 +1,5 @@
 use hitbox_http::predicates::NeutralRequestPredicate;
-use hitbox_http::predicates::conditions::{Not, Or};
+use hitbox_http::predicates::conditions::{And, Not, Or};
 use hyper::body::Body as HttpBody;
 use serde::{Deserialize, Serialize};
 
@@ -33,14 +33,16 @@ impl Operation {
                     Some(first) => {
                         let first_predicate =
                             first.into_predicates(Box::new(NeutralRequestPredicate::<_>::new()))?;
-                        iter.try_fold(first_predicate, |acc, predicate| {
-                            let predicate =
-                                predicate
-                                    .into_predicates(Box::new(
-                                        NeutralRequestPredicate::<ReqBody>::new(),
-                                    ))?;
-                            Ok(Box::new(Or::new(predicate, acc)) as RequestPredicate<ReqBody>)
-                        })
+                        let any = iter.try_fold(
+                            first_predicate,
+                            |acc, predicate| -> Result<RequestPredicate<ReqBody>, ConfigError> {
+                                let predicate = predicate.into_predicates(Box::new(
+                                    NeutralRequestPredicate::<ReqBody>::new(),
+                                ))?;
+                                Ok(Box::new(Or::new(predicate, acc)))
+                            },
+                        )?;
+                        Ok(Box::new(And::new(inner, any)))
                     }
                 }
             }
@@ -50,7 +52,7 @@ impl Operation {
             Operation::Not(expression) => {
                 let predicate =
                     expression.into_predicates(Box::new(NeutralRequestPredicate::<_>::new()))?;
-                Ok(Box::new(Not::new(predicate)))
+                Ok(Box::new(And::new(inner, Not::new(predicate))))
             }
         }
     }

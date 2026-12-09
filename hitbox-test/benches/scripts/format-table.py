@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Markdown tables from `backend_format` baselines saved by format-bench.sh.
+"""Markdown tables from `backend_format` baselines saved by run-bench.sh.
 
 Usage: format-table.py <baseline> [<baseline2>] [--rkyv <baseline> [<baseline2>]]
 
@@ -8,7 +8,7 @@ to postcard and to bincode. With second baselines it adds the largest difference
 the two runs in each row. rkyv rows come from a separate build, so they have their own
 baselines. Ends with the stored sizes from the first run's log.
 
-Reads <target>/criterion and <target>/format-bench, where <target> is CARGO_TARGET_DIR
+Reads <target>/criterion and <target>/bench-runs/backend_format, where <target> is CARGO_TARGET_DIR
 or `target` in the workspace root.
 """
 import json
@@ -93,7 +93,7 @@ def sizes(runs):
     for names in runs:
         if not names:
             continue
-        log = TARGET / "format-bench" / f"{names[0]}.log"
+        log = TARGET / "bench-runs" / "backend_format" / f"{names[0]}.log"
         if not log.exists():
             continue
         for line in log.read_text().splitlines():
