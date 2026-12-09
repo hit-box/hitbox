@@ -1,13 +1,16 @@
+use std::fmt;
+
 use async_trait::async_trait;
 use hitbox::{Extractor, KeyPart, KeyParts};
+use regex::Regex;
 
 use crate::CacheableHttpRequest;
 use crate::path::{PathPattern, PathPatternError};
 
 /// Extracts path parameters as cache key parts.
 ///
-/// Uses [path patterns](crate::path) to match and extract named segments from the
-/// request path. A path that does not match the pattern adds no key parts.
+/// Uses a [path pattern](crate::path) or a regular expression to match the request
+/// path and extract named parts of it. A path that does not match adds no key parts.
 ///
 /// # Type Parameters
 ///
@@ -20,6 +23,23 @@ use crate::path::{PathPattern, PathPatternError};
 /// - `{*tail}` — captures the rest of the path (e.g., `/blob/{*path}` matches `/blob/a/b/c`)
 ///
 /// See the [`path`](crate::path) module for the details.
+///
+/// # Regular Expressions
+///
+/// A pattern cannot constrain a segment. [`PathConfig::regex`] takes a regular
+/// expression for that: each named capture group becomes a key part. The regex is
+/// searched for anywhere in the path; anchor it with `^` and `$` to match the whole
+/// path.
+///
+/// ```
+/// use hitbox_http::extractors::{self, PathConfig, PathExtractor};
+/// use regex::Regex;
+///
+/// # use bytes::Bytes;
+/// # use http_body_util::Empty;
+/// let extractor = extractors::extractor::<Empty<Bytes>>()
+///     .path(PathConfig::regex(Regex::new(r"^/users/(?P<user_id>\d+)$").unwrap()));
+/// ```
 ///
 /// # Examples
 ///
@@ -52,12 +72,80 @@ use crate::path::{PathPattern, PathPatternError};
 #[derive(Debug)]
 pub struct Path<E> {
     inner: E,
-    pattern: PathPattern,
+    source: PathSource,
 }
+
+/// What the extractor matches the path against.
+#[derive(Debug, Clone)]
+pub(crate) enum PathSource {
+    Pattern(PathPattern),
+    Regex(Regex),
+}
+
+impl PathSource {
+    fn key_parts(&self, path: &str) -> Vec<KeyPart> {
+        match self {
+            PathSource::Pattern(pattern) => pattern
+                .captures(path)
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(key, value)| KeyPart::new(key, Some(value)))
+                .collect(),
+            PathSource::Regex(regex) => match regex.captures(path) {
+                // A group that took no part in the match keeps its key part, without
+                // a value, so the key has the same parts for each path that matches
+                Some(captures) => regex
+                    .capture_names()
+                    .flatten()
+                    .map(|name| KeyPart::new(name, captures.name(name).map(|m| m.as_str())))
+                    .collect(),
+                None => Vec::new(),
+            },
+        }
+    }
+}
+
+/// A regular expression that a path extractor cannot use: it has no named capture
+/// group, so it would add no key parts and all matching paths would share a key.
+///
+/// # Examples
+///
+/// ```
+/// use hitbox_http::extractors::PathConfig;
+/// use regex::Regex;
+///
+/// let error = PathConfig::try_regex(Regex::new(r"^/users/(\d+)$").unwrap()).unwrap_err();
+///
+/// assert_eq!(error.regex(), r"^/users/(\d+)$");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PathRegexError {
+    regex: String,
+}
+
+impl PathRegexError {
+    /// Returns the regular expression that was rejected.
+    pub fn regex(&self) -> &str {
+        &self.regex
+    }
+}
+
+impl fmt::Display for PathRegexError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "invalid path extractor regex `{}`: it has no named capture group; \
+             name each part of the key, as in `(?P<id>\\d+)`",
+            self.regex
+        )
+    }
+}
+
+impl std::error::Error for PathRegexError {}
 
 /// Configuration for the path extractor.
 ///
-/// Wraps a compiled [path pattern](crate::path).
+/// Wraps a compiled [path pattern](crate::path) or a regular expression.
 ///
 /// # Examples
 ///
@@ -71,7 +159,7 @@ pub struct Path<E> {
 /// ```
 #[derive(Debug, Clone)]
 pub struct PathConfig {
-    pub(crate) pattern: PathPattern,
+    pub(crate) source: PathSource,
 }
 
 impl PathConfig {
@@ -103,13 +191,60 @@ impl PathConfig {
     /// assert!(PathConfig::try_pattern("/users/{user_id").is_err());
     /// ```
     pub fn try_pattern(pattern: impl Into<String>) -> Result<Self, PathPatternError> {
-        PathPattern::new(pattern).map(|pattern| PathConfig { pattern })
+        PathPattern::new(pattern).map(PathConfig::from)
+    }
+
+    /// Creates a path extractor configuration from a regular expression.
+    ///
+    /// Each named capture group becomes a key part with the name of the group. A
+    /// group that takes no part in a match gives a key part without a value. Groups
+    /// without a name add nothing. The regex is searched for anywhere in the path.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the regex has no named capture group, which suits a regex
+    /// written in the code. Use [`try_regex`](Self::try_regex) for a regex that
+    /// comes from outside, such as a configuration file.
+    pub fn regex(regex: Regex) -> Self {
+        Self::try_regex(regex).unwrap_or_else(|error| panic!("{error}"))
+    }
+
+    /// Creates a path extractor configuration from a regular expression, rejecting
+    /// one that would add no key parts.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PathRegexError`] when the regex has no named capture group.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hitbox_http::extractors::PathConfig;
+    /// use regex::Regex;
+    ///
+    /// let named = Regex::new(r"^/users/(?P<user_id>\d+)$").unwrap();
+    /// assert!(PathConfig::try_regex(named).is_ok());
+    ///
+    /// let unnamed = Regex::new(r"^/users/(\d+)$").unwrap();
+    /// assert!(PathConfig::try_regex(unnamed).is_err());
+    /// ```
+    pub fn try_regex(regex: Regex) -> Result<Self, PathRegexError> {
+        if regex.capture_names().flatten().next().is_none() {
+            return Err(PathRegexError {
+                regex: regex.as_str().to_owned(),
+            });
+        }
+        Ok(PathConfig {
+            source: PathSource::Regex(regex),
+        })
     }
 }
 
 impl From<PathPattern> for PathConfig {
     fn from(pattern: PathPattern) -> Self {
-        PathConfig { pattern }
+        PathConfig {
+            source: PathSource::Pattern(pattern),
+        }
     }
 }
 
@@ -165,7 +300,7 @@ where
     fn path(self, config: impl Into<PathConfig>) -> Path<Self> {
         Path {
             inner: self,
-            pattern: config.into().pattern,
+            source: config.into().source,
         }
     }
 }
@@ -180,13 +315,7 @@ where
     type Subject = E::Subject;
 
     async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject> {
-        let mut matched_parts = self
-            .pattern
-            .captures(subject.parts().uri.path())
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(key, value)| KeyPart::new(key, Some(value)))
-            .collect::<Vec<_>>();
+        let mut matched_parts = self.source.key_parts(subject.parts().uri.path());
         let mut parts = self.inner.get(subject).await;
         parts.append(&mut matched_parts);
         parts
