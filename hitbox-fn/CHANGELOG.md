@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
-- **Breaking:** `FnExtractor` and the `CacheableRequest` impls of `Args` follow the new `Extractor::get` and `RequestCachePolicy` of hitbox-core ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** `FnExtractor` and the `CacheableRequest` impls of `Args` follow the new `Extractor::get` and `RequestCachePolicy` of hitbox-core ([#344](https://github.com/hit-box/hitbox/pull/344))
 - `Args<T>` implements the tag-aware `CacheableRequest::cache_policy`; `#[cached]` users need no changes ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Added

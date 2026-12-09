@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
-- **Breaking:** the extractors return `Result` from `Extractor::get`, as the trait of hitbox-core now does ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** the extractors return `Result` from `Extractor::get`, as the trait of hitbox-core now does ([#344](https://github.com/hit-box/hitbox/pull/344))
 - **Breaking:** the operation enums of the predicates (`Operation` of `method`, `path`, `query`, `header`, `status`, `version` and `body`, `PlainOperation`, `JqOperation`) are `#[non_exhaustive]`, so a later release can add an operation; a `match` on one needs a wildcard arm ([#342](https://github.com/hit-box/hitbox/pull/342))
 - **Breaking:** path patterns are matched by `matchit`, the router that axum uses, not by `actix-router`: `path::Operation::Pattern` holds a `PathPattern` instead of `actix_router::ResourceDef`, and the dependency is dropped together with the second copy of `http` it pulled in; a pattern may have more than 16 segments, and at most 25 parameters ([#327](https://github.com/hit-box/hitbox/pull/327))
 - **Breaking:** path patterns follow the `matchit` syntax: the rest of the path is `{*name}` instead of `{name}*` and is never empty (`/files/{*path}` does not match `/files/`), one path segment holds one `{name}`, a name is used once, and `{name:regex}` is replaced by the `Regex` operation of the path predicate; a pattern in one of the two earlier forms, or with a trailing `*` such as `/api/*`, is rejected with a message that names the new form ([#327](https://github.com/hit-box/hitbox/pull/327))
@@ -24,7 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** binary formats store a response as two byte strings, a postcard-encoded head (status, version, headers, trailers) and the body, so headers no longer pass through the outer format: a Moka read with 20 headers takes 1.3 µs instead of 2.2 µs, one with 6 headers 0.82 µs instead of 1.0 µs, and a 1 MB write 38 µs instead of 64 µs; JSON and RON keep their shape ([#317](https://github.com/hit-box/hitbox/pull/317))
 
 ### Fixed
-- A request whose body fails to read during key extraction is not cached: the body extractor rejects the key; it emitted a `body` key part without a value, so all such requests got one cache key ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- A request whose body fails to read during key extraction is not cached: the body extractor rejects the key; it emitted a `body` key part without a value, so all such requests got one cache key ([#344](https://github.com/hit-box/hitbox/pull/344))
 - `Transform::Truncate` counts characters and no longer panics when the length falls inside a multi-byte character, such as a percent-decoded non-ASCII query value ([#328](https://github.com/hit-box/hitbox/pull/328))
 - jq integer overflow near `i64::MAX`/`i64::MIN` ([#294](https://github.com/hit-box/hitbox/pull/294))
 - JSON and RON formats keep header and trailer values with non-ASCII bytes (such as a raw UTF-8 filename in `Content-Disposition`); `http_serde` dropped them, so cache hits returned responses without those headers ([#313](https://github.com/hit-box/hitbox/pull/313))
