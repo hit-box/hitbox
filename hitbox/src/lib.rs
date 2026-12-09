@@ -44,8 +44,9 @@ pub use error::CacheError;
 pub use hitbox_core::{
     And, BackendLabel, CacheKey, CachePolicy, CacheState, CacheValue, Cacheable,
     CacheablePolicyData, CacheableRequest, CacheableResponse, DisabledOffload, EntityPolicyConfig,
-    Extractor, KeyPart, KeyParts, Neutral, Not, Offload, OffloadKey, Or, Predicate, PredicateExt,
-    Raw, RequestCachePolicy, ResponseCachePolicy, Upstream,
+    Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection, Neutral, NonCacheableReason,
+    NonCacheableRequest, Not, Offload, OffloadKey, Or, Predicate, PredicateExt, Raw,
+    RequestCachePolicy, ResponseCachePolicy, Upstream,
 };
 
 /// Hidden re-export of serde for derive macro generated code.
@@ -103,7 +104,7 @@ pub mod predicate {
 /// Re-exports the [`Extractor`] trait from [`hitbox-core`](https://docs.rs/hitbox-core).
 /// Extractors pull components from requests to build unique cache keys.
 pub mod extractor {
-    pub use hitbox_core::Extractor;
+    pub use hitbox_core::{Extractor, KeyRejected, KeyRejection};
 }
 
 /// Cache tag types and tag extractors.

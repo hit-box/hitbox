@@ -38,6 +38,37 @@ Feature: Cache FSM Behavior
       | Response                |
 
   # =============================================================================
+  # Rejected Cache Key
+  # =============================================================================
+
+  @fsm @key-rejected
+  Scenario: Rejected cache key bypasses cache
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And key extractor rejects the key
+    And cache is empty
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+    And FSM states should be:
+      | Initial                                              |
+      | CheckRequestCachePolicy {cache.key_rejected = fixed} |
+      | PollUpstream                                         |
+      | Response                                             |
+
+  @fsm @key-rejected
+  Scenario: Rejected cache key does not read a cached value
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And key extractor rejects the key
+    And cache contains fresh value 42
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 42
+
+  # =============================================================================
   # Cache Miss - No Dogpile Prevention
   # =============================================================================
 

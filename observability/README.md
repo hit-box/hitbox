@@ -67,6 +67,7 @@ The following metrics are exposed:
 | `hitbox_backend_read_duration_seconds` | Histogram | Read latency |
 | `hitbox_backend_write_duration_seconds` | Histogram | Write latency |
 | `hitbox_upstream_duration_seconds` | Histogram | Upstream call latency |
+| `hitbox_key_rejected_total` | Counter | Requests not cached because a key extractor rejected the key (`source` label: the extractor) |
 
 ## With Redis Backend
 

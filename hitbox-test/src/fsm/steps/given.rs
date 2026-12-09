@@ -50,6 +50,12 @@ fn request_non_cacheable(world: &mut FsmWorld) -> Result<(), Error> {
     Ok(())
 }
 
+#[given(expr = "key extractor rejects the key")]
+fn key_rejected(world: &mut FsmWorld) -> Result<(), Error> {
+    world.config.key_rejected = true;
+    Ok(())
+}
+
 // =============================================================================
 // Response Cacheability Steps
 // =============================================================================
@@ -207,6 +213,7 @@ fn selective_configs(world: &mut FsmWorld, count: usize) -> Result<(), Error> {
         .map(|_| FsmConfig {
             cache_enabled: true,
             request_cacheable: true,
+            key_rejected: false,
             response_cacheable: true,
             concurrency: world.config.concurrency,
             ttl: world.config.ttl,
@@ -227,6 +234,13 @@ fn selective_request_cacheable(world: &mut FsmWorld, index: usize) -> Result<(),
 fn selective_request_non_cacheable(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
     ensure_selective_config(world, index)?;
     world.selective_configs[index - 1].request_cacheable = false;
+    Ok(())
+}
+
+#[given(expr = "config {int} key extractor rejects the key")]
+fn selective_key_rejected(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
+    ensure_selective_config(world, index)?;
+    world.selective_configs[index - 1].key_rejected = true;
     Ok(())
 }
 

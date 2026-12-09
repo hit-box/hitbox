@@ -235,7 +235,8 @@ where
 /// Adapter that wraps an [`Extractor`] to use it as a [`TagExtractor`].
 ///
 /// Converts each [`KeyPart`] produced by the extractor into
-/// a [`CacheTag`]. This allows reusing existing extractor implementations
+/// a [`CacheTag`]. An extractor that rejects its input
+/// ([`KeyRejected`](crate::KeyRejected)) gives no tags. This allows reusing existing extractor implementations
 /// (e.g., HTTP method, path extractors) for tag-based invalidation.
 ///
 /// # Example
@@ -265,10 +266,16 @@ where
     type Subject = E::Subject;
 
     async fn extract_tags(&self, subject: E::Subject) -> (E::Subject, Vec<CacheTag>) {
-        let key_parts = self.0.get(subject).await;
-        let (subject, cache_key) = key_parts.into_cache_key();
-        let tags = cache_key.parts().map(CacheTag::from).collect();
-        (subject, tags)
+        match self.0.get(subject).await {
+            Ok(key_parts) => {
+                let (subject, cache_key) = key_parts.into_cache_key();
+                let tags = cache_key.parts().map(CacheTag::from).collect();
+                (subject, tags)
+            }
+            // Tag extraction has no error path: input that the extractor rejects
+            // gives no tags
+            Err(rejected) => (rejected.into_parts().0, Vec::new()),
+        }
     }
 }
 

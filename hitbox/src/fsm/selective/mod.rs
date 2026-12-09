@@ -234,20 +234,18 @@ where
                 } => {
                     let extract = state.as_ref().expect(POLL_AFTER_READY);
                     trace!(parent: &extract.span, "FSM state: ExtractKey");
-                    let (request, cache_key, request_tags) = ready!(extract_future.poll(cx));
+                    let extracted = ready!(extract_future.poll(cx));
                     let extract = state.take().expect(POLL_AFTER_READY);
                     extract
                         .transition(
-                            request,
-                            cache_key,
-                            request_tags,
+                            extracted,
                             &*this.configs,
                             this.backend.clone(),
                             &mut *this.upstream,
                             &mut *this.offload,
                             &mut *this.concurrency_manager,
                         )
-                        .into_state()
+                        .into_state(&*this.span)
                 }
                 SelectiveStateProj::RunCacheFuture { inner } => {
                     return inner.poll(cx);

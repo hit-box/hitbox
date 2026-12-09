@@ -15,8 +15,9 @@ use hitbox_backend::{CacheBackend, CompositionBackend};
 use hitbox_core::tag::{CacheTag, TagExtractor};
 use hitbox_core::{
     CacheKey, CachePolicy, CacheValue, CacheablePolicyData, CacheableRequest, CacheableResponse,
-    EntityPolicyConfig, Extractor, KeyPart, KeyParts, Offload, Predicate, PredicateResult,
-    RequestCachePolicy, ResponseCachePolicy, SmolStr, Upstream,
+    EntityPolicyConfig, Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection,
+    NonCacheableRequest, Offload, Predicate, PredicateResult, RequestCachePolicy,
+    ResponseCachePolicy, SmolStr, Upstream,
 };
 use hitbox_moka::MokaBackend;
 
@@ -57,8 +58,15 @@ impl CacheableRequest for SimpleRequest {
         Box::pin(async move {
             match predicates.check(self).await {
                 PredicateResult::Cacheable(request) => {
-                    let key_parts = extractors.get(request).await;
-                    let (request, cache_key) = key_parts.into_cache_key();
+                    let (request, cache_key) = match extractors.get(request).await {
+                        Ok(key_parts) => key_parts.into_cache_key(),
+                        Err(rejected) => {
+                            return (
+                                RequestCachePolicy::NonCacheable(rejected.into()),
+                                Vec::new(),
+                            );
+                        }
+                    };
                     let (request, tags) = match tag_extractor {
                         Some(te) => te.extract_tags(request).await,
                         None => (request, Vec::new()),
@@ -71,9 +79,10 @@ impl CacheableRequest for SimpleRequest {
                         tags,
                     )
                 }
-                PredicateResult::NonCacheable(request) => {
-                    (RequestCachePolicy::NonCacheable(request), Vec::new())
-                }
+                PredicateResult::NonCacheable(request) => (
+                    RequestCachePolicy::NonCacheable(NonCacheableRequest::by_predicate(request)),
+                    Vec::new(),
+                ),
             }
         })
     }
@@ -168,17 +177,29 @@ impl Predicate for ConfigurableResponsePredicate {
 // Extractor
 // =============================================================================
 
+/// Gives each request the same key, or rejects the key when `reject` is set.
 #[derive(Debug)]
-pub struct FixedKeyExtractor;
+pub struct FixedKeyExtractor {
+    pub reject: bool,
+}
 
 #[async_trait::async_trait]
 impl Extractor for FixedKeyExtractor {
     type Subject = SimpleRequest;
 
-    async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject> {
+    async fn get(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+        if self.reject {
+            return Err(KeyRejected::new(
+                subject,
+                KeyRejection::new("fixed", "the scenario rejects the key"),
+            ));
+        }
         let mut key_parts = KeyParts::new(subject);
         key_parts.push(KeyPart::new("fixed_key", Some("value")));
-        key_parts
+        Ok(key_parts)
     }
 }
 
@@ -243,6 +264,8 @@ impl Offload<'static> for TestOffload {
 pub struct FsmConfig {
     pub cache_enabled: bool,
     pub request_cacheable: bool,
+    /// The key extractor rejects the key of each request
+    pub key_rejected: bool,
     pub response_cacheable: bool,
     pub concurrency: Option<ConcurrencyLimit>,
     pub ttl: Option<Duration>,
@@ -336,6 +359,7 @@ impl FsmWorld {
             config: FsmConfig {
                 cache_enabled: true,
                 request_cacheable: true,
+                key_rejected: false,
                 response_cacheable: true,
                 concurrency: ConcurrencyLimit::new(1),
                 ttl: Some(Duration::from_secs(60)),
@@ -367,7 +391,9 @@ impl FsmWorld {
         let response_pred = Arc::new(ConfigurableResponsePredicate {
             cacheable: self.config.response_cacheable,
         });
-        let extractor = Arc::new(FixedKeyExtractor);
+        let extractor = Arc::new(FixedKeyExtractor {
+            reject: self.config.key_rejected,
+        });
         let concurrency_manager = Arc::new(BroadcastConcurrencyManager::<SimpleResponse>::new());
 
         let policy = Arc::new(if self.config.cache_enabled {
@@ -511,7 +537,9 @@ impl FsmWorld {
                         .response_predicate(ConfigurableResponsePredicate {
                             cacheable: cfg.response_cacheable,
                         })
-                        .extractor(FixedKeyExtractor)
+                        .extractor(FixedKeyExtractor {
+                            reject: cfg.key_rejected,
+                        })
                         .policy(policy)
                         .build()
                 })

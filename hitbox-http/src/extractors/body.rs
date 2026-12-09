@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts};
+use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection};
 use hyper::body::Body as HttpBody;
 use regex::Regex;
 use serde_json::Value;
@@ -560,7 +560,10 @@ where
 {
     type Subject = E::Subject;
 
-    async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject> {
+    async fn get(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
         let (mut parts, body) = subject.into_parts();
 
         // Collect body
@@ -570,9 +573,12 @@ where
                 let request = CacheableHttpRequest::from_request(http::Request::from_parts(
                     parts, error_body,
                 ));
-                let mut key_parts = self.inner.get(request).await;
-                key_parts.push(KeyPart::new("body", None::<String>));
-                return key_parts;
+                // A body that failed to read has no key. The request goes on with
+                // the body in its error state
+                return Err(KeyRejected::new(
+                    request,
+                    KeyRejection::new("body", "the request body failed to read"),
+                ));
             }
         };
         let (payload, payload_trailers) = (collected.data, collected.trailers);
@@ -609,10 +615,10 @@ where
         };
         let request = CacheableHttpRequest::from_request(http::Request::from_parts(parts, body));
 
-        let mut key_parts = self.inner.get(request).await;
+        let mut key_parts = self.inner.get(request).await?;
         for part in extracted_parts {
             key_parts.push(part);
         }
-        key_parts
+        Ok(key_parts)
     }
 }

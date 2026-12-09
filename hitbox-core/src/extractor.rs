@@ -18,7 +18,7 @@
 //! ## Example
 //!
 //! ```ignore
-//! use hitbox_core::{Extractor, KeyParts, KeyPart};
+//! use hitbox_core::{Extractor, KeyParts, KeyPart, KeyRejected};
 //!
 //! #[derive(Debug)]
 //! struct MethodExtractor;
@@ -27,20 +27,134 @@
 //! impl Extractor for MethodExtractor {
 //!     type Subject = HttpRequest;
 //!
-//!     async fn get(&self, request: Self::Subject) -> KeyParts<Self::Subject> {
+//!     async fn get(
+//!         &self,
+//!         request: Self::Subject,
+//!     ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
 //!         let mut parts = KeyParts::new(request);
 //!         parts.push(KeyPart::new("method", Some(request.method().as_str())));
-//!         parts
+//!         Ok(parts)
 //!     }
 //! }
 //! ```
+//!
+//! ## Rejecting a key
+//!
+//! An extractor that cannot build a correct key returns [`KeyRejected`] with the
+//! subject and a [`KeyRejection`]. The request then goes to the upstream, and the
+//! cache is not read or written: a wrong key could return the response of another
+//! request. A predicate says that a request should not be cached; a rejection says
+//! that it cannot be.
+//!
+//! An extractor in a chain passes a rejection of its inner extractor on with `?`,
+//! so the extractors after it do no work.
 
+use std::borrow::Cow;
+use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
 use crate::{KeyPart, KeyParts};
+
+/// Why an extractor could not build a cache key.
+///
+/// An extractor returns it, inside [`KeyRejected`], for input that has no correct
+/// key: a query that cannot be parsed, a body that fails to read. The request then
+/// goes to the upstream and the cache is not read or written.
+///
+/// Data that is valid but unusual (a binary body, a header value outside ASCII) is
+/// not a reason to reject: such data gets a key.
+///
+/// # Examples
+///
+/// ```
+/// use hitbox_core::KeyRejection;
+///
+/// let rejection = KeyRejection::new("query", "the query nests deeper than 5 levels");
+///
+/// assert_eq!(rejection.source(), "query");
+/// assert_eq!(rejection.to_string(), "query: the query nests deeper than 5 levels");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct KeyRejection {
+    source: &'static str,
+    message: Cow<'static, str>,
+}
+
+impl KeyRejection {
+    /// Creates a rejection.
+    ///
+    /// `source` names the extractor (`"query"`, `"body"`). It is a metric label, so
+    /// it takes a fixed name, never a value from the request. `message` says what
+    /// was wrong, for logs and traces.
+    pub fn new(source: &'static str, message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            source,
+            message: message.into(),
+        }
+    }
+
+    /// The extractor that rejected the key.
+    pub fn source(&self) -> &'static str {
+        self.source
+    }
+
+    /// What was wrong with the input.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for KeyRejection {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.source, self.message)
+    }
+}
+
+/// The error of [`Extractor::get`]: no cache key, and the subject handed back.
+///
+/// The subject is returned so that the request can still go to the upstream, as
+/// [`PredicateResult::NonCacheable`](crate::predicate::PredicateResult::NonCacheable)
+/// returns it for a predicate.
+pub struct KeyRejected<S> {
+    subject: S,
+    rejection: KeyRejection,
+}
+
+impl<S> KeyRejected<S> {
+    /// Rejects the key of `subject`.
+    pub fn new(subject: S, rejection: KeyRejection) -> Self {
+        Self { subject, rejection }
+    }
+
+    /// Why the key was rejected.
+    pub fn rejection(&self) -> &KeyRejection {
+        &self.rejection
+    }
+
+    /// Returns the subject and the rejection.
+    pub fn into_parts(self) -> (S, KeyRejection) {
+        (self.subject, self.rejection)
+    }
+}
+
+impl<S> fmt::Debug for KeyRejected<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("KeyRejected")
+            .field("rejection", &self.rejection)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S> fmt::Display for KeyRejected<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "cache key rejected by {}", self.rejection)
+    }
+}
+
+impl<S> std::error::Error for KeyRejected<S> {}
 
 /// Trait for extracting cache key components from a subject.
 ///
@@ -74,7 +188,16 @@ pub trait Extractor {
     /// Extract cache key components from the subject.
     ///
     /// Returns a [`KeyParts`] containing the subject and accumulated key parts.
-    async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject>;
+    ///
+    /// # Errors
+    ///
+    /// Returns [`KeyRejected`], with the subject, when the input has no correct
+    /// key. The request is then not cached. An extractor that wraps another one
+    /// passes the error of the inner extractor on, usually with `?`.
+    async fn get(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>>;
 }
 
 #[async_trait]
@@ -85,7 +208,10 @@ where
 {
     type Subject = T::Subject;
 
-    async fn get(&self, subject: T::Subject) -> KeyParts<T::Subject> {
+    async fn get(
+        &self,
+        subject: T::Subject,
+    ) -> Result<KeyParts<T::Subject>, KeyRejected<T::Subject>> {
         self.get(subject).await
     }
 }
@@ -98,7 +224,10 @@ where
 {
     type Subject = T::Subject;
 
-    async fn get(&self, subject: T::Subject) -> KeyParts<T::Subject> {
+    async fn get(
+        &self,
+        subject: T::Subject,
+    ) -> Result<KeyParts<T::Subject>, KeyRejected<T::Subject>> {
         self.as_ref().get(subject).await
     }
 }
@@ -111,7 +240,10 @@ where
 {
     type Subject = T::Subject;
 
-    async fn get(&self, subject: T::Subject) -> KeyParts<T::Subject> {
+    async fn get(
+        &self,
+        subject: T::Subject,
+    ) -> Result<KeyParts<T::Subject>, KeyRejected<T::Subject>> {
         self.as_ref().get(subject).await
     }
 }
@@ -186,19 +318,19 @@ where
 {
     type Subject = S;
 
-    async fn get(&self, subject: S) -> KeyParts<S> {
+    async fn get(&self, subject: S) -> Result<KeyParts<S>, KeyRejected<S>> {
         let mut key_parts = KeyParts::new(subject);
         for part in &self.parts {
             key_parts.push(part.clone());
         }
-        key_parts
+        Ok(key_parts)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::tag::ExtractorExt;
+    use crate::tag::{ExtractorExt, TagExtractor};
 
     #[tokio::test]
     async fn static_extractor_emits_configured_parts() {
@@ -207,7 +339,7 @@ mod tests {
             KeyPart::new("region", Some("eu")),
         ]);
 
-        let key_parts = ext.get(7).await;
+        let key_parts = ext.get(7).await.unwrap();
         let (subject, key) = key_parts.into_cache_key();
 
         assert_eq!(subject, 7);
@@ -222,7 +354,7 @@ mod tests {
     #[tokio::test]
     async fn static_extractor_default_emits_no_parts() {
         let ext = StaticExtractor::<u32>::default();
-        let key_parts = ext.get(0).await;
+        let key_parts = ext.get(0).await.unwrap();
         let (_subject, key) = key_parts.into_cache_key();
         assert_eq!(key.parts().count(), 0);
     }
@@ -236,11 +368,55 @@ mod tests {
         ])
         .into_tag_extractor();
 
-        use crate::tag::TagExtractor;
         let (subject, tags) = tag_ext.extract_tags(123).await;
         assert_eq!(subject, 123);
         assert_eq!(tags.len(), 2);
         assert_eq!(tags[0].as_str(), "user=42");
         assert_eq!(tags[1].as_str(), "region=eu");
+    }
+
+    /// Rejects each subject: it stands for an extractor that got bad input.
+    struct Rejecting;
+
+    #[async_trait]
+    impl Extractor for Rejecting {
+        type Subject = u32;
+
+        async fn get(&self, subject: u32) -> Result<KeyParts<u32>, KeyRejected<u32>> {
+            Err(KeyRejected::new(
+                subject,
+                KeyRejection::new("test", "bad input"),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn rejection_hands_the_subject_back() {
+        let rejected = Rejecting.get(7).await.unwrap_err();
+
+        assert_eq!(
+            rejected.to_string(),
+            "cache key rejected by test: bad input"
+        );
+        let (subject, rejection) = rejected.into_parts();
+        assert_eq!(subject, 7);
+        assert_eq!(rejection.source(), "test");
+        assert_eq!(rejection.message(), "bad input");
+    }
+
+    #[tokio::test]
+    async fn rejection_passes_through_the_wrappers() {
+        let by_reference: &Rejecting = &Rejecting;
+        assert!(by_reference.get(1).await.is_err());
+        assert!(Box::new(Rejecting).get(1).await.is_err());
+        assert!(Arc::new(Rejecting).get(1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rejecting_extractor_gives_no_tags() {
+        let (subject, tags) = Rejecting.into_tag_extractor().extract_tags(7).await;
+
+        assert_eq!(subject, 7);
+        assert!(tags.is_empty());
     }
 }

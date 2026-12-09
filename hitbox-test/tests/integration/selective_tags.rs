@@ -38,7 +38,7 @@ async fn tag_extractions(tag_invalidation: TagInvalidation) -> usize {
     let config = Config::builder()
         .request_predicate(ConfigurableRequestPredicate { cacheable: true })
         .response_predicate(ConfigurableResponsePredicate { cacheable: true })
-        .extractor(FixedKeyExtractor)
+        .extractor(FixedKeyExtractor { reject: false })
         .request_tags(CountingTags(calls.clone()))
         .policy(
             PolicyConfig::builder()

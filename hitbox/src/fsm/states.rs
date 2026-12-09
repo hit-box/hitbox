@@ -20,7 +20,8 @@ use hitbox_backend::BackendError;
 use hitbox_core::tag::{CacheTag, CacheTags};
 use hitbox_core::{
     BoxContext, CachePolicy, CacheValue, Cacheable, CacheablePolicyData, EntityPolicyConfig,
-    Predicate, ReadMode, RequestCachePolicy, ResponseCachePolicy, Upstream,
+    KeyRejection, NonCacheableReason, NonCacheableRequest, Predicate, ReadMode, RequestCachePolicy,
+    ResponseCachePolicy, Upstream,
 };
 use pin_project::pin_project;
 use tokio::sync::OwnedSemaphorePermit;
@@ -803,7 +804,7 @@ impl<U> CheckRequestCachePolicy<U> {
         Self {
             ctx,
             upstream,
-            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty),
+            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty, cache.key_rejected = field::Empty),
         }
     }
 
@@ -850,7 +851,10 @@ impl<U> CheckRequestCachePolicy<U> {
                     upstream: self.upstream,
                 }
             }
-            CachePolicy::NonCacheable(request) => {
+            CachePolicy::NonCacheable(NonCacheableRequest { request, reason }) => {
+                if let NonCacheableReason::KeyRejected(rejection) = &reason {
+                    record_key_rejection(&self.span, rejection);
+                }
                 let upstream_future = self.upstream.call(request);
                 CheckRequestCachePolicyTransition::PollUpstream {
                     upstream_future,
@@ -859,6 +863,21 @@ impl<U> CheckRequestCachePolicy<U> {
             }
         }
     }
+}
+
+/// Makes a rejected cache key visible: a span field, a log event and a metric.
+///
+/// A request with a rejected key goes to the upstream on each call, which looks like
+/// a permanent miss without this record.
+pub(crate) fn record_key_rejection(span: &Span, rejection: &KeyRejection) {
+    span.record("cache.key_rejected", rejection.source());
+    warn!(
+        parent: span,
+        source = rejection.source(),
+        reason = rejection.message(),
+        "Cache key rejected, the request is not cached"
+    );
+    crate::metrics::record_key_rejected(rejection);
 }
 
 impl<U> std::fmt::Debug for CheckRequestCachePolicy<U> {

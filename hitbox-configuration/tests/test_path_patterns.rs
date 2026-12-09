@@ -53,6 +53,7 @@ async fn key(endpoint: &Endpoint<Body, Body>, uri: &str) -> Vec<(String, Option<
         .extractors
         .get(request("GET", uri))
         .await
+        .unwrap()
         .into_cache_key();
     key.parts()
         .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))

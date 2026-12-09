@@ -22,7 +22,7 @@
 //! ```
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts};
+use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected};
 use regex::Regex;
 
 pub use super::transform::Transform;
@@ -224,7 +224,10 @@ where
 {
     type Subject = E::Subject;
 
-    async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject> {
+    async fn get(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
         let query_map = subject
             .parts()
             .uri
@@ -263,8 +266,8 @@ where
             }
         };
 
-        let mut parts = self.inner.get(subject).await;
+        let mut parts = self.inner.get(subject).await?;
         parts.append(&mut extracted_parts);
-        parts
+        Ok(parts)
     }
 }

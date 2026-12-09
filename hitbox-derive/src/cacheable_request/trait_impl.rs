@@ -55,7 +55,17 @@ impl<'a> ToTokens for CacheableRequestImpl<'a> {
                     ::std::boxed::Box::pin(async move {
                         match predicates.check(self).await {
                             hitbox::predicate::PredicateResult::Cacheable(subject) => {
-                                let (subject, key) = extractors.get(subject).await.into_cache_key();
+                                let (subject, key) = match extractors.get(subject).await {
+                                    ::std::result::Result::Ok(parts) => parts.into_cache_key(),
+                                    ::std::result::Result::Err(rejected) => {
+                                        return (
+                                            hitbox::CachePolicy::NonCacheable(
+                                                ::std::convert::From::from(rejected)
+                                            ),
+                                            ::std::vec::Vec::new(),
+                                        );
+                                    }
+                                };
                                 let (subject, tags) = match tag_extractor {
                                     ::std::option::Option::Some(__te) => {
                                         __te.extract_tags(subject).await
@@ -72,7 +82,12 @@ impl<'a> ToTokens for CacheableRequestImpl<'a> {
                                 )
                             }
                             hitbox::predicate::PredicateResult::NonCacheable(subject) => {
-                                (hitbox::CachePolicy::NonCacheable(subject), ::std::vec::Vec::new())
+                                (
+                                    hitbox::CachePolicy::NonCacheable(
+                                        hitbox::NonCacheableRequest::by_predicate(subject)
+                                    ),
+                                    ::std::vec::Vec::new(),
+                                )
                             }
                         }
                     })

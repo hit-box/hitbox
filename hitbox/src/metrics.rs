@@ -40,6 +40,15 @@ lazy_static! {
         "hitbox_cache_stale_total"
     };
 
+    /// Track requests that bypassed the cache because a key extractor rejected the key.
+    pub static ref KEY_REJECTED_COUNTER: &'static str = {
+        metrics::describe_counter!(
+            "hitbox_key_rejected_total",
+            "Total number of requests not cached because a key extractor rejected the key."
+        );
+        "hitbox_key_rejected_total"
+    };
+
     // Latency metrics
 
     /// Histogram of cache request duration.
@@ -124,6 +133,22 @@ lazy_static! {
     // Note: Per-backend cache metrics (read/write totals, bytes, errors) are defined
     // in hitbox-backend/src/metrics.rs and recorded there. They are not duplicated here.
 }
+
+/// Record a request that bypassed the cache because a key extractor rejected the key.
+///
+/// The `source` label is the name of the extractor.
+///
+/// When the `metrics` feature is disabled, this function is a no-op.
+#[cfg(feature = "metrics")]
+#[inline]
+pub fn record_key_rejected(rejection: &hitbox_core::KeyRejection) {
+    metrics::counter!(*KEY_REJECTED_COUNTER, "source" => rejection.source()).increment(1);
+}
+
+/// No-op version when metrics feature is disabled.
+#[cfg(not(feature = "metrics"))]
+#[inline]
+pub fn record_key_rejected(_rejection: &hitbox_core::KeyRejection) {}
 
 /// Record upstream call duration.
 ///
