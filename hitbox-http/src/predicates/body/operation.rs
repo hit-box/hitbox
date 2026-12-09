@@ -160,11 +160,9 @@ impl Operation {
             Operation::Limit { bytes } => {
                 use crate::CollectExactResult;
 
-                // Check size hint first for optimization
-                if let Some(upper) = body.size_hint().upper()
-                    && upper > *bytes as u64
-                {
-                    // Size hint indicates body exceeds limit - non-cacheable
+                // The lower bound of the size hint shows that the body is over the limit
+                // before a read. The upper bound does not: the body can be smaller.
+                if body.size_hint().lower() > *bytes as u64 {
                     return PredicateResult::NonCacheable(body);
                 }
 
