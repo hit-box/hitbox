@@ -6,8 +6,9 @@ use hitbox_http::extractors::header::{
 };
 use hitbox_http::extractors::transform::Transform;
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
-use http::Request;
+use http::{HeaderValue, Request};
 use http_body_util::Empty;
+use regex::Regex;
 
 #[tokio::test]
 async fn test_request_header_extractor_some() {
@@ -91,4 +92,60 @@ async fn test_request_header_extractor_with_transform() {
     let key_parts: Vec<_> = cache_key.parts().collect();
     let token_part = key_parts.iter().find(|p| p.key() == "x-token").unwrap();
     assert_eq!(token_part.value(), Some("abcdef"));
+}
+
+// --- Values with bytes outside ASCII (`obs-text`, RFC 9110 section 5.5) ---
+
+async fn header_key<E>(value: Option<&'static [u8]>, config: E) -> Option<String>
+where
+    E: Into<HeaderConfig>,
+{
+    let mut request = Request::builder();
+    if let Some(value) = value {
+        request = request.header("x-tenant", HeaderValue::from_bytes(value).unwrap());
+    }
+    let request = request
+        .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+        .unwrap();
+    let request = CacheableHttpRequest::from_request(request);
+    let extractor = NeutralExtractor::new().header(config);
+    let parts = extractor.get(request).await;
+    let (_subject, cache_key) = parts.into_cache_key();
+    cache_key
+        .parts()
+        .find(|p| p.key() == "x-tenant")
+        .and_then(|p| p.value().map(str::to_owned))
+}
+
+#[tokio::test]
+async fn test_non_ascii_header_values_give_different_key_parts() {
+    let first = header_key(Some("тенант-1".as_bytes()), "x-tenant").await;
+    let second = header_key(Some("тенант-2".as_bytes()), "x-tenant").await;
+    let absent = header_key(None, "x-tenant").await;
+
+    assert_ne!(first, second);
+    assert_ne!(first, absent);
+    assert_eq!(absent, None);
+}
+
+#[tokio::test]
+async fn test_non_ascii_header_value_has_one_character_per_byte() {
+    // 0xE9 is not UTF-8 on its own. The key part holds U+00E9 for it
+    let value = header_key(Some(b"caf\xe9"), "x-tenant").await;
+    assert_eq!(value.as_deref(), Some("caf\u{e9}"));
+
+    // An ASCII value that looks like an escape of the same byte stays different
+    let ascii = header_key(Some(b"caf%E9"), "x-tenant").await;
+    assert_eq!(ascii.as_deref(), Some("caf%E9"));
+}
+
+#[tokio::test]
+async fn test_non_ascii_header_value_with_regex_and_transforms() {
+    let config = HeaderConfig::new(
+        NameSelector::Exact("x-tenant".to_owned()),
+        ValueExtractor::Regex(Regex::new(r"^id=(.+)$").unwrap()),
+        vec![Transform::Truncate(2)],
+    );
+    let value = header_key(Some(b"id=\xff\xfe\xfd"), config).await;
+    assert_eq!(value.as_deref(), Some("\u{ff}\u{fe}"));
 }

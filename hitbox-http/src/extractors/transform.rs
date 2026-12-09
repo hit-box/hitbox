@@ -50,8 +50,13 @@ pub enum Transform {
 
 /// Apply SHA256 hash to value (full 64 hex characters).
 pub fn apply_hash(value: &str) -> String {
+    hash_bytes(value.as_bytes())
+}
+
+/// SHA256 of raw bytes as 64 hex characters.
+pub(crate) fn hash_bytes(value: &[u8]) -> String {
     let mut hasher = Sha256::new();
-    hasher.update(value.as_bytes());
+    hasher.update(value);
     let result = hasher.finalize();
     hex::encode(result)
 }

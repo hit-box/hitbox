@@ -20,6 +20,8 @@
 //! # let _: &Header<Method<NeutralExtractor<Empty<Bytes>>>> = &extractor;
 //! ```
 
+use std::borrow::Cow;
+
 use async_trait::async_trait;
 use hitbox::{Extractor, KeyPart, KeyParts};
 use http::HeaderValue;
@@ -242,14 +244,28 @@ where
     }
 }
 
+/// Text of a header value, with one character per byte.
+///
+/// A value of visible ASCII is returned as it is. A value may also hold the bytes
+/// `0x80`-`0xFF` (`obs-text` in RFC 9110, section 5.5), whose charset is not known:
+/// a recipient treats them as opaque data. Each such byte becomes the character with
+/// the same code point (`U+0080`-`U+00FF`), so different values give different text
+/// and no charset is assumed.
+fn header_text(value: &HeaderValue) -> Cow<'_, str> {
+    match value.to_str() {
+        Ok(text) => Cow::Borrowed(text),
+        Err(_) => Cow::Owned(value.as_bytes().iter().copied().map(char::from).collect()),
+    }
+}
+
 /// Extract value from header using the value extractor.
 fn extract_value(value: &HeaderValue, extractor: &ValueExtractor) -> Option<String> {
-    let value_str = value.to_str().ok()?;
+    let value_str = header_text(value);
 
     match extractor {
-        ValueExtractor::Full => Some(value_str.to_string()),
+        ValueExtractor::Full => Some(value_str.into_owned()),
         ValueExtractor::Regex(regex) => {
-            regex.captures(value_str).and_then(|caps| {
+            regex.captures(&value_str).and_then(|caps| {
                 // Return first capture group if exists, otherwise full match
                 caps.get(1)
                     .or_else(|| caps.get(0))
