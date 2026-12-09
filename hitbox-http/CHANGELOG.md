@@ -20,6 +20,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Transform::Truncate` counts characters and no longer panics when the length falls inside a multi-byte character, such as a percent-decoded non-ASCII query value ([#328](https://github.com/hit-box/hitbox/pull/328))
 - jq integer overflow near `i64::MAX`/`i64::MIN` ([#294](https://github.com/hit-box/hitbox/pull/294))
 - JSON and RON formats keep header and trailer values with non-ASCII bytes (such as a raw UTF-8 filename in `Content-Disposition`); `http_serde` dropped them, so cache hits returned responses without those headers ([#313](https://github.com/hit-box/hitbox/pull/313))
+- Body `hash` extraction (and the hash fallback of a jq extractor) hashes the bytes of the body; it hashed a lossy UTF-8 text, so bodies that are not UTF-8 and differ only in invalid bytes got one cache key. Hashes of UTF-8 bodies do not change ([#341](https://github.com/hit-box/hitbox/pull/341))
+- The header extractor and the response header tag extractor keep a value with bytes outside ASCII, one character (`U+0080`-`U+00FF`) per byte; they treated such a value as absent, so all such values got one cache key ([#341](https://github.com/hit-box/hitbox/pull/341))
 
 ### Added
 - `ResponseHeaderTagExtractor` (`hitbox_http::tags`) tags cached entries by a response header such as `ETag`, with the same name selection, regex value extraction, and transforms as the request `Header` extractor ([#280](https://github.com/hit-box/hitbox/pull/280))

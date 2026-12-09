@@ -283,3 +283,40 @@ async fn test_body_extractor_regex_mode_named_groups() {
     assert!(key_parts.iter().any(|p| p.key() == "user"));
     assert!(key_parts.iter().any(|p| p.key() == "role"));
 }
+
+// --- Bodies that are not UTF-8 ---
+
+async fn body_key(body: &'static [u8], config: impl IntoBodyExtraction) -> String {
+    let request = Request::builder()
+        .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
+            body,
+        ))))
+        .unwrap();
+    let request = CacheableHttpRequest::from_request(request);
+    let extractor = NeutralExtractor::new().body(config);
+    let parts = extractor.get(request).await;
+    let (_subject, cache_key) = parts.into_cache_key();
+    let key_parts: Vec<_> = cache_key.parts().collect();
+    let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
+    body_part.value().unwrap().to_owned()
+}
+
+async fn body_hash(body: &'static [u8]) -> String {
+    body_key(body, BodyConfig::new().hash()).await
+}
+
+#[tokio::test]
+async fn test_body_hash_tells_binary_bodies_apart() {
+    assert_ne!(body_hash(b"\xff").await, body_hash(b"\xfe").await);
+    assert_ne!(
+        body_hash(b"id=\x80\x01").await,
+        body_hash(b"id=\x81\x01").await
+    );
+}
+
+/// A jq extractor falls back to the hash of the body when the body is not JSON.
+#[tokio::test]
+async fn test_jq_fallback_hash_tells_binary_bodies_apart() {
+    let key = |body| body_key(body, BodyConfig::new().jq(".id").unwrap());
+    assert_ne!(key(b"\xff").await, key(b"\xfe").await);
+}
