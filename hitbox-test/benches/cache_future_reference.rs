@@ -271,7 +271,8 @@ fn bench_compare_cache_write(c: &mut Criterion) {
     // Generate cache key using extractors
     let extractors = create_extractors();
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, cache_key) = rt.block_on(async { extractors.get(request).await.into_cache_key() });
+    let (_, cache_key) =
+        rt.block_on(async { extractors.get(request).await.unwrap().into_cache_key() });
 
     // Generate cacheable response
     let response = CacheableHttpResponse::from_response(create_reference_response());
@@ -337,7 +338,8 @@ fn bench_compare_cache_read(c: &mut Criterion) {
     // Generate cache key using extractors
     let extractors = create_extractors();
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, cache_key) = rt.block_on(async { extractors.get(request).await.into_cache_key() });
+    let (_, cache_key) =
+        rt.block_on(async { extractors.get(request).await.unwrap().into_cache_key() });
 
     // Generate cacheable response
     let response = CacheableHttpResponse::from_response(create_reference_response());
@@ -435,7 +437,8 @@ fn bench_compare_composition_read(c: &mut Criterion) {
     // Generate cache key using extractors
     let extractors = create_extractors();
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, cache_key) = rt.block_on(async { extractors.get(request).await.into_cache_key() });
+    let (_, cache_key) =
+        rt.block_on(async { extractors.get(request).await.unwrap().into_cache_key() });
 
     // Generate cacheable response
     let response = CacheableHttpResponse::from_response(create_reference_response());
@@ -548,7 +551,8 @@ fn bench_compare_composition_write(c: &mut Criterion) {
     // Generate cache key using extractors
     let extractors = create_extractors();
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, cache_key) = rt.block_on(async { extractors.get(request).await.into_cache_key() });
+    let (_, cache_key) =
+        rt.block_on(async { extractors.get(request).await.unwrap().into_cache_key() });
 
     // Generate cacheable response
     let response = CacheableHttpResponse::from_response(create_reference_response());
@@ -774,8 +778,13 @@ fn bench_compare_cache_future_hit(c: &mut Criterion) {
 
     // Pre-populate static cache
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, static_cache_key) =
-        rt.block_on(async { static_extractors.get(request).await.into_cache_key() });
+    let (_, static_cache_key) = rt.block_on(async {
+        static_extractors
+            .get(request)
+            .await
+            .unwrap()
+            .into_cache_key()
+    });
 
     let response = CacheableHttpResponse::from_response(create_reference_response());
     let cached_response = rt.block_on(async {
@@ -805,8 +814,14 @@ fn bench_compare_cache_future_hit(c: &mut Criterion) {
 
     // Pre-populate dynamic cache
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, dyn_cache_key) =
-        rt.block_on(async { endpoint.extractors.get(request).await.into_cache_key() });
+    let (_, dyn_cache_key) = rt.block_on(async {
+        endpoint
+            .extractors
+            .get(request)
+            .await
+            .unwrap()
+            .into_cache_key()
+    });
 
     let response = CacheableHttpResponse::from_response(create_reference_response());
     let cached_response = rt.block_on(async {
@@ -1140,8 +1155,13 @@ fn bench_compare_body_cache_future_hit(c: &mut Criterion) {
 
     // Pre-populate static cache
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, static_cache_key) =
-        rt.block_on(async { static_extractors.get(request).await.into_cache_key() });
+    let (_, static_cache_key) = rt.block_on(async {
+        static_extractors
+            .get(request)
+            .await
+            .unwrap()
+            .into_cache_key()
+    });
 
     let response = CacheableHttpResponse::from_response(create_reference_response());
     let cached_response = rt.block_on(async {
@@ -1171,8 +1191,14 @@ fn bench_compare_body_cache_future_hit(c: &mut Criterion) {
 
     // Pre-populate dynamic cache
     let request = CacheableHttpRequest::from_request(create_reference_request());
-    let (_, dyn_cache_key) =
-        rt.block_on(async { endpoint.extractors.get(request).await.into_cache_key() });
+    let (_, dyn_cache_key) = rt.block_on(async {
+        endpoint
+            .extractors
+            .get(request)
+            .await
+            .unwrap()
+            .into_cache_key()
+    });
 
     let response = CacheableHttpResponse::from_response(create_reference_response());
     let cached_response = rt.block_on(async {

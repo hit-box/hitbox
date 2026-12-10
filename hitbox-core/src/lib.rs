@@ -22,7 +22,7 @@ pub use context::{
     BoxContext, CacheContext, CacheStatus, CacheStatusExt, Context, ReadMode, ResponseSource,
     finalize_context,
 };
-pub use extractor::{Extractor, StaticExtractor};
+pub use extractor::{Extractor, KeyRejected, KeyRejection, StaticExtractor};
 pub use key::{CacheKey, KeyPart, KeyParts};
 pub use label::BackendLabel;
 pub use offload::{DisabledOffload, Offload, OffloadKey};
@@ -31,7 +31,10 @@ pub use policy::{
     PolicyConfig, PolicyConfigBuilder, StalePolicy, TagInvalidation,
 };
 pub use predicate::{And, Neutral, Not, Or, Predicate, PredicateExt, PredicateResult};
-pub use request::{CacheablePolicyData, CacheableRequest, RequestCachePolicy};
+pub use request::{
+    CacheablePolicyData, CacheableRequest, NonCacheableReason, NonCacheableRequest,
+    RequestCachePolicy,
+};
 pub use response::{CacheState, CacheableResponse, ResponseCachePolicy};
 #[doc(hidden)]
 pub use serde;

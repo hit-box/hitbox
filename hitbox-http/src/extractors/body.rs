@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts};
+use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection};
 use hyper::body::Body as HttpBody;
 use regex::Regex;
 use serde_json::Value;
@@ -397,6 +397,12 @@ impl IntoBodyExtraction for BodyConfig<RegexMode> {
 /// Supports hash, jq (JSON), and regex extraction modes.
 /// Chain with other extractors using the builder pattern.
 ///
+/// # Rejection
+///
+/// The extractor rejects the cache key, with the source `"body"`, when the body
+/// fails to read. The message names the read error. The request is then not
+/// cached and goes to the upstream with the body in its error state.
+///
 /// # Caveats
 ///
 /// The entire body is buffered into memory during extraction.
@@ -554,25 +560,36 @@ fn extract_regex_parts(
 impl<ReqBody, E> Extractor for Body<E>
 where
     ReqBody: HttpBody + Send + 'static,
-    ReqBody::Error: Send,
+    ReqBody::Error: Debug + Send,
     ReqBody::Data: Send,
     E: Extractor<Subject = CacheableHttpRequest<ReqBody>> + Send + Sync,
 {
     type Subject = E::Subject;
 
-    async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject> {
+    async fn get(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
         let (mut parts, body) = subject.into_parts();
 
         // Collect body
         let collected = match body.collect().await {
             Ok(c) => c,
             Err(error_body) => {
+                // The cause tells a dropped connection from a body over a size limit
+                let message = match error_body.pending_error() {
+                    Some(error) => format!("the request body failed to read: {error:?}"),
+                    None => "the request body failed to read".to_owned(),
+                };
                 let request = CacheableHttpRequest::from_request(http::Request::from_parts(
                     parts, error_body,
                 ));
-                let mut key_parts = self.inner.get(request).await;
-                key_parts.push(KeyPart::new("body", None::<String>));
-                return key_parts;
+                // A body that failed to read has no key. The request goes on with
+                // the body in its error state
+                return Err(KeyRejected::new(
+                    request,
+                    KeyRejection::new("body", message),
+                ));
             }
         };
         let (payload, payload_trailers) = (collected.data, collected.trailers);
@@ -609,10 +626,10 @@ where
         };
         let request = CacheableHttpRequest::from_request(http::Request::from_parts(parts, body));
 
-        let mut key_parts = self.inner.get(request).await;
+        let mut key_parts = self.inner.get(request).await?;
         for part in extracted_parts {
             key_parts.push(part);
         }
-        key_parts
+        Ok(key_parts)
     }
 }

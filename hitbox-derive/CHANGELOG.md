@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The code that `#[derive(CacheableRequest)]` generates follows the new `Extractor::get` and `RequestCachePolicy` of hitbox-core ([#344](https://github.com/hit-box/hitbox/pull/344))
 - Generated `CacheableRequest` / `CacheableResponse` impls follow the tag-aware `cache_policy` signatures; derive users need no changes ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Added

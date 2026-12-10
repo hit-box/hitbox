@@ -7,12 +7,13 @@
 //! Flow: poll future → create state struct → `.transition()` → `.into_state()`
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures::future::BoxFuture;
 use hitbox_core::tag::{CacheTag, TagExtractor as _};
 use hitbox_core::{
-    CacheConfigs, CacheKey, Cacheable, Extractor as _, Offload, Predicate as _, PredicateResult,
-    Upstream,
+    CacheConfigs, CacheKey, Cacheable, Extractor as _, KeyRejected, Offload, Predicate as _,
+    PredicateResult, Upstream,
 };
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, field, span, trace};
@@ -20,6 +21,7 @@ use tracing::{Level, Span, debug, field, span, trace};
 use crate::backend::CacheBackend;
 use crate::concurrency::ConcurrencyManager;
 use crate::fsm::CacheFuture;
+use crate::fsm::states::record_key_rejection;
 use crate::policy::PolicyConfig;
 use crate::{CacheConfig, CacheableRequest, CacheableResponse};
 
@@ -29,6 +31,10 @@ use super::{InnerCacheFuture, ResSubject, TAKE_ERROR};
 // =============================================================================
 // SelectiveState Enum
 // =============================================================================
+
+/// What the extract future of the matched config gives: the request with its cache
+/// key and request tags, or the request back when an extractor rejected the key.
+pub type Extracted<Req> = Result<(Req, CacheKey, Vec<CacheTag>), KeyRejected<Req>>;
 
 /// Internal state machine for [`super::SelectiveCacheFuture`].
 #[allow(missing_docs)]
@@ -43,7 +49,7 @@ pub enum SelectiveState<'a, Inner, Req, UF> {
     /// Matched config — extracting cache key and request tags.
     ExtractKey {
         #[pin]
-        extract_future: BoxFuture<'a, (Req, CacheKey, Vec<CacheTag>)>,
+        extract_future: BoxFuture<'a, Extracted<Req>>,
         state: Option<ExtractKey>,
     },
     /// Running inner CacheFuture from PollCache state.
@@ -125,13 +131,12 @@ impl CheckPredicate {
                     .tag_invalidation_enabled()
                     .then(|| config.request_tag_extractors());
                 let extract_future = Box::pin(async move {
-                    let key_parts = ext.get(request).await;
-                    let (request, cache_key) = key_parts.into_cache_key();
+                    let (request, cache_key) = ext.get(request).await?.into_cache_key();
                     let (request, request_tags) = match tag_ext {
                         Some(tag_ext) => tag_ext.extract_tags(request).await,
                         None => (request, Vec::new()),
                     };
-                    (request, cache_key, request_tags)
+                    Ok((request, cache_key, request_tags))
                 });
                 CheckPredicateTransition::ExtractKey {
                     extract_future,
@@ -203,6 +208,7 @@ impl ExtractKey {
                 "fsm.ExtractKey",
                 selective.config_index = config_index,
                 cache.key = field::Empty,
+                cache.key_rejected = field::Empty,
             ),
         }
     }
@@ -213,18 +219,19 @@ impl ExtractKey {
     /// future, and delegates to CacheFuture starting at PollCache state with
     /// request tags pre-attached for parallel invalidation prefetch and
     /// the response tag extractor from the matched config.
+    ///
+    /// When an extractor rejected the key, the request goes to the upstream and
+    /// the cache is not used. Later configs are not tried: this config matched.
     #[allow(clippy::type_complexity)]
     pub fn transition<'offload, B, Req, Res, CC, U, CM, O>(
         self,
-        request: Req,
-        cache_key: CacheKey,
-        request_tags: Vec<CacheTag>,
+        extracted: Extracted<Req>,
         configs: &CC,
         backend: Arc<B>,
         upstream: &mut Option<U>,
         offload: &mut Option<O>,
         concurrency_manager: &mut Option<CM>,
-    ) -> ExtractKeyTransition<InnerCacheFuture<'offload, B, Req, Res, CC, U, CM, O>>
+    ) -> ExtractKeyTransition<InnerCacheFuture<'offload, B, Req, Res, CC, U, CM, O>, U::Future>
     where
         B: CacheBackend + Send + Sync + 'static,
         Req: CacheableRequest + Send + 'offload,
@@ -236,6 +243,16 @@ impl ExtractKey {
         CM: ConcurrencyManager<Res> + 'static,
         O: Offload<'offload>,
     {
+        let (request, cache_key, request_tags) = match extracted {
+            Ok(extracted) => extracted,
+            Err(rejected) => {
+                let (request, rejection) = rejected.into_parts();
+                record_key_rejection(&self.span, &rejection);
+                let upstream = upstream.take().expect(TAKE_ERROR);
+                let upstream_future = upstream.call(request);
+                return ExtractKeyTransition::Passthrough { upstream_future };
+            }
+        };
         self.span
             .record("cache.key", cache_key.to_string().as_str());
         debug!(
@@ -282,13 +299,27 @@ impl ExtractKey {
 pub struct Passthrough {
     /// Tracing span for this state.
     pub span: Span,
+    /// When the upstream call started, for a request whose key an extractor rejected.
+    ///
+    /// Such a request matched a config, so it is counted as a miss, as `CacheFuture`
+    /// counts it. `None` for a request that matched no config: it is not counted.
+    pub key_rejected_at: Option<Instant>,
 }
 
 impl Passthrough {
-    /// Create a new Passthrough state with its tracing span.
+    /// Create a new Passthrough state for a request that matched no config.
     pub fn new(parent: &Span) -> Self {
         Self {
             span: span!(parent: parent, Level::TRACE, "fsm.Passthrough"),
+            key_rejected_at: None,
+        }
+    }
+
+    /// Create a new Passthrough state for a request whose key an extractor rejected.
+    pub fn key_rejected(parent: &Span) -> Self {
+        Self {
+            key_rejected_at: Some(Instant::now()),
+            ..Self::new(parent)
         }
     }
 }

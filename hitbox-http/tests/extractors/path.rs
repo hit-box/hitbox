@@ -14,7 +14,7 @@ async fn test_request_path_extractor_some() {
         .unwrap();
     let request = CacheableHttpRequest::from_request(request);
     let extractor = NeutralExtractor::new().path("/users/{user_id}/books/{book_id}/");
-    let parts = extractor.get(request).await;
+    let parts = extractor.get(request).await.unwrap();
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let user_part = key_parts.iter().find(|p| p.key() == "user_id").unwrap();
@@ -32,7 +32,7 @@ async fn test_request_path_extractor_from_owned_string_ref() {
     let request = CacheableHttpRequest::from_request(request);
     let pattern = String::from("/api/{version}/items");
     let extractor = NeutralExtractor::new().path(&pattern);
-    let parts = extractor.get(request).await;
+    let parts = extractor.get(request).await.unwrap();
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let version_part = key_parts.iter().find(|p| p.key() == "version").unwrap();
@@ -48,7 +48,7 @@ async fn regex_key(regex: &str, path: &str) -> Vec<(String, Option<String>)> {
         .unwrap();
     let request = CacheableHttpRequest::from_request(request);
     let extractor = NeutralExtractor::new().path(PathConfig::regex(Regex::new(regex).unwrap()));
-    let (_subject, cache_key) = extractor.get(request).await.into_cache_key();
+    let (_subject, cache_key) = extractor.get(request).await.unwrap().into_cache_key();
     cache_key
         .parts()
         .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))

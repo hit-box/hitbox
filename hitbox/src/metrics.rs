@@ -40,6 +40,15 @@ lazy_static! {
         "hitbox_cache_stale_total"
     };
 
+    /// Track requests that bypassed the cache because a key extractor rejected the key.
+    pub static ref KEY_REJECTED_COUNTER: &'static str = {
+        metrics::describe_counter!(
+            "hitbox_key_rejected_total",
+            "Total number of requests not cached because a key extractor rejected the key."
+        );
+        "hitbox_key_rejected_total"
+    };
+
     // Latency metrics
 
     /// Histogram of cache request duration.
@@ -125,6 +134,22 @@ lazy_static! {
     // in hitbox-backend/src/metrics.rs and recorded there. They are not duplicated here.
 }
 
+/// Record a request that bypassed the cache because a key extractor rejected the key.
+///
+/// The `source` label is the name of the extractor.
+///
+/// When the `metrics` feature is disabled, this function is a no-op.
+#[cfg(feature = "metrics")]
+#[inline]
+pub fn record_key_rejected(rejection: &hitbox_core::KeyRejection) {
+    metrics::counter!(*KEY_REJECTED_COUNTER, "source" => rejection.source()).increment(1);
+}
+
+/// No-op version when metrics feature is disabled.
+#[cfg(not(feature = "metrics"))]
+#[inline]
+pub fn record_key_rejected(_rejection: &hitbox_core::KeyRejection) {}
+
 /// Record upstream call duration.
 ///
 /// This records the time spent calling the upstream service.
@@ -189,3 +214,55 @@ pub fn record_context_metrics(ctx: &CacheContext, duration: Duration, revalidate
 #[cfg(not(feature = "metrics"))]
 #[inline]
 pub fn record_context_metrics(_ctx: &CacheContext, _duration: Duration, _revalidate: bool) {}
+
+#[cfg(all(test, feature = "metrics"))]
+mod tests {
+    use std::collections::HashMap;
+
+    use hitbox_core::KeyRejection;
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    use super::*;
+
+    #[test]
+    fn rejected_keys_are_counted_by_source() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            record_key_rejected(&KeyRejection::new(
+                "query",
+                "the query string failed to parse",
+            ));
+            record_key_rejected(&KeyRejection::new(
+                "query",
+                "the query string failed to parse",
+            ));
+            record_key_rejected(&KeyRejection::new(
+                "body",
+                "the request body failed to read",
+            ));
+        });
+
+        let counts: HashMap<String, u64> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| {
+                if key.key().name() != "hitbox_key_rejected_total" {
+                    return None;
+                }
+                // The message is not a label: it can hold text from the request
+                assert_eq!(key.key().labels().count(), 1);
+                let source = key.key().labels().find(|label| label.key() == "source")?;
+                let DebugValue::Counter(count) = value else {
+                    return None;
+                };
+                Some((source.value().to_string(), count))
+            })
+            .collect();
+
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts["query"], 2);
+        assert_eq!(counts["body"], 1);
+    }
+}

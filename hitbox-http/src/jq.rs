@@ -316,7 +316,7 @@ mod tests {
         let extractor = NeutralExtractor::new().body(BodyExtraction::Jq(
             JqExpression::compile(".user.id").unwrap(),
         ));
-        let (_, key) = extractor.get(subject).await.into_cache_key();
+        let (_, key) = extractor.get(subject).await.unwrap().into_cache_key();
         let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value())).collect();
         assert_eq!(parts, [("body", Some("7"))]);
     }

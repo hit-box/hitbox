@@ -6,11 +6,10 @@
 #![allow(missing_docs)]
 
 use futures::future::BoxFuture;
-use hitbox_core::tag::CacheTag;
-use hitbox_core::{CacheKey, PredicateResult};
+use hitbox_core::PredicateResult;
 use tracing::Span;
 
-use super::states::{CheckPredicate, ExtractKey, Passthrough, SelectiveState};
+use super::states::{CheckPredicate, ExtractKey, Extracted, Passthrough, SelectiveState};
 
 // =============================================================================
 // CheckPredicateTransition
@@ -20,7 +19,7 @@ use super::states::{CheckPredicate, ExtractKey, Passthrough, SelectiveState};
 pub enum CheckPredicateTransition<'a, Req, UF> {
     /// Request matched — extract cache key and request tags from this config.
     ExtractKey {
-        extract_future: BoxFuture<'a, (Req, CacheKey, Vec<CacheTag>)>,
+        extract_future: BoxFuture<'a, Extracted<Req>>,
         config_index: usize,
     },
     /// Request did not match — try the next enabled config.
@@ -64,17 +63,23 @@ impl<'a, Req, UF> CheckPredicateTransition<'a, Req, UF> {
 // =============================================================================
 
 /// Transitions from ExtractKey state.
-pub enum ExtractKeyTransition<Inner> {
+pub enum ExtractKeyTransition<Inner, UF> {
     /// Cache key extracted — delegate to CacheFuture.
     RunCacheFuture { inner: Inner },
+    /// An extractor rejected the key — pass through to upstream.
+    Passthrough { upstream_future: UF },
 }
 
-impl<Inner> ExtractKeyTransition<Inner> {
-    pub fn into_state<'a, Req, UF>(self) -> SelectiveState<'a, Inner, Req, UF> {
+impl<Inner, UF> ExtractKeyTransition<Inner, UF> {
+    pub fn into_state<'a, Req>(self, parent: &Span) -> SelectiveState<'a, Inner, Req, UF> {
         match self {
             ExtractKeyTransition::RunCacheFuture { inner } => {
                 SelectiveState::RunCacheFuture { inner }
             }
+            ExtractKeyTransition::Passthrough { upstream_future } => SelectiveState::Passthrough {
+                upstream_future,
+                state: Some(Passthrough::key_rejected(parent)),
+            },
         }
     }
 }

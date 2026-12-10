@@ -117,5 +117,6 @@ harness = false
 hitbox-derive = { path = "../hitbox-derive" }
 criterion = { workspace = true, features = ["async_tokio"] }
 metrics-exporter-prometheus = { version = "0.18", default-features = false }
+metrics-util = "0.20"
 tempfile = "3"
 testcontainers-modules = { version = "0.15", default-features = false, features = ["redis"] }

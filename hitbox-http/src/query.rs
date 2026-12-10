@@ -8,7 +8,14 @@
 //! - Simple parameters: `key=value`
 //! - Multiple parameters: `key1=value1&key2=value2`
 //! - Array syntax: `color[]=red&color[]=blue`
-//! - Nested parameters: `filter[status]=active` (up to 5 levels deep)
+//!
+//! # Unsupported Syntax
+//!
+//! [`parse`] returns `None` for these, and the query extractor then rejects the
+//! cache key, so the request is not cached:
+//!
+//! - A nested key, at any depth: `filter[status]=active`
+//! - A key that repeats without brackets: `color=red&color=blue`
 //!
 //! # Security
 //!
@@ -83,7 +90,8 @@ impl Value {
 ///
 /// Returns `None` if:
 /// - The query string is malformed
-/// - Nesting depth exceeds 5 levels
+/// - A key is nested, at any depth (`filter[status]=active`)
+/// - A key repeats without brackets (`color=red&color=blue`)
 ///
 /// # Examples
 ///
@@ -94,8 +102,8 @@ impl Value {
 /// assert_eq!(params.get("page").unwrap().inner(), vec!["1"]);
 /// assert_eq!(params.get("sort").unwrap().inner(), vec!["name"]);
 ///
-/// // Exceeds depth limit
-/// assert!(parse("a[b][c][d][e][f][g]=1").is_none());
+/// // A nested key
+/// assert!(parse("filter[status]=active").is_none());
 /// ```
 pub fn parse(value: &str) -> Option<HashMap<String, Value>> {
     serde_qs::Config::new(MAX_QUERY_DEPTH, false)
@@ -135,6 +143,13 @@ mod tests {
     fn test_parse_exceeds_depth_returns_none() {
         // Nesting depth exceeds configured limit (5), should return None
         assert!(parse("a[b][c][d][e][f][g]=1").is_none());
+    }
+
+    #[test]
+    fn test_parse_nested_key_returns_none() {
+        // One level is enough: `Value` has no variant for a nested map
+        assert!(parse("page[number]=2").is_none());
+        assert!(parse("q=rust&x[a]=1").is_none());
     }
 
     #[test]

@@ -4,8 +4,8 @@ use std::future::Future;
 use std::pin::Pin;
 
 use hitbox::{
-    CachePolicy, CacheablePolicyData, CacheableRequest, Extractor, KeyPart, Predicate,
-    RequestCachePolicy,
+    CachePolicy, CacheablePolicyData, CacheableRequest, Extractor, KeyPart, NonCacheableRequest,
+    Predicate, RequestCachePolicy,
     predicate::PredicateResult,
     tag::{CacheTag, TagExtractor},
 };
@@ -135,7 +135,12 @@ macro_rules! impl_cacheable_request_for_args {
                 Box::pin(async move {
                     match predicates.check(self).await {
                         PredicateResult::Cacheable(subject) => {
-                            let (subject, key) = extractors.get(subject).await.into_cache_key();
+                            let (subject, key) = match extractors.get(subject).await {
+                                Ok(parts) => parts.into_cache_key(),
+                                Err(rejected) => {
+                                    return (CachePolicy::NonCacheable(rejected.into()), Vec::new());
+                                }
+                            };
                             let (subject, tags) = match tag_extractor {
                                 Some(te) => te.extract_tags(subject).await,
                                 None => (subject, Vec::new()),
@@ -145,7 +150,10 @@ macro_rules! impl_cacheable_request_for_args {
                                 tags,
                             )
                         }
-                        PredicateResult::NonCacheable(subject) => (CachePolicy::NonCacheable(subject), Vec::new()),
+                        PredicateResult::NonCacheable(subject) => (
+                            CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(subject)),
+                            Vec::new(),
+                        ),
                     }
                 })
             }
@@ -176,7 +184,12 @@ macro_rules! impl_cacheable_request_for_args {
                 Box::pin(async move {
                     match predicates.check(self).await {
                         PredicateResult::Cacheable(subject) => {
-                            let (subject, key) = extractors.get(subject).await.into_cache_key();
+                            let (subject, key) = match extractors.get(subject).await {
+                                Ok(parts) => parts.into_cache_key(),
+                                Err(rejected) => {
+                                    return (CachePolicy::NonCacheable(rejected.into()), Vec::new());
+                                }
+                            };
                             let (subject, tags) = match tag_extractor {
                                 Some(te) => te.extract_tags(subject).await,
                                 None => (subject, Vec::new()),
@@ -186,7 +199,10 @@ macro_rules! impl_cacheable_request_for_args {
                                 tags,
                             )
                         }
-                        PredicateResult::NonCacheable(subject) => (CachePolicy::NonCacheable(subject), Vec::new()),
+                        PredicateResult::NonCacheable(subject) => (
+                            CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(subject)),
+                            Vec::new(),
+                        ),
                     }
                 })
             }

@@ -54,6 +54,37 @@ Feature: Selective Cache FSM Behavior
       | CheckPredicate {selective.config_index = 0} |
       | Passthrough                                 |
 
+  @selective @key-rejected
+  Scenario: Single config rejects the cache key - passthrough
+    Given 1 selective configs
+    And config 1 request is cacheable
+    And config 1 key extractor rejects the key
+    And cache contains fresh value 42
+    When 1 selective request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 42
+    And FSM states should be:
+      | CheckPredicate {selective.config_index = 0} |
+      | ExtractKey {cache.key_rejected = fixed}     |
+      | Passthrough                                 |
+
+  @selective @key-rejected
+  Scenario: Config that rejects the cache key - later configs are not tried
+    Given 2 selective configs
+    And config 1 request is cacheable
+    And config 1 key extractor rejects the key
+    And config 2 request is cacheable
+    And cache is empty
+    When 1 selective request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+    And FSM states should be:
+      | CheckPredicate {selective.config_index = 0} |
+      | ExtractKey {selective.config_index = 0}     |
+      | Passthrough                                 |
+
   # =============================================================================
   # Multi-Config Routing
   # =============================================================================

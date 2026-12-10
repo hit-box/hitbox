@@ -21,13 +21,16 @@
 //! # let _: &Query<Query<Method<NeutralExtractor<Empty<Bytes>>>>> = &extractor;
 //! ```
 
+use std::collections::HashMap;
+
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts};
+use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection};
 use regex::Regex;
 
 pub use super::transform::Transform;
 use super::transform::apply_transform_chain;
 use crate::CacheableHttpRequest;
+use crate::query::parse;
 
 /// Selects which query parameters to extract.
 #[derive(Debug, Clone)]
@@ -131,6 +134,14 @@ impl From<String> for QueryConfig {
 /// - Key: the parameter name
 /// - Value: the extracted (and optionally transformed) value
 ///
+/// # Rejection
+///
+/// The extractor rejects the cache key, with the source `"query"`, when the
+/// request has a query string that [`parse`] cannot read, whichever parameter
+/// is selected: a nested key (`filter[status]=active`) or a key that repeats
+/// without brackets (`color=red&color=blue`). The request is then not cached.
+/// A request without a query string is not rejected.
+///
 /// # Performance
 ///
 /// - Query string parsing allocates a `HashMap` for parameter lookup
@@ -224,13 +235,22 @@ where
 {
     type Subject = E::Subject;
 
-    async fn get(&self, subject: Self::Subject) -> KeyParts<Self::Subject> {
-        let query_map = subject
-            .parts()
-            .uri
-            .query()
-            .and_then(crate::query::parse)
-            .unwrap_or_default();
+    async fn get(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+        // A query that does not parse has no key. An empty map in its place would
+        // give the request the key of the same path without a query
+        let query_map = match subject.parts().uri.query().map(parse) {
+            None => HashMap::new(),
+            Some(Some(query_map)) => query_map,
+            Some(None) => {
+                return Err(KeyRejected::new(
+                    subject,
+                    KeyRejection::new("query", "the query string failed to parse"),
+                ));
+            }
+        };
 
         let mut extracted_parts: Vec<KeyPart> = match &self.name_selector {
             NameSelector::Exact(name) => query_map
@@ -263,8 +283,8 @@ where
             }
         };
 
-        let mut parts = self.inner.get(subject).await;
+        let mut parts = self.inner.get(subject).await?;
         parts.append(&mut extracted_parts);
-        parts
+        Ok(parts)
     }
 }

@@ -2,7 +2,7 @@ pub use crate::extractors::extractor;
 pub use crate::predicates::request::predicate;
 
 use hitbox::{
-    CacheablePolicyData, RequestCachePolicy,
+    CacheablePolicyData, NonCacheableRequest, RequestCachePolicy,
     predicate::{Predicate, PredicateResult},
     tag::{CacheTag, TagExtractor},
     {CachePolicy, CacheableRequest, Extractor},
@@ -65,7 +65,8 @@ use crate::predicates::version::HasVersion;
 ///         .method(MethodConfig::new())
 ///         .path("/users/{user_id}");
 ///     # let _: &Path<Method<NeutralExtractor<Empty<Bytes>>>> = &extractor;
-///     let key_parts = extractor.get(cacheable).await;
+///     // `Err` holds the request and the reason when an extractor rejects the key
+///     let key_parts = extractor.get(cacheable).await.expect("no extractor here rejects");
 /// }
 /// ```
 #[derive(Debug)]
@@ -182,7 +183,10 @@ where
         TE: TagExtractor<Subject = Self> + Send + Sync + 'a,
     {
         Box::pin(async move {
-            let (request, key) = extractors.get(self).await.into_cache_key();
+            let (request, key) = match extractors.get(self).await {
+                Ok(parts) => parts.into_cache_key(),
+                Err(rejected) => return (CachePolicy::NonCacheable(rejected.into()), Vec::new()),
+            };
 
             match predicates.check(request).await {
                 PredicateResult::Cacheable(request) => {
@@ -195,9 +199,10 @@ where
                         tags,
                     )
                 }
-                PredicateResult::NonCacheable(request) => {
-                    (CachePolicy::NonCacheable(request), Vec::new())
-                }
+                PredicateResult::NonCacheable(request) => (
+                    CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(request)),
+                    Vec::new(),
+                ),
             }
         })
     }

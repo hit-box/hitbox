@@ -20,7 +20,8 @@ use hitbox_backend::BackendError;
 use hitbox_core::tag::{CacheTag, CacheTags};
 use hitbox_core::{
     BoxContext, CachePolicy, CacheValue, Cacheable, CacheablePolicyData, EntityPolicyConfig,
-    Predicate, ReadMode, RequestCachePolicy, ResponseCachePolicy, Upstream,
+    KeyRejection, NonCacheableReason, NonCacheableRequest, Predicate, ReadMode, RequestCachePolicy,
+    ResponseCachePolicy, Upstream,
 };
 use pin_project::pin_project;
 use tokio::sync::OwnedSemaphorePermit;
@@ -803,7 +804,7 @@ impl<U> CheckRequestCachePolicy<U> {
         Self {
             ctx,
             upstream,
-            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty),
+            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty, cache.key_rejected = field::Empty),
         }
     }
 
@@ -850,7 +851,12 @@ impl<U> CheckRequestCachePolicy<U> {
                     upstream: self.upstream,
                 }
             }
-            CachePolicy::NonCacheable(request) => {
+            CachePolicy::NonCacheable(NonCacheableRequest {
+                request, reason, ..
+            }) => {
+                if let NonCacheableReason::KeyRejected(rejection) = &reason {
+                    record_key_rejection(&self.span, rejection);
+                }
                 let upstream_future = self.upstream.call(request);
                 CheckRequestCachePolicyTransition::PollUpstream {
                     upstream_future,
@@ -859,6 +865,28 @@ impl<U> CheckRequestCachePolicy<U> {
             }
         }
     }
+}
+
+/// Makes a rejected cache key visible: a span field, a debug event and a metric.
+///
+/// A request with a rejected key goes to the upstream on each call, which looks like
+/// a permanent miss without this record. The event is at the debug level because a
+/// client can cause a rejection with each request, and a warning would fill the log.
+pub(crate) fn record_key_rejection(span: &Span, rejection: &KeyRejection) {
+    let (source, reason) = (rejection.source(), rejection.message());
+    span.record("cache.key_rejected", source);
+    // The state spans are at the trace level. A disabled span as the explicit parent
+    // makes a root event, which has no request span around it, so the event names
+    // the state span only when that span is enabled
+    if span.is_disabled() {
+        debug!(
+            source,
+            reason, "Cache key rejected, the request is not cached"
+        );
+    } else {
+        debug!(parent: span, source, reason, "Cache key rejected, the request is not cached");
+    }
+    crate::metrics::record_key_rejected(rejection);
 }
 
 impl<U> std::fmt::Debug for CheckRequestCachePolicy<U> {
