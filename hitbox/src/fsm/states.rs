@@ -871,13 +871,19 @@ impl<U> CheckRequestCachePolicy<U> {
 /// a permanent miss without this record. The event is at the debug level because a
 /// client can cause a rejection with each request, and a warning would fill the log.
 pub(crate) fn record_key_rejection(span: &Span, rejection: &KeyRejection) {
-    span.record("cache.key_rejected", rejection.source());
-    debug!(
-        parent: span,
-        source = rejection.source(),
-        reason = rejection.message(),
-        "Cache key rejected, the request is not cached"
-    );
+    let (source, reason) = (rejection.source(), rejection.message());
+    span.record("cache.key_rejected", source);
+    // The state spans are at the trace level. A disabled span as the explicit parent
+    // makes a root event, which has no request span around it, so the event names
+    // the state span only when that span is enabled
+    if span.is_disabled() {
+        debug!(
+            source,
+            reason, "Cache key rejected, the request is not cached"
+        );
+    } else {
+        debug!(parent: span, source, reason, "Cache key rejected, the request is not cached");
+    }
     crate::metrics::record_key_rejected(rejection);
 }
 

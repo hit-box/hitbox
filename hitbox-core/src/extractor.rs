@@ -72,10 +72,10 @@ use crate::{KeyPart, KeyParts};
 /// ```
 /// use hitbox_core::KeyRejection;
 ///
-/// let rejection = KeyRejection::new("query", "the query nests deeper than 5 levels");
+/// let rejection = KeyRejection::new("query", "the query string failed to parse");
 ///
 /// assert_eq!(rejection.source(), "query");
-/// assert_eq!(rejection.to_string(), "query: the query nests deeper than 5 levels");
+/// assert_eq!(rejection.to_string(), "query: the query string failed to parse");
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeyRejection {
@@ -212,7 +212,8 @@ where
         &self,
         subject: T::Subject,
     ) -> Result<KeyParts<T::Subject>, KeyRejected<T::Subject>> {
-        self.get(subject).await
+        // `self.get` would resolve to this impl again and never return
+        (**self).get(subject).await
     }
 }
 
@@ -406,10 +407,42 @@ mod tests {
 
     #[tokio::test]
     async fn rejection_passes_through_the_wrappers() {
+        // The call names the impl for `&T`: a method call on the reference would
+        // resolve to `Rejecting::get` and leave that impl unused
         let by_reference: &Rejecting = &Rejecting;
-        assert!(by_reference.get(1).await.is_err());
+        assert!(
+            <&Rejecting as Extractor>::get(&by_reference, 1)
+                .await
+                .is_err()
+        );
         assert!(Box::new(Rejecting).get(1).await.is_err());
         assert!(Arc::new(Rejecting).get(1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn reference_to_an_extractor_extracts_the_key() {
+        let extractor = StaticExtractor::<u32>::new(vec![KeyPart::new("env", Some("prod"))]);
+        let by_reference = &extractor;
+
+        let key_parts = <&StaticExtractor<u32> as Extractor>::get(&by_reference, 7)
+            .await
+            .unwrap();
+
+        let (subject, key) = key_parts.into_cache_key();
+        assert_eq!(subject, 7);
+        assert_eq!(key.parts().count(), 1);
+    }
+
+    #[tokio::test]
+    async fn rejected_key_debug_output_leaves_the_subject_out() {
+        /// A subject without `Debug`, as a request body can be.
+        struct Opaque;
+
+        let rejected = KeyRejected::new(Opaque, KeyRejection::new("test", "bad input"));
+
+        let text = format!("{rejected:?}");
+        assert!(text.contains("test"));
+        assert!(text.contains("bad input"));
     }
 
     #[tokio::test]

@@ -25,7 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - A request whose body fails to read during key extraction is not cached: the body extractor rejects the key, and the rejection names the read error; it emitted a `body` key part without a value, so all such requests got one cache key ([#344](https://github.com/hit-box/hitbox/pull/344))
-- A request whose query string fails to parse (for example, nesting over 5 levels) is not cached: the query extractor rejects the key; it emitted no key parts, so such a request got the key of the same path without a query ([#344](https://github.com/hit-box/hitbox/pull/344))
+- A request whose query string fails to parse (for example, a nested key such as `page[number]=2`) is not cached: the query extractor rejects the key; it emitted no key parts, so such a request got the key of the same path without a query ([#344](https://github.com/hit-box/hitbox/pull/344))
 - `Transform::Truncate` counts characters and no longer panics when the length falls inside a multi-byte character, such as a percent-decoded non-ASCII query value ([#328](https://github.com/hit-box/hitbox/pull/328))
 - jq integer overflow near `i64::MAX`/`i64::MIN` ([#294](https://github.com/hit-box/hitbox/pull/294))
 - JSON and RON formats keep header and trailer values with non-ASCII bytes (such as a raw UTF-8 filename in `Content-Disposition`); `http_serde` dropped them, so cache hits returned responses without those headers ([#313](https://github.com/hit-box/hitbox/pull/313))

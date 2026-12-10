@@ -107,11 +107,12 @@ fn request_with_uri(uri: &str) -> CacheableHttpRequest<Empty<Bytes>> {
 async fn query_that_fails_to_parse_rejects_the_key() {
     let extractor = NeutralExtractor::new().query("q");
 
-    // Deeper than the limit of the parser. With no rejection, both requests would
-    // get the key of `/search` without a query
+    // The parser reads no nested key, at any depth. With no rejection, all these
+    // requests would get the key of `/search` without a query
     for uri in [
         "/search?q=rust&x[a][b][c][d][e][f]=1",
         "/search?q=go&x[a][b][c][d][e][f]=1",
+        "/search?q=rust&page[number]=2",
     ] {
         let rejected = extractor
             .get(request_with_uri(uri))
