@@ -7,6 +7,7 @@
 //! Flow: poll future → create state struct → `.transition()` → `.into_state()`
 
 use std::sync::Arc;
+use std::time::Instant;
 
 use futures::future::BoxFuture;
 use hitbox_core::tag::{CacheTag, TagExtractor as _};
@@ -298,13 +299,27 @@ impl ExtractKey {
 pub struct Passthrough {
     /// Tracing span for this state.
     pub span: Span,
+    /// When the upstream call started, for a request whose key an extractor rejected.
+    ///
+    /// Such a request matched a config, so it is counted as a miss, as `CacheFuture`
+    /// counts it. `None` for a request that matched no config: it is not counted.
+    pub key_rejected_at: Option<Instant>,
 }
 
 impl Passthrough {
-    /// Create a new Passthrough state with its tracing span.
+    /// Create a new Passthrough state for a request that matched no config.
     pub fn new(parent: &Span) -> Self {
         Self {
             span: span!(parent: parent, Level::TRACE, "fsm.Passthrough"),
+            key_rejected_at: None,
+        }
+    }
+
+    /// Create a new Passthrough state for a request whose key an extractor rejected.
+    pub fn key_rejected(parent: &Span) -> Self {
+        Self {
+            key_rejected_at: Some(Instant::now()),
+            ..Self::new(parent)
         }
     }
 }

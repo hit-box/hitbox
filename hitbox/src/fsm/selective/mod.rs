@@ -13,7 +13,7 @@ use std::sync::Arc;
 use std::task::{self, Poll};
 
 use futures::ready;
-use hitbox_core::{CacheConfigs, Cacheable, Offload, Predicate as _, Upstream};
+use hitbox_core::{CacheConfigs, Cacheable, Offload, Predicate as _, ResponseSource, Upstream};
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, span, trace};
 
@@ -79,17 +79,25 @@ pub(crate) type InnerCacheFuture<'offload, B, Req, Res, CC, U, CM, O> = CacheFut
 ///
 /// ```text
 /// CheckPredicate[0] ─── Cacheable ───► ExtractKey ──► RunCacheFuture
-///       │
-///   NonCacheable
+///       │                                  │
+///   NonCacheable                      key rejected ──► Passthrough
 ///       │
 ///       ▼
 /// CheckPredicate[1] ─── Cacheable ───► ExtractKey ──► RunCacheFuture
-///       │
-///   NonCacheable
+///       │                                  │
+///   NonCacheable                      key rejected ──► Passthrough
 ///       │
 ///       ▼
 ///    Passthrough (upstream.call directly)
 /// ```
+///
+/// ## Rejected Key
+///
+/// When a key extractor of the matched configuration rejects the key, the
+/// request goes to the upstream and the cache is not used. Later configurations
+/// are not tried: this one matched. The request is counted as a miss, and the
+/// rejection is reported as in [`CacheFuture`]. A request that matches no
+/// configuration is not counted.
 #[pin_project(project = SelectiveCacheFutureProj)]
 pub struct SelectiveCacheFuture<'offload, B, Req, Res, U, CC, CM, O>
 where
@@ -256,9 +264,19 @@ where
                 } => {
                     let passthrough = state.as_ref().expect(POLL_AFTER_READY);
                     trace!(parent: &passthrough.span, "FSM state: Passthrough");
+                    let key_rejected_at = passthrough.key_rejected_at;
                     let response = ready!(upstream_future.poll(cx));
-                    let ctx = CacheContext::default().boxed();
+                    let mut ctx = CacheContext::default().boxed();
+                    let Some(key_rejected_at) = key_rejected_at else {
+                        return Poll::Ready((response, hitbox_core::finalize_context(ctx)));
+                    };
+                    // A request with a rejected key matched a config: it is a miss
+                    // that the upstream answered, with the metrics of one
+                    ctx.set_source(ResponseSource::Upstream);
                     let ctx = hitbox_core::finalize_context(ctx);
+                    let duration = key_rejected_at.elapsed();
+                    crate::metrics::record_upstream_duration(duration);
+                    crate::metrics::record_context_metrics(&ctx, duration, false);
                     return Poll::Ready((response, ctx));
                 }
             };

@@ -861,3 +861,61 @@ where
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::io::{Error, ErrorKind};
+    use std::vec::IntoIter;
+
+    use futures::stream::{self, Iter};
+    use http_body_util::StreamBody;
+
+    use super::*;
+
+    type FailingBody = StreamBody<Iter<IntoIter<Result<Frame<Bytes>, Error>>>>;
+
+    fn stream_body() -> FailingBody {
+        StreamBody::new(stream::iter(vec![Ok(Frame::data(Bytes::from_static(
+            b"rest",
+        )))]))
+    }
+
+    fn partial(remaining: Remaining<FailingBody>) -> BufferedBody<FailingBody> {
+        BufferedBody::Partial(PartialBufferedBody::new(
+            Some(Bytes::from_static(b"prefix")),
+            remaining,
+        ))
+    }
+
+    #[test]
+    fn pending_error_is_the_read_error_not_yet_yielded() {
+        let error = Error::new(ErrorKind::ConnectionReset, "connection reset");
+        let body = partial(Remaining::Error(Some(error)));
+
+        let pending = body.pending_error().expect("the body holds a read error");
+        assert_eq!(pending.kind(), ErrorKind::ConnectionReset);
+    }
+
+    #[test]
+    fn body_without_a_read_error_has_no_pending_error() {
+        // The stream is still open
+        assert!(
+            partial(Remaining::Body(stream_body()))
+                .pending_error()
+                .is_none()
+        );
+        // The error was already yielded
+        assert!(partial(Remaining::Error(None)).pending_error().is_none());
+
+        let complete: BufferedBody<FailingBody> = BufferedBody::Complete {
+            data: Some(Bytes::from_static(b"body")),
+            trailers: None,
+        };
+        assert!(complete.pending_error().is_none());
+        assert!(
+            BufferedBody::Passthrough(stream_body())
+                .pending_error()
+                .is_none()
+        );
+    }
+}

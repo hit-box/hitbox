@@ -851,7 +851,9 @@ impl<U> CheckRequestCachePolicy<U> {
                     upstream: self.upstream,
                 }
             }
-            CachePolicy::NonCacheable(NonCacheableRequest { request, reason }) => {
+            CachePolicy::NonCacheable(NonCacheableRequest {
+                request, reason, ..
+            }) => {
                 if let NonCacheableReason::KeyRejected(rejection) = &reason {
                     record_key_rejection(&self.span, rejection);
                 }

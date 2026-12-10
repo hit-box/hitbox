@@ -78,7 +78,7 @@ impl<Inner, UF> ExtractKeyTransition<Inner, UF> {
             }
             ExtractKeyTransition::Passthrough { upstream_future } => SelectiveState::Passthrough {
                 upstream_future,
-                state: Some(Passthrough::new(parent)),
+                state: Some(Passthrough::key_rejected(parent)),
             },
         }
     }

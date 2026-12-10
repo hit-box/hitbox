@@ -18,7 +18,7 @@
 //! ## Example
 //!
 //! ```ignore
-//! use hitbox_core::{Extractor, KeyParts, KeyPart, KeyRejected};
+//! use hitbox_core::{Extractor, KeyParts, KeyPart, KeyRejected, KeyRejection};
 //!
 //! #[derive(Debug)]
 //! struct MethodExtractor;
@@ -31,8 +31,14 @@
 //!         &self,
 //!         request: Self::Subject,
 //!     ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+//!         let method = request.method().to_string();
+//!         if method.is_empty() {
+//!             // No correct key exists: hand the request back with the reason
+//!             let rejection = KeyRejection::new("method", "the request has no method");
+//!             return Err(KeyRejected::new(request, rejection));
+//!         }
 //!         let mut parts = KeyParts::new(request);
-//!         parts.push(KeyPart::new("method", Some(request.method().as_str())));
+//!         parts.push(KeyPart::new("method", Some(method)));
 //!         Ok(parts)
 //!     }
 //! }
@@ -46,8 +52,9 @@
 //! request. A predicate says that a request should not be cached; a rejection says
 //! that it cannot be.
 //!
-//! An extractor in a chain passes a rejection of its inner extractor on with `?`,
-//! so the extractors after it do no work.
+//! An extractor that wraps another passes a rejection of the inner one on with `?`.
+//! An extractor that rejects does not call its inner extractor, so the rest of the
+//! chain does no work.
 
 use std::borrow::Cow;
 use std::fmt;

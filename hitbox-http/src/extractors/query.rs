@@ -134,6 +134,14 @@ impl From<String> for QueryConfig {
 /// - Key: the parameter name
 /// - Value: the extracted (and optionally transformed) value
 ///
+/// # Rejection
+///
+/// The extractor rejects the cache key, with the source `"query"`, when the
+/// request has a query string that [`parse`] cannot read, whichever parameter
+/// is selected: a nested key (`filter[status]=active`) or a key that repeats
+/// without brackets (`color=red&color=blue`). The request is then not cached.
+/// A request without a query string is not rejected.
+///
 /// # Performance
 ///
 /// - Query string parsing allocates a `HashMap` for parameter lookup

@@ -214,3 +214,55 @@ pub fn record_context_metrics(ctx: &CacheContext, duration: Duration, revalidate
 #[cfg(not(feature = "metrics"))]
 #[inline]
 pub fn record_context_metrics(_ctx: &CacheContext, _duration: Duration, _revalidate: bool) {}
+
+#[cfg(all(test, feature = "metrics"))]
+mod tests {
+    use std::collections::HashMap;
+
+    use hitbox_core::KeyRejection;
+    use metrics_util::debugging::{DebugValue, DebuggingRecorder};
+
+    use super::*;
+
+    #[test]
+    fn rejected_keys_are_counted_by_source() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            record_key_rejected(&KeyRejection::new(
+                "query",
+                "the query string failed to parse",
+            ));
+            record_key_rejected(&KeyRejection::new(
+                "query",
+                "the query string failed to parse",
+            ));
+            record_key_rejected(&KeyRejection::new(
+                "body",
+                "the request body failed to read",
+            ));
+        });
+
+        let counts: HashMap<String, u64> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| {
+                if key.key().name() != "hitbox_key_rejected_total" {
+                    return None;
+                }
+                // The message is not a label: it can hold text from the request
+                assert_eq!(key.key().labels().count(), 1);
+                let source = key.key().labels().find(|label| label.key() == "source")?;
+                let DebugValue::Counter(count) = value else {
+                    return None;
+                };
+                Some((source.value().to_string(), count))
+            })
+            .collect();
+
+        assert_eq!(counts.len(), 2);
+        assert_eq!(counts["query"], 2);
+        assert_eq!(counts["body"], 1);
+    }
+}

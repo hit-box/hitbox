@@ -42,6 +42,7 @@ tokio = { workspace = true, features = [
     "time",
 ] }
 futures = { workspace = true }
+metrics-util = "0.20"
 
 [package.metadata.docs.rs]
 all-features = true

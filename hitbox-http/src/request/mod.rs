@@ -65,7 +65,8 @@ use crate::predicates::version::HasVersion;
 ///         .method(MethodConfig::new())
 ///         .path("/users/{user_id}");
 ///     # let _: &Path<Method<NeutralExtractor<Empty<Bytes>>>> = &extractor;
-///     let key_parts = extractor.get(cacheable).await;
+///     // `Err` holds the request and the reason when an extractor rejects the key
+///     let key_parts = extractor.get(cacheable).await.expect("no extractor here rejects");
 /// }
 /// ```
 #[derive(Debug)]

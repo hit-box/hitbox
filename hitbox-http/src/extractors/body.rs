@@ -397,6 +397,12 @@ impl IntoBodyExtraction for BodyConfig<RegexMode> {
 /// Supports hash, jq (JSON), and regex extraction modes.
 /// Chain with other extractors using the builder pattern.
 ///
+/// # Rejection
+///
+/// The extractor rejects the cache key, with the source `"body"`, when the body
+/// fails to read. The message names the read error. The request is then not
+/// cached and goes to the upstream with the body in its error state.
+///
 /// # Caveats
 ///
 /// The entire body is buffered into memory during extraction.
