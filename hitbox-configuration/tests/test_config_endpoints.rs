@@ -1,6 +1,7 @@
 use std::error::Error as _;
 
 use bytes::Bytes;
+use hitbox::config::CacheConfig;
 use hitbox::predicate::PredicateResult;
 use hitbox_configuration::{ConfigEndpoint, ConfigEndpoints, ConfigError, Endpoint};
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
@@ -291,4 +292,46 @@ async fn test_into_endpoints_keeps_per_endpoint_predicates() {
     assert!(matches!(users, PredicateResult::NonCacheable(_)));
     let orders = endpoints[1].request_predicates.check(order_request()).await;
     assert!(matches!(orders, PredicateResult::Cacheable(_)));
+}
+
+#[test]
+fn test_endpoint_name_and_version_scope_its_cache_keys() {
+    let yaml_input = r"
+- name: users
+  version: 3
+  policy:
+    Enabled:
+      ttl: 60s
+- policy:
+    Enabled:
+      ttl: 60s
+";
+    let config: ConfigEndpoints = serde_saphyr::from_str(yaml_input).unwrap();
+    let endpoints = config.into_endpoints::<ReqBody, ResBody>().unwrap();
+
+    assert_eq!(CacheConfig::namespace(&endpoints[0]), "users");
+    assert_eq!(CacheConfig::version(&endpoints[0]), 3);
+    // Without a name the selective cache uses the position of the endpoint
+    assert_eq!(CacheConfig::namespace(&endpoints[1]), "");
+    assert_eq!(CacheConfig::version(&endpoints[1]), 0);
+
+    let endpoint: Endpoint<ReqBody, ResBody> =
+        Endpoint::builder().name("orders").version(2).build();
+    assert_eq!(CacheConfig::namespace(&endpoint), "orders");
+    assert_eq!(CacheConfig::version(&endpoint), 2);
+}
+
+#[test]
+fn test_endpoint_version_zero_is_not_serialized() {
+    let endpoint = ConfigEndpoint::default();
+    let yaml = serde_saphyr::to_string(&endpoint).unwrap();
+    assert!(!yaml.contains("version"), "{yaml}");
+
+    let endpoint = ConfigEndpoint {
+        version: 4,
+        ..Default::default()
+    };
+    let yaml = serde_saphyr::to_string(&endpoint).unwrap();
+    let parsed: ConfigEndpoint = serde_saphyr::from_str(&yaml).unwrap();
+    assert_eq!(parsed.version, 4);
 }

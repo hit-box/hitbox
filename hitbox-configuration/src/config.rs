@@ -132,11 +132,17 @@ pub struct ConfigEndpoint {
     /// Optional identifier for this endpoint.
     ///
     /// Surfaced in `Debug` output and error messages produced by
-    /// [`ConfigEndpoints::into_endpoints`]. Reserved for future use in
-    /// tracing spans and metrics labels; not currently consumed by
-    /// runtime routing.
+    /// [`ConfigEndpoints::into_endpoints`]. Also the namespace of the
+    /// endpoint's cache keys, so endpoints that share a backend keep their
+    /// entries apart; an endpoint without a name gets its position in the
+    /// list. Renaming an endpoint makes its stored entries miss.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Version of the endpoint's cache keys. Bumping it makes every stored
+    /// entry of the endpoint miss, for example after a change to the cached
+    /// response. Defaults to 0.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub version: u32,
     #[serde(default)]
     pub request: MaybeUndefined<Request>,
     #[serde(default)]
@@ -148,6 +154,10 @@ pub struct ConfigEndpoint {
     #[serde(default)]
     pub tags: MaybeUndefined<TagsConfig>,
     pub policy: PolicyConfig,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 impl ConfigEndpoint {
@@ -222,6 +232,7 @@ impl ConfigEndpoint {
             };
         Ok(Endpoint {
             name: self.name,
+            version: self.version,
             extractors,
             request_predicates,
             response_predicates,

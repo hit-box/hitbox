@@ -90,12 +90,16 @@ where
             Ok(parts) => parts,
             Err(rejection) => return Err(ExtractorRejected::new(subject, rejection)),
         };
+        // A tag is text: a value that is not UTF-8 rejects the tags too
         let tags = parts
             .iter()
             .filter(|part| part.value().is_some())
-            .map(CacheTag::from)
-            .collect();
-        Ok((subject, tags))
+            .map(CacheTag::try_from)
+            .collect::<Result<_, _>>();
+        match tags {
+            Ok(tags) => Ok((subject, tags)),
+            Err(rejection) => Err(ExtractorRejected::new(subject, rejection)),
+        }
     }
 }
 
@@ -105,7 +109,7 @@ mod tests {
     use crate::body::BufferedBody;
     use crate::extractors::header::{NameSelector, ValueExtractor};
     use bytes::Bytes;
-    use http::Response;
+    use http::{HeaderValue, Response};
     use http_body_util::Full;
     use regex::bytes::Regex;
 
@@ -152,6 +156,39 @@ mod tests {
         let resp = response_with(&[("etag", "W/\"abc123\"")]);
         let rejection = ext.extract_tags(resp).await.unwrap_err();
         assert_eq!(rejection.rejection().source(), "header");
+    }
+
+    fn response_with_bytes(name: &str, value: &[u8]) -> CacheableHttpResponse<Full<Bytes>> {
+        let resp = Response::builder()
+            .status(200)
+            .header(name, HeaderValue::from_bytes(value).unwrap())
+            .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
+                b"body",
+            ))))
+            .unwrap();
+        CacheableHttpResponse::from_response(resp)
+    }
+
+    #[tokio::test]
+    async fn header_value_that_is_not_utf8_rejects_the_tags() {
+        // A tag is text, and these bytes have no exact text: a lossy tag would
+        // share its text with entries of another value
+        let ext = ResponseHeaderTagExtractor::<Full<Bytes>>::new("x-tag");
+        let rejection = ext
+            .extract_tags(response_with_bytes("x-tag", b"caf\xe9"))
+            .await
+            .unwrap_err();
+        assert_eq!(rejection.rejection().source(), "tag");
+    }
+
+    #[tokio::test]
+    async fn utf8_header_value_gives_its_text() {
+        let ext = ResponseHeaderTagExtractor::<Full<Bytes>>::new("x-tag");
+        let (_subject, tags) = ext
+            .extract_tags(response_with_bytes("x-tag", "тенант".as_bytes()))
+            .await
+            .unwrap();
+        assert_eq!(tags[0].as_str(), "x-tag=тенант");
     }
 
     #[tokio::test]

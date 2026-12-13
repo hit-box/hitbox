@@ -26,7 +26,7 @@ async fn test_request_header_extractor_some() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let header_part = key_parts.iter().find(|p| p.key() == "x-test").unwrap();
-    assert_eq!(header_part.value(), Some("test-value"));
+    assert_eq!(header_part.value_str(), Some("test-value"));
 }
 
 /// The key parts of a request with the given headers, in order.
@@ -45,7 +45,7 @@ async fn parts_of(headers: &[(&str, &str)], config: HeaderConfig) -> Vec<(String
         .unwrap()
         .into_cache_key();
     key.parts()
-        .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))
+        .map(|part| (part.key().to_owned(), part.value_str().map(str::to_owned)))
         .collect()
 }
 
@@ -192,7 +192,7 @@ async fn test_request_header_regex_matches_the_bytes_the_predicate_matches() {
             .await
             .unwrap()
             .into_cache_key();
-        let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value())).collect();
+        let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value_str())).collect();
         assert_eq!(parts, [("x-item", Some(captured))], "{value}");
     }
 }
@@ -232,7 +232,7 @@ async fn test_request_header_extractor_from_string() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let header_part = key_parts.iter().find(|p| p.key() == "x-api-key").unwrap();
-    assert_eq!(header_part.value(), Some("secret123"));
+    assert_eq!(header_part.value_str(), Some("secret123"));
 }
 
 #[tokio::test]
@@ -270,7 +270,7 @@ async fn test_request_header_extractor_with_regex_value() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let accept_part = key_parts.iter().find(|p| p.key() == "accept").unwrap();
-    assert_eq!(accept_part.value(), Some("3"));
+    assert_eq!(accept_part.value_str(), Some("3"));
 }
 
 #[tokio::test]
@@ -286,12 +286,12 @@ async fn test_request_header_extractor_with_transform() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let token_part = key_parts.iter().find(|p| p.key() == "x-token").unwrap();
-    assert_eq!(token_part.value(), Some("abcdef"));
+    assert_eq!(token_part.value_str(), Some("abcdef"));
 }
 
 // --- Values with bytes outside ASCII (`obs-text`, RFC 9110 section 5.5) ---
 
-async fn header_key<E>(value: Option<&'static [u8]>, config: E) -> Option<String>
+async fn header_key<E>(value: Option<&'static [u8]>, config: E) -> Option<Vec<u8>>
 where
     E: Into<HeaderConfig>,
 {
@@ -309,7 +309,7 @@ where
     cache_key
         .parts()
         .find(|p| p.key() == "x-tenant")
-        .and_then(|p| p.value().map(str::to_owned))
+        .and_then(|p| p.value().map(<[u8]>::to_vec))
 }
 
 #[tokio::test]
@@ -324,14 +324,18 @@ async fn test_non_ascii_header_values_give_different_key_parts() {
 }
 
 #[tokio::test]
-async fn test_non_ascii_header_value_has_one_character_per_byte() {
-    // 0xE9 is not UTF-8 on its own. The key part holds U+00E9 for it
+async fn test_non_ascii_header_value_keeps_its_bytes() {
+    // 0xE9 is not UTF-8 on its own. The key part holds the byte as it is
     let value = header_key(Some(b"caf\xe9"), "x-tenant").await;
-    assert_eq!(value.as_deref(), Some("caf\u{e9}"));
+    assert_eq!(value.as_deref(), Some(&b"caf\xe9"[..]));
 
     // An ASCII value that looks like an escape of the same byte stays different
     let ascii = header_key(Some(b"caf%E9"), "x-tenant").await;
-    assert_eq!(ascii.as_deref(), Some("caf%E9"));
+    assert_eq!(ascii.as_deref(), Some(&b"caf%E9"[..]));
+
+    // The UTF-8 form of U+00E9 is a different value too
+    let utf8 = header_key(Some("café".as_bytes()), "x-tenant").await;
+    assert_ne!(utf8, value);
 }
 
 #[tokio::test]
@@ -342,6 +346,7 @@ async fn test_non_ascii_header_value_with_regex_and_transforms() {
         ValueExtractor::Regex(Regex::new(r"^id=((?-u:.)+)$").unwrap()),
         vec![Transform::Truncate(2)],
     );
+    // A capture that is not UTF-8 is truncated by bytes
     let value = header_key(Some(b"id=\xff\xfe\xfd"), config).await;
-    assert_eq!(value.as_deref(), Some("\u{ff}\u{fe}"));
+    assert_eq!(value.as_deref(), Some(&b"\xff\xfe"[..]));
 }

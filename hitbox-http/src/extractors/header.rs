@@ -20,11 +20,8 @@
 //! # let _: &Header<Method<NeutralExtractor<Empty<Bytes>>>> = &extractor;
 //! ```
 
-use std::borrow::Cow;
-use std::str;
-
 use async_trait::async_trait;
-use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
+use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts, KeyValue};
 use http::HeaderValue;
 use regex::bytes::Regex;
 
@@ -68,7 +65,7 @@ pub enum ValueExtractor {
     /// The regex matches the bytes of the value, as the header predicate does, so
     /// a value with bytes outside ASCII can match. A Unicode class such as `.` or
     /// `\w` matches UTF-8 characters only; `(?-u:.)` matches any byte. The capture
-    /// becomes key text with one character per byte, like a full value.
+    /// is keyed as its bytes, like a full value.
     ///
     /// A value that the regex does not match rejects the key: a placeholder would
     /// give every such value one key.
@@ -186,10 +183,11 @@ impl HeaderConfig {
         Ok(parts)
     }
 
-    /// The key text of one value: the value or its capture, then the transforms.
-    fn extract(&self, name: &str, value: &HeaderValue) -> Result<String, ExtractorRejection> {
-        let text = match &self.value_extractor {
-            ValueExtractor::Full => header_text(value.as_bytes()),
+    /// The key value of one header value: the value or its capture, as bytes,
+    /// then the transforms.
+    fn extract(&self, name: &str, value: &HeaderValue) -> Result<KeyValue, ExtractorRejection> {
+        let extracted = match &self.value_extractor {
+            ValueExtractor::Full => KeyValue::from(value.as_bytes()),
             ValueExtractor::Regex(regex) => {
                 let captures = regex.captures(value.as_bytes()).ok_or_else(|| {
                     ExtractorRejection::new(
@@ -200,10 +198,10 @@ impl HeaderConfig {
                 // The first capture group if it took part in the match, otherwise
                 // the whole match
                 let matched = captures.get(1).or_else(|| captures.get(0));
-                header_text(matched.map_or(&[][..], |m| m.as_bytes()))
+                KeyValue::from(matched.map_or(&[][..], |m| m.as_bytes()))
             }
         };
-        Ok(apply_transform_chain(text.into_owned(), &self.transforms))
+        Ok(apply_transform_chain(extracted, &self.transforms))
     }
 }
 
@@ -287,20 +285,6 @@ where
     }
 }
 
-/// Text of a header value, with one character per byte.
-///
-/// A value of visible ASCII is returned as it is. A value may also hold the bytes
-/// `0x80`-`0xFF` (`obs-text` in RFC 9110, section 5.5), whose charset is not known:
-/// a recipient treats them as opaque data. Each such byte becomes the character with
-/// the same code point (`U+0080`-`U+00FF`), so different values give different text
-/// and no charset is assumed.
-fn header_text(bytes: &[u8]) -> Cow<'_, str> {
-    match str::from_utf8(bytes) {
-        Ok(text) if bytes.is_ascii() => Cow::Borrowed(text),
-        _ => Cow::Owned(bytes.iter().copied().map(char::from).collect()),
-    }
-}
-
 #[async_trait]
 impl<ReqBody, E> Extractor for Header<E>
 where
@@ -314,12 +298,12 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let mut extracted_parts = match self.config.select(&subject.parts().headers) {
+        let extracted_parts = match self.config.select(&subject.parts().headers) {
             Ok(parts) => parts,
             Err(rejection) => return Err(ExtractorRejected::new(subject, rejection)),
         };
         let mut parts = self.inner.get(subject).await?;
-        parts.append(&mut extracted_parts);
+        parts.extend(extracted_parts);
         Ok(parts)
     }
 }

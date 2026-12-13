@@ -13,7 +13,7 @@ use futures::future::BoxFuture;
 use hitbox_core::tag::{CacheTag, TagExtractor as _};
 use hitbox_core::{
     CacheConfigs, CacheKey, Cacheable, Extractor as _, NonCacheableRequest, Offload,
-    Predicate as _, PredicateResult, Upstream,
+    Predicate as _, PredicateResult, SmolStr, Upstream,
 };
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, field, span, trace};
@@ -131,12 +131,21 @@ impl CheckPredicate {
                     .policy()
                     .tag_invalidation_enabled()
                     .then(|| config.request_tag_extractors());
+                // The key carries the config's namespace (its position when it
+                // has none) and version, so configs that share a backend do not
+                // share keys
+                let namespace = match config.namespace() {
+                    "" => SmolStr::new(self.config_index.to_string()),
+                    namespace => SmolStr::new(namespace),
+                };
+                let version = config.version();
                 let extract_future = Box::pin(async move {
                     let (request, cache_key) = ext
                         .get(request)
                         .await
                         .map_err(NonCacheableRequest::key_rejected)?
                         .into_cache_key();
+                    let cache_key = cache_key.scoped(namespace, version);
                     let (request, request_tags) = match tag_ext {
                         Some(tag_ext) => tag_ext
                             .extract_tags(request)

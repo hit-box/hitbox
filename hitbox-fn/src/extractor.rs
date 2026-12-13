@@ -57,6 +57,17 @@ use crate::Args;
 pub trait KeyExtract {
     /// Extract key parts from this value.
     fn extract(&self) -> Vec<KeyPart>;
+
+    /// Extract key parts in groups, one group for each component whose number
+    /// of parts can vary, such as each argument of [`Args`].
+    ///
+    /// The cache key keeps the boundary between groups, so two arguments whose
+    /// parts run into each other still give different keys. The number of
+    /// groups must not depend on the value. The default is one group with all
+    /// parts of [`extract`](Self::extract).
+    fn extract_groups(&self) -> Vec<Vec<KeyPart>> {
+        vec![self.extract()]
+    }
 }
 
 // KeyExtract implementations for primitive types
@@ -114,6 +125,10 @@ macro_rules! impl_key_extract_for_args {
             fn extract(&self) -> Vec<KeyPart> {
                 vec![]
             }
+
+            fn extract_groups(&self) -> Vec<Vec<KeyPart>> {
+                vec![]
+            }
         }
     };
     ($first:tt : $T0:ident $(, $idx:tt : $T:ident)*) => {
@@ -122,6 +137,13 @@ macro_rules! impl_key_extract_for_args {
                 [self.0.$first.extract() $(, self.0.$idx.extract())*]
                     .into_iter()
                     .flatten()
+                    .collect()
+            }
+
+            fn extract_groups(&self) -> Vec<Vec<KeyPart>> {
+                self.0.$first.extract_groups()
+                    .into_iter()
+                    $(.chain(self.0.$idx.extract_groups()))*
                     .collect()
             }
         }
@@ -187,11 +209,13 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let extracted = subject.extract();
+        // One group for the function, then one per argument: the number of
+        // groups is fixed for a function, so the key keeps every boundary
+        let groups = subject.extract_groups();
         let mut parts = KeyParts::new(subject);
         parts.push(KeyPart::new("fn", Some(self.fn_path)));
-        for part in extracted {
-            parts.push(part);
+        for group in groups {
+            parts.extend(group);
         }
         Ok(parts)
     }

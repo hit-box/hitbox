@@ -85,6 +85,12 @@ impl<T> KeyExtract for Skipped<T> {
     fn extract(&self) -> Vec<KeyPart> {
         vec![]
     }
+
+    /// No group: the argument is skipped in every call, so a group would always
+    /// be empty and tell keys of the function apart in no case.
+    fn extract_groups(&self) -> Vec<Vec<KeyPart>> {
+        vec![]
+    }
 }
 
 /// Wrapper around tuple to satisfy orphan rule.

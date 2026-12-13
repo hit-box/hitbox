@@ -76,6 +76,22 @@ let service = ServiceBuilder::new()
     }));
 ```
 
+## Several Layers on One Backend
+
+A cache key holds the parts the extractors give and the namespace of the
+config. Each layer keys under namespace `0` unless its config sets one, so
+per-route layers that share a backend need their own names: with only
+`method` keyed, `GET /` and `GET /health` would share an entry.
+
+```rust,ignore
+let users = Config::builder()
+    .extractor(request::extractor().method(MethodConfig::new()).path("/users/{id}"))
+    .namespace("users")
+    // Raise the version to make every stored entry of this config miss
+    .version(1)
+    .build();
+```
+
 ## Response Headers
 
 The middleware adds a cache status header to every response:

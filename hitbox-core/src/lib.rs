@@ -23,7 +23,7 @@ pub use context::{
     finalize_context,
 };
 pub use extractor::{Extractor, ExtractorRejected, ExtractorRejection, StaticExtractor};
-pub use key::{CacheKey, KeyPart, KeyParts};
+pub use key::{CacheKey, KeyPart, KeyParts, KeyValue};
 pub use label::BackendLabel;
 pub use offload::{DisabledOffload, Offload, OffloadKey};
 pub use policy::{

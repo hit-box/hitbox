@@ -18,9 +18,9 @@ async fn test_request_path_extractor_some() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let user_part = key_parts.iter().find(|p| p.key() == "user_id").unwrap();
-    assert_eq!(user_part.value(), Some("42"));
+    assert_eq!(user_part.value_str(), Some("42"));
     let book_part = key_parts.iter().find(|p| p.key() == "book_id").unwrap();
-    assert_eq!(book_part.value(), Some("24"));
+    assert_eq!(book_part.value_str(), Some("24"));
 }
 
 #[tokio::test]
@@ -36,7 +36,7 @@ async fn test_request_path_extractor_from_owned_string_ref() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let version_part = key_parts.iter().find(|p| p.key() == "version").unwrap();
-    assert_eq!(version_part.value(), Some("v2"));
+    assert_eq!(version_part.value_str(), Some("v2"));
 }
 
 // --- Regular expressions ---
@@ -51,7 +51,7 @@ async fn regex_key(regex: &str, path: &str) -> Vec<(String, Option<String>)> {
     let (_subject, cache_key) = extractor.get(request).await.unwrap().into_cache_key();
     cache_key
         .parts()
-        .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))
+        .map(|part| (part.key().to_owned(), part.value_str().map(str::to_owned)))
         .collect()
 }
 

@@ -9,7 +9,7 @@ use hitbox_http::extractors::{MethodConfig, NeutralExtractor, method::MethodExtr
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
 use http::Request;
 use http_body_util::Full;
-use regex::Regex;
+use regex::bytes::Regex;
 
 // --- BodyConfig builder tests ---
 
@@ -109,7 +109,7 @@ async fn test_body_extractor_hash_mode() {
     let key_parts: Vec<_> = cache_key.parts().collect();
     let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
     assert_eq!(
-        body_part.value(),
+        body_part.value_str(),
         Some("a5cd97f8496e61268797de605913bd8a29ac3af68ec6af1bea67fdb50c2c0ebf")
     );
 }
@@ -129,7 +129,7 @@ async fn test_body_extractor_jq_mode() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
-    assert_eq!(body_part.value(), Some("alice"));
+    assert_eq!(body_part.value_str(), Some("alice"));
 }
 
 #[tokio::test]
@@ -161,7 +161,7 @@ async fn test_body_extractor_jq_mode_edge_cases() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
-    assert!(body_part.value().is_some());
+    assert!(body_part.value_str().is_some());
 
     // Null result
     let body = Full::new(Bytes::from(r#"{"field":null}"#));
@@ -174,7 +174,7 @@ async fn test_body_extractor_jq_mode_edge_cases() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
-    assert!(body_part.value().is_none());
+    assert!(body_part.value_str().is_none());
 
     // Bool result
     let body = Full::new(Bytes::from(r#"{"active":true}"#));
@@ -187,7 +187,7 @@ async fn test_body_extractor_jq_mode_edge_cases() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
-    assert_eq!(body_part.value(), Some("true"));
+    assert_eq!(body_part.value_str(), Some("true"));
 }
 
 // --- Body extractor jq hash for various types ---
@@ -213,7 +213,7 @@ async fn test_body_extractor_jq_hash_types() {
             .iter()
             .find(|p| p.key() == "body")
             .unwrap_or_else(|| panic!("missing body part for {json}"));
-        assert!(body_part.value().is_some(), "expected Some for {json}");
+        assert!(body_part.value_str().is_some(), "expected Some for {json}");
     }
 }
 
@@ -237,7 +237,7 @@ async fn test_body_extractor_regex_mode_single_match() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let order_part = key_parts.iter().find(|p| p.key() == "order").unwrap();
-    assert_eq!(order_part.value(), Some("ABC123"));
+    assert_eq!(order_part.value_str(), Some("ABC123"));
 }
 
 #[tokio::test]
@@ -298,7 +298,7 @@ async fn body_key(body: &'static [u8], config: impl IntoBodyExtraction) -> Strin
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
-    body_part.value().unwrap().to_owned()
+    body_part.value_str().unwrap().to_owned()
 }
 
 async fn body_hash(body: &'static [u8]) -> String {
@@ -319,4 +319,83 @@ async fn test_body_hash_tells_binary_bodies_apart() {
 async fn test_jq_fallback_hash_tells_binary_bodies_apart() {
     let key = |body| body_key(body, BodyConfig::new().jq(".id").unwrap());
     assert_ne!(key(b"\xff").await, key(b"\xfe").await);
+}
+
+/// The value of the key part `name`, as bytes.
+async fn body_value(
+    body: &'static [u8],
+    config: impl IntoBodyExtraction,
+    name: &str,
+) -> Option<Vec<u8>> {
+    let request = Request::builder()
+        .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
+            body,
+        ))))
+        .unwrap();
+    let request = CacheableHttpRequest::from_request(request);
+    let parts = NeutralExtractor::new()
+        .body(config)
+        .get(request)
+        .await
+        .unwrap();
+    let (_subject, cache_key) = parts.into_cache_key();
+    cache_key
+        .parts()
+        .find(|part| part.key() == name)
+        .and_then(|part| part.value().map(<[u8]>::to_vec))
+}
+
+/// A JSON string that is not UTF-8 keeps its bytes: a lossy reading would give
+/// both bodies one key.
+#[tokio::test]
+async fn test_jq_string_that_is_not_utf8_keeps_its_bytes() {
+    let value = |body| body_value(body, BodyConfig::new().jq(".id").unwrap(), "body");
+    assert_eq!(
+        value(b"{\"id\":\"\xff\"}").await.as_deref(),
+        Some(&b"\xff"[..])
+    );
+    assert_eq!(
+        value(b"{\"id\":\"\xfe\"}").await.as_deref(),
+        Some(&b"\xfe"[..])
+    );
+
+    let field = |body| body_value(body, BodyConfig::new().jq("{q: .id}").unwrap(), "q");
+    assert_ne!(
+        field(b"{\"id\":\"\xff\"}").await,
+        field(b"{\"id\":\"\xfe\"}").await
+    );
+}
+
+/// An object output gives one part per field; a nested field value is keyed as
+/// compact JSON, with the bytes of its strings.
+#[tokio::test]
+async fn test_jq_nested_value_is_compact_json() {
+    let field = |body: &'static [u8], name| {
+        body_value(body, BodyConfig::new().jq(".filter").unwrap(), name)
+    };
+    let body = br#"{"filter": {"tags": ["a", "b\"c"], "n": 1.5, "x": null}}"#;
+    assert_eq!(
+        field(body, "tags").await.as_deref(),
+        Some(&br#"["a","b\"c"]"#[..])
+    );
+    assert_eq!(field(body, "n").await.as_deref(), Some(&b"1.5"[..]));
+    assert_eq!(field(body, "x").await, None);
+    assert_ne!(
+        field(b"{\"filter\": {\"tags\": [\"\xff\"]}}", "tags").await,
+        field(b"{\"filter\": {\"tags\": [\"\xfe\"]}}", "tags").await
+    );
+}
+
+/// The body regex matches bytes, so a body that is not UTF-8 keeps its bytes.
+#[tokio::test]
+async fn test_body_regex_capture_keeps_its_bytes() {
+    let config = || BodyConfig::new().key("id").regex(r"id=((?-u:.)+)").unwrap();
+    assert_eq!(
+        body_value(b"id=\xff\x01", config(), "id").await.as_deref(),
+        Some(&b"\xff\x01"[..])
+    );
+    assert_eq!(
+        body_value(b"id=\xfe\x01", config(), "id").await.as_deref(),
+        Some(&b"\xfe\x01"[..])
+    );
 }

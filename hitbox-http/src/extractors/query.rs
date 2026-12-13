@@ -24,8 +24,8 @@
 use std::str;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
-use regex::Regex;
+use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts, KeyValue};
+use regex::bytes::Regex;
 
 pub use super::transform::Transform;
 use super::transform::apply_transform_chain;
@@ -69,6 +69,9 @@ pub enum ValueExtractor {
     /// Use the full parameter value.
     Full,
     /// Extract using regex (returns first capture group, or full match if no groups).
+    ///
+    /// The regex matches the bytes of the decoded value; a Unicode class such as
+    /// `.` matches UTF-8 characters only, and `(?-u:.)` matches any byte.
     ///
     /// A selected value that the regex does not match rejects the key: dropping
     /// it would give `?v=v1` and `?v=v1&v=beta` one key.
@@ -148,16 +151,18 @@ impl From<String> for QueryConfig {
 /// - Key: the parameter name
 /// - Value: the extracted (and optionally transformed) value
 ///
+/// # Values Are Bytes
+///
+/// A value is keyed as its bytes after percent-decoding, so `q=%FF` and
+/// `q=%FE` get different keys.
+///
 /// # Rejection
 ///
 /// The extractor rejects the cache key, with the source `"query"`, when the
-/// name or a value of a selected parameter is not UTF-8 after percent-decoding
-/// (`q=%FF`). Key parts hold text, and such bytes have no exact text, so two
-/// different requests could get one key. The request is then not cached.
-///
-/// Parameters that are not selected do not matter: with the selector `page`,
-/// `?page=2&x=%FF` gets the key of `?page=2`. A request without a query string
-/// is not rejected.
+/// name of a selected parameter is not UTF-8 after percent-decoding (names are
+/// text), or when a selected value does not match the regex of the value
+/// extractor. The request is then not cached. Parameters that are not selected
+/// do not matter, and a request without a query string is not rejected.
 ///
 /// # Performance
 ///
@@ -234,13 +239,13 @@ where
 }
 
 /// Extract value using the value extractor.
-fn extract_value(value: &str, extractor: &ValueExtractor) -> Option<String> {
+fn extract_value(value: &[u8], extractor: &ValueExtractor) -> Option<KeyValue> {
     match extractor {
-        ValueExtractor::Full => Some(value.to_string()),
+        ValueExtractor::Full => Some(KeyValue::from(value)),
         ValueExtractor::Regex(regex) => regex
             .captures(value)
             .and_then(|caps| caps.get(1).or_else(|| caps.get(0)))
-            .map(|m| m.as_str().to_string()),
+            .map(|m| KeyValue::from(m.as_bytes())),
     }
 }
 
@@ -283,14 +288,14 @@ where
 
         let mut extracted_parts = Vec::with_capacity(selected.len());
         for (name, value) in selected {
-            // Key parts hold text, and bytes that are not UTF-8 have no exact
-            // text: a lossy reading would give `q=%FF` and `q=%FE` one key
-            let (Ok(name), Ok(value)) = (str::from_utf8(name), str::from_utf8(value)) else {
+            // Values keep their bytes; names are text, and a name that is not
+            // UTF-8 has no exact text
+            let Ok(name) = str::from_utf8(name) else {
                 return Err(ExtractorRejected::new(
                     subject,
                     ExtractorRejection::new(
                         "query",
-                        "a selected query parameter is not UTF-8 after percent-decoding",
+                        "a selected query parameter name is not UTF-8 after percent-decoding",
                     ),
                 ));
             };
@@ -312,7 +317,7 @@ where
         }
 
         let mut parts = self.inner.get(subject).await?;
-        parts.append(&mut extracted_parts);
+        parts.extend(extracted_parts);
         Ok(parts)
     }
 }

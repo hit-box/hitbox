@@ -35,10 +35,12 @@ where
     /// Optional identifier for this endpoint.
     ///
     /// Propagated from [`crate::ConfigEndpoint::name`] and surfaced in
-    /// `Debug` output and routing errors. Reserved for future use in
-    /// tracing spans and metrics labels; not currently consumed by
-    /// runtime routing.
+    /// `Debug` output and routing errors. Also the namespace of the
+    /// endpoint's cache keys ([`CacheConfig::namespace`]); without a name,
+    /// the selective cache uses the endpoint's position.
     pub name: Option<String>,
+    /// Version of the endpoint's cache keys ([`CacheConfig::version`]).
+    pub version: u32,
     pub request_predicates: ArcRequestPredicate<ReqBody>,
     pub response_predicates: ArcResponsePredicate<ResBody>,
     pub extractors: ArcRequestExtractor<ReqBody>,
@@ -55,6 +57,7 @@ where
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Endpoint")
             .field("name", &self.name)
+            .field("version", &self.version)
             .field("request_predicates", &"...")
             .field("response_predicates", &"...")
             .field("extractors", &"...")
@@ -71,6 +74,7 @@ where
     fn clone(&self) -> Self {
         Self {
             name: self.name.clone(),
+            version: self.version,
             request_predicates: Arc::clone(&self.request_predicates),
             response_predicates: Arc::clone(&self.response_predicates),
             extractors: Arc::clone(&self.extractors),
@@ -136,6 +140,14 @@ where
     fn policy(&self) -> Arc<PolicyConfig> {
         Arc::clone(&self.policy)
     }
+
+    fn namespace(&self) -> &str {
+        self.name.as_deref().unwrap_or_default()
+    }
+
+    fn version(&self) -> u32 {
+        self.version
+    }
 }
 
 impl<ReqBody, ResBody> CacheConfigs<CacheableHttpRequest<ReqBody>, CacheableHttpResponse<ResBody>>
@@ -173,6 +185,7 @@ where
     ResBody: hyper::body::Body,
 {
     name: Option<String>,
+    version: u32,
     request_predicates: Option<ArcRequestPredicate<ReqBody>>,
     response_predicates: Option<ArcResponsePredicate<ResBody>>,
     extractors: Option<ArcRequestExtractor<ReqBody>>,
@@ -190,6 +203,7 @@ where
     pub fn new() -> Self {
         Self {
             name: None,
+            version: 0,
             request_predicates: None,
             response_predicates: None,
             extractors: None,
@@ -199,12 +213,19 @@ where
         }
     }
 
-    /// Set the endpoint name for debugging and tracing.
+    /// Set the endpoint name, used in debugging output and as the namespace of
+    /// the endpoint's cache keys.
     pub fn name(self, name: impl Into<String>) -> Self {
         Self {
             name: Some(name.into()),
             ..self
         }
+    }
+
+    /// Set the version of the endpoint's cache keys. Bumping it makes every
+    /// stored entry of the endpoint miss.
+    pub fn version(self, version: u32) -> Self {
+        Self { version, ..self }
     }
 
     /// Set the request predicates.
@@ -283,6 +304,7 @@ where
         let default = Endpoint::<ReqBody, ResBody>::default();
         Endpoint {
             name: self.name,
+            version: self.version,
             request_predicates: self
                 .request_predicates
                 .unwrap_or(default.request_predicates),

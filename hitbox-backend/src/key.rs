@@ -10,14 +10,18 @@
 //! | [`Bitcode`](CacheKeyFormat::Bitcode) | Compact | Yes | Default, most backends |
 //! | [`UrlEncoded`](CacheKeyFormat::UrlEncoded) | Larger | Yes | Debugging, human-readable keys |
 //!
+//! Both formats keep everything that makes two keys different: the prefix, the version, the
+//! group lengths, a part without a value apart from an empty one, and values that are not UTF-8.
+//!
 //! Both formats start every key with [`WIRE_VERSION`], so entries written by a hitbox version with
 //! a different storage layout are never read: they miss and stay in the store until they expire.
 //! Keys written by hitbox 0.2 carry no version, and in rare cases one has the same bytes as a key
 //! of this version: flush the store when upgrading from 0.2.
 
-use std::{iter::once, str::from_utf8};
+use std::str::from_utf8;
 
 use hitbox_core::{CacheKey, KeyPart};
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, percent_decode_str, percent_encode};
 use thiserror::Error;
 
 use crate::format::FormatError;
@@ -35,6 +39,16 @@ pub const WIRE_VERSION: u8 = 1;
 const WIRE_KEY: &str = "_wire";
 const PREFIX_KEY: &str = "_prefix";
 const VERSION_KEY: &str = "_version";
+const GROUPS_KEY: &str = "_groups";
+
+/// Bytes that a URL-encoded key writes as they are: letters, digits and the unreserved marks of
+/// RFC 3986. Everything else, `&`, `=`, `+` and `%` included, is percent-encoded, so a pair splits
+/// at its first `=` and pairs at `&` without ambiguity.
+const KEY_TEXT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'.')
+    .remove(b'_')
+    .remove(b'~');
 
 /// A key written by a hitbox version with another storage layout.
 #[derive(Debug, Error)]
@@ -45,6 +59,12 @@ pub struct WireVersionMismatch(String);
 #[derive(Debug, Error)]
 #[error("cache key has no `{0}` field in its place")]
 pub struct MissingKeyField(&'static str);
+
+/// A URL-encoded key that does not decode: a name that is not UTF-8, or group lengths that are
+/// not numbers or do not add up to the number of parts.
+#[derive(Debug, Error)]
+#[error("cache key is malformed: {0}")]
+pub struct MalformedKey(&'static str);
 
 /// Cache key serialization format.
 ///
@@ -59,8 +79,10 @@ pub enum CacheKeyFormat {
 
     /// URL-encoded query string format.
     ///
-    /// Produces human-readable keys like `_wire=1&_prefix=api&_version=1&user=123`.
-    /// Useful for debugging and human-readable storage keys.
+    /// Produces human-readable keys like `_wire=1&_prefix=api&_version=1&_groups=1.1&user=123&flag`.
+    /// `_groups` holds the number of parts of each group, a part without a value has no `=`, and
+    /// names and values are percent-encoded bytes. Useful for debugging and human-readable storage
+    /// keys.
     UrlEncoded,
 }
 
@@ -76,18 +98,32 @@ impl CacheKeyFormat {
                 Ok(bytes)
             }
             CacheKeyFormat::UrlEncoded => {
-                let pairs = once((WIRE_KEY, WIRE_VERSION.to_string()))
-                    .chain(once((PREFIX_KEY, key.prefix().to_string())))
-                    .chain(once((VERSION_KEY, key.version().to_string())))
-                    .chain(
-                        key.parts()
-                            .map(|p| (p.key(), p.value().unwrap_or_default().to_string())),
-                    )
-                    .collect::<Vec<_>>();
-
-                serde_urlencoded::to_string(pairs)
-                    .map(String::into_bytes)
-                    .map_err(|err| FormatError::Serialize(Box::new(err)))
+                let groups = key
+                    .groups()
+                    .map(|group| group.len().to_string())
+                    .collect::<Vec<_>>()
+                    .join(".");
+                let mut out = String::new();
+                push_pair(
+                    &mut out,
+                    WIRE_KEY.as_bytes(),
+                    Some(WIRE_VERSION.to_string().as_bytes()),
+                );
+                push_pair(
+                    &mut out,
+                    PREFIX_KEY.as_bytes(),
+                    Some(key.prefix().as_bytes()),
+                );
+                push_pair(
+                    &mut out,
+                    VERSION_KEY.as_bytes(),
+                    Some(key.version().to_string().as_bytes()),
+                );
+                push_pair(&mut out, GROUPS_KEY.as_bytes(), Some(groups.as_bytes()));
+                for part in key.parts() {
+                    push_pair(&mut out, part.key().as_bytes(), part.value());
+                }
+                Ok(out.into_bytes())
             }
         }
     }
@@ -113,10 +149,13 @@ impl CacheKeyFormat {
             CacheKeyFormat::UrlEncoded => {
                 let input =
                     from_utf8(data).map_err(|err| FormatError::Deserialize(Box::new(err)))?;
-
-                let pairs: Vec<(String, String)> = serde_urlencoded::from_str(input)
-                    .map_err(|err| FormatError::Deserialize(Box::new(err)))?;
-                let mut pairs = pairs.into_iter();
+                let mut pairs = input
+                    .split('&')
+                    .filter(|pair| !pair.is_empty())
+                    .map(|pair| match pair.split_once('=') {
+                        Some((name, value)) => (decode(name), Some(decode(value))),
+                        None => (decode(pair), None),
+                    });
 
                 // The serializer writes the metadata first, so it is read by position: a later
                 // pair named `_wire` or `_prefix` is a key part.
@@ -131,23 +170,66 @@ impl CacheKeyFormat {
                 let version = next_field(&mut pairs, VERSION_KEY)?
                     .parse()
                     .map_err(|err| FormatError::Deserialize(Box::new(err)))?;
-                let parts = pairs
-                    .map(|(key, value)| KeyPart::new(key, (!value.is_empty()).then_some(value)))
-                    .collect();
-
-                Ok(CacheKey::new(prefix, version, parts))
+                let groups = next_field(&mut pairs, GROUPS_KEY)?;
+                let lengths = if groups.is_empty() {
+                    Vec::new()
+                } else {
+                    groups
+                        .split('.')
+                        .map(str::parse::<usize>)
+                        .collect::<Result<Vec<_>, _>>()
+                        .map_err(|_| malformed("the group lengths are not numbers"))?
+                };
+                let mut parts = Vec::new();
+                for (name, value) in pairs {
+                    let name =
+                        String::from_utf8(name).map_err(|_| malformed("a name is not UTF-8"))?;
+                    parts.push(KeyPart::new(name, value));
+                }
+                if lengths.iter().sum::<usize>() != parts.len() {
+                    return Err(malformed("the group lengths do not add up to the parts"));
+                }
+                let mut parts = parts.into_iter();
+                let grouped = lengths
+                    .iter()
+                    .map(|&len| parts.by_ref().take(len).collect::<Vec<_>>())
+                    .collect::<Vec<_>>();
+                Ok(CacheKey::from_groups(prefix, version, grouped))
             }
         }
     }
 }
 
-/// Takes the next pair if it is the metadata field `name`.
+/// Appends `name=value`, or `name` for a part without a value, as percent-encoded bytes.
+fn push_pair(out: &mut String, name: &[u8], value: Option<&[u8]>) {
+    if !out.is_empty() {
+        out.push('&');
+    }
+    out.extend(percent_encode(name, KEY_TEXT));
+    if let Some(value) = value {
+        out.push('=');
+        out.extend(percent_encode(value, KEY_TEXT));
+    }
+}
+
+/// The bytes of a percent-encoded name or value.
+fn decode(raw: &str) -> Vec<u8> {
+    percent_decode_str(raw).collect()
+}
+
+fn malformed(reason: &'static str) -> FormatError {
+    FormatError::Deserialize(Box::new(MalformedKey(reason)))
+}
+
+/// Takes the next pair if it is the metadata field `name`, with a UTF-8 value.
 fn next_field(
-    pairs: &mut impl Iterator<Item = (String, String)>,
+    pairs: &mut impl Iterator<Item = (Vec<u8>, Option<Vec<u8>>)>,
     name: &'static str,
 ) -> Result<String, FormatError> {
     match pairs.next() {
-        Some((key, value)) if key == name => Ok(value),
+        Some((key, Some(value))) if key == name.as_bytes() => {
+            String::from_utf8(value).map_err(|_| malformed("a metadata field is not UTF-8"))
+        }
         _ => Err(FormatError::Deserialize(Box::new(MissingKeyField(name)))),
     }
 }
@@ -180,7 +262,7 @@ mod tests {
         let bytes = CacheKeyFormat::UrlEncoded.serialize(&key()).unwrap();
         assert_eq!(
             String::from_utf8(bytes.clone()).unwrap(),
-            "_wire=1&_prefix=api&_version=3&user=42&flag="
+            "_wire=1&_prefix=api&_version=3&_groups=2&user=42&flag"
         );
         assert_golden("key_url_encoded.txt", &bytes);
     }
@@ -234,5 +316,90 @@ mod tests {
             .err()
             .unwrap();
         assert!(err.to_string().contains("`_prefix`"), "{err}");
+    }
+
+    /// A key with what both formats must keep apart: groups (an empty one included), a part
+    /// without a value, an empty value, bytes that are not UTF-8 and the URL delimiters.
+    fn grouped_key() -> CacheKey {
+        CacheKey::from_groups(
+            "users",
+            2,
+            [
+                vec![KeyPart::new("method", Some("GET"))],
+                vec![],
+                vec![
+                    KeyPart::new("q", Some(&b"a&b=c+d%e \xff"[..])),
+                    KeyPart::new("flag", None::<&str>),
+                    KeyPart::new("empty", Some("")),
+                    KeyPart::new("na&me=", Some("v")),
+                ],
+            ],
+        )
+    }
+
+    #[test]
+    fn both_formats_round_trip_groups_bytes_and_flags() {
+        let key = grouped_key();
+        for format in [CacheKeyFormat::Bitcode, CacheKeyFormat::UrlEncoded] {
+            let bytes = format.serialize(&key).unwrap();
+            assert_eq!(format.deserialize(&bytes).unwrap(), key, "{format:?}");
+        }
+        let url = String::from_utf8(CacheKeyFormat::UrlEncoded.serialize(&key).unwrap()).unwrap();
+        assert_eq!(
+            url,
+            "_wire=1&_prefix=users&_version=2&_groups=1.0.4&method=GET\
+             &q=a%26b%3Dc%2Bd%25e%20%FF&flag&empty=&na%26me%3D=v"
+        );
+    }
+
+    #[test]
+    fn both_formats_keep_keys_apart() {
+        let flat = CacheKey::from_groups(
+            "",
+            0,
+            [
+                vec![
+                    KeyPart::new("x", Some("json")),
+                    KeyPart::new("x", Some("xml")),
+                ],
+                vec![],
+            ],
+        );
+        let split = CacheKey::from_groups(
+            "",
+            0,
+            [
+                vec![KeyPart::new("x", Some("json"))],
+                vec![KeyPart::new("x", Some("xml"))],
+            ],
+        );
+        let none = CacheKey::new("", 0, vec![KeyPart::new("flag", None::<&str>)]);
+        let empty = CacheKey::new("", 0, vec![KeyPart::new("flag", Some(""))]);
+        for format in [CacheKeyFormat::Bitcode, CacheKeyFormat::UrlEncoded] {
+            let encode = |key: &CacheKey| format.serialize(key).unwrap();
+            assert_ne!(encode(&flat), encode(&split), "{format:?}");
+            assert_ne!(encode(&none), encode(&empty), "{format:?}");
+            assert_ne!(
+                encode(&flat.clone().scoped("a", 0)),
+                encode(&flat.clone().scoped("b", 0)),
+                "{format:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn url_encoded_rejects_group_lengths_that_do_not_add_up() {
+        for input in [
+            "_wire=1&_prefix=&_version=0&_groups=2&a=1",
+            "_wire=1&_prefix=&_version=0&_groups=x&a=1",
+            "_wire=1&_prefix=&_version=0&a=1",
+        ] {
+            assert!(
+                CacheKeyFormat::UrlEncoded
+                    .deserialize(input.as_bytes())
+                    .is_err(),
+                "{input}"
+            );
+        }
     }
 }

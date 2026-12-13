@@ -5,10 +5,10 @@
 
 use std::sync::Arc;
 
-use hitbox_core::Extractor;
 pub use hitbox_core::config::{CacheConfig, CacheConfigs};
 use hitbox_core::predicate::Predicate;
 use hitbox_core::tag::{NeutralTagExtractor, TagExtractor};
+use hitbox_core::{Extractor, SmolStr};
 
 use crate::policy::PolicyConfig;
 
@@ -68,6 +68,8 @@ pub struct Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> {
     request_tag_extractors: Arc<ReqTagExt>,
     response_tag_extractors: Arc<ResTagExt>,
     policy: Arc<PolicyConfig>,
+    namespace: SmolStr,
+    version: u32,
 }
 
 impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> Clone
@@ -81,6 +83,8 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> Clone
             request_tag_extractors: Arc::clone(&self.request_tag_extractors),
             response_tag_extractors: Arc::clone(&self.response_tag_extractors),
             policy: Arc::clone(&self.policy),
+            namespace: self.namespace.clone(),
+            version: self.version,
         }
     }
 }
@@ -96,6 +100,8 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> std::fmt::Debug
             .field("request_tag_extractors", &"...")
             .field("response_tag_extractors", &"...")
             .field("policy", &self.policy)
+            .field("namespace", &self.namespace)
+            .field("version", &self.version)
             .finish()
     }
 }
@@ -139,6 +145,14 @@ where
 
     fn policy(&self) -> Arc<PolicyConfig> {
         Arc::clone(&self.policy)
+    }
+
+    fn namespace(&self) -> &str {
+        &self.namespace
+    }
+
+    fn version(&self) -> u32 {
+        self.version
     }
 }
 
@@ -206,6 +220,8 @@ pub struct ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> {
     request_tag_extractors: ReqTagExt,
     response_tag_extractors: ResTagExt,
     policy: PolicyConfig,
+    namespace: SmolStr,
+    version: u32,
 }
 
 /// Marker type for unset builder fields.
@@ -265,6 +281,8 @@ impl ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet> {
             request_tag_extractors: NotSet,
             response_tag_extractors: NotSet,
             policy: PolicyConfig::default(),
+            namespace: SmolStr::default(),
+            version: 0,
         }
     }
 }
@@ -290,6 +308,8 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: self.response_tag_extractors,
             policy: self.policy,
+            namespace: self.namespace,
+            version: self.version,
         }
     }
 
@@ -305,6 +325,8 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: self.response_tag_extractors,
             policy: self.policy,
+            namespace: self.namespace,
+            version: self.version,
         }
     }
 
@@ -320,6 +342,8 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: self.response_tag_extractors,
             policy: self.policy,
+            namespace: self.namespace,
+            version: self.version,
         }
     }
 
@@ -335,6 +359,8 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
             request_tag_extractors: tag_extractor,
             response_tag_extractors: self.response_tag_extractors,
             policy: self.policy,
+            namespace: self.namespace,
+            version: self.version,
         }
     }
 
@@ -350,12 +376,35 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: tag_extractor,
             policy: self.policy,
+            namespace: self.namespace,
+            version: self.version,
         }
     }
 
     /// Sets the cache policy.
     pub fn policy(self, policy: PolicyConfig) -> Self {
         Self { policy, ..self }
+    }
+
+    /// Sets the namespace of this config's cache keys (the key prefix).
+    ///
+    /// Give each config that shares a backend its own namespace: two configs
+    /// with the same extractors, such as `Path("/users/{id}")` and
+    /// `Path("/orders/{id}")`, otherwise build the same key for different
+    /// requests. In a list of configs, a config without a namespace uses its
+    /// position; separate cache layers on one backend need explicit names.
+    pub fn namespace(self, namespace: impl Into<SmolStr>) -> Self {
+        Self {
+            namespace: namespace.into(),
+            ..self
+        }
+    }
+
+    /// Sets the version of this config's cache keys. Raising it makes every
+    /// entry this config stored before miss, for example after a change to what
+    /// the upstream returns. `0` by default.
+    pub fn version(self, version: u32) -> Self {
+        Self { version, ..self }
     }
 }
 
@@ -382,6 +431,8 @@ where
             request_tag_extractors: Arc::new(self.request_tag_extractors.into_tag_extractor()),
             response_tag_extractors: Arc::new(self.response_tag_extractors.into_tag_extractor()),
             policy: Arc::new(self.policy),
+            namespace: self.namespace,
+            version: self.version,
         }
     }
 }

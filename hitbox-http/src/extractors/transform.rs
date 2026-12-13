@@ -18,9 +18,10 @@
 //! let transforms = vec![Transform::Hash, Transform::Truncate(16)];
 //!
 //! // Apply one transform to a value
-//! assert_eq!(Transform::Lowercase.apply("Rust".to_owned()), "rust");
+//! assert_eq!(Transform::Lowercase.apply("Rust".into()).as_str(), Some("rust"));
 //! ```
 
+use hitbox::KeyValue;
 use sha2::{Digest, Sha256};
 
 /// Transforms extracted values before they become cache key parts.
@@ -42,8 +43,8 @@ pub enum Transform {
     /// Truncate to the given number of characters.
     ///
     /// The length counts characters, not bytes, so a value with multi-byte
-    /// characters is cut between them. A value that is already short enough
-    /// stays as it is.
+    /// characters is cut between them; a value that is not UTF-8 counts bytes.
+    /// A value that is already short enough stays as it is.
     ///
     /// Useful after hashing to shorten cache keys when full collision
     /// resistance is not needed. For example, `Hash` + `Truncate(16)`
@@ -52,31 +53,38 @@ pub enum Transform {
 }
 
 impl Transform {
-    /// Applies this transform to a value.
+    /// Applies this transform to a key value.
+    ///
+    /// A UTF-8 value is treated as text. A value that is not UTF-8 is treated as
+    /// bytes: the case transforms change ASCII letters only, and `Truncate`
+    /// counts bytes. `Hash` hashes the bytes either way.
     ///
     /// # Examples
     ///
     /// ```
     /// use hitbox_http::extractors::transform::Transform;
     ///
-    /// assert_eq!(Transform::Uppercase.apply("get".to_owned()), "GET");
-    /// assert_eq!(Transform::Truncate(2).apply("héllo".to_owned()), "hé");
-    /// assert_eq!(Transform::Hash.apply("secret".to_owned()).len(), 64);
+    /// assert_eq!(Transform::Uppercase.apply("get".into()).as_str(), Some("GET"));
+    /// assert_eq!(Transform::Truncate(2).apply("héllo".into()).as_str(), Some("hé"));
+    /// assert_eq!(Transform::Hash.apply("secret".into()).len(), 64);
     /// ```
-    pub fn apply(&self, value: String) -> String {
-        match self {
-            Transform::Hash => hash_bytes(value.as_bytes()),
-            Transform::Lowercase => value.to_lowercase(),
-            Transform::Uppercase => value.to_uppercase(),
-            Transform::Truncate(len) => {
-                let mut value = value;
-                // The length counts characters: `String::truncate` takes a byte index and
-                // panics when it falls inside a multi-byte character.
-                if let Some((index, _)) = value.char_indices().nth(*len) {
-                    value.truncate(index);
-                }
-                value
+    pub fn apply(&self, value: KeyValue) -> KeyValue {
+        match (self, value.as_str()) {
+            (Transform::Hash, _) => KeyValue::from(hash_bytes(value.as_bytes())),
+            (Transform::Lowercase, Some(text)) => KeyValue::from(text.to_lowercase()),
+            (Transform::Lowercase, None) => KeyValue::from(value.as_bytes().to_ascii_lowercase()),
+            (Transform::Uppercase, Some(text)) => KeyValue::from(text.to_uppercase()),
+            (Transform::Uppercase, None) => KeyValue::from(value.as_bytes().to_ascii_uppercase()),
+            // The length counts characters: a byte index could fall inside a
+            // multi-byte character
+            (Transform::Truncate(len), Some(text)) => match text.char_indices().nth(*len) {
+                Some((index, _)) => KeyValue::from(&text[..index]),
+                None => value,
+            },
+            (Transform::Truncate(len), None) if value.len() > *len => {
+                KeyValue::from(&value.as_bytes()[..*len])
             }
+            (Transform::Truncate(_), None) => value,
         }
     }
 }
@@ -90,7 +98,7 @@ pub(crate) fn hash_bytes(value: &[u8]) -> String {
 }
 
 /// Applies each transform of `chain` in order.
-pub(crate) fn apply_transform_chain(value: String, chain: &[Transform]) -> String {
+pub(crate) fn apply_transform_chain(value: KeyValue, chain: &[Transform]) -> KeyValue {
     chain
         .iter()
         .fold(value, |value, transform| transform.apply(value))
@@ -101,7 +109,12 @@ mod tests {
     use super::*;
 
     fn truncate(value: &str, len: usize) -> String {
-        Transform::Truncate(len).apply(value.to_owned())
+        let truncated = Transform::Truncate(len).apply(value.into());
+        truncated.as_str().unwrap().to_owned()
+    }
+
+    fn text(value: KeyValue) -> String {
+        value.as_str().unwrap().to_owned()
     }
 
     #[test]
@@ -133,33 +146,54 @@ mod tests {
     }
 
     #[test]
-    fn truncate_after_hash_shortens_the_digest() {
-        let digest = apply_transform_chain(
-            "secret".to_owned(),
-            &[Transform::Hash, Transform::Truncate(16)],
+    fn transforms_treat_a_value_that_is_not_utf8_as_bytes() {
+        let bytes = KeyValue::from(&b"AbC\xff\xfe"[..]);
+        assert_eq!(
+            Transform::Lowercase.apply(bytes.clone()).as_bytes(),
+            b"abc\xff\xfe"
         );
-        assert_eq!(digest.len(), 16);
-        assert!(
-            Transform::Hash
-                .apply("secret".to_owned())
-                .starts_with(&digest)
+        assert_eq!(
+            Transform::Uppercase.apply(bytes.clone()).as_bytes(),
+            b"ABC\xff\xfe"
+        );
+        assert_eq!(
+            Transform::Truncate(4).apply(bytes.clone()).as_bytes(),
+            b"AbC\xff"
+        );
+        assert_eq!(Transform::Truncate(9).apply(bytes.clone()), bytes);
+        // The hash covers the bytes: values that differ in a byte differ
+        assert_ne!(
+            Transform::Hash.apply(KeyValue::from(&b"\xff"[..])),
+            Transform::Hash.apply(KeyValue::from(&b"\xfe"[..]))
         );
     }
 
     #[test]
+    fn truncate_after_hash_shortens_the_digest() {
+        let digest = text(apply_transform_chain(
+            "secret".into(),
+            &[Transform::Hash, Transform::Truncate(16)],
+        ));
+        assert_eq!(digest.len(), 16);
+        assert!(text(Transform::Hash.apply("secret".into())).starts_with(&digest));
+    }
+
+    #[test]
     fn chain_applies_the_transforms_in_order() {
-        let value = "MiXeD".to_owned();
         assert_eq!(
-            apply_transform_chain(
-                value.clone(),
+            text(apply_transform_chain(
+                "MiXeD".into(),
                 &[Transform::Lowercase, Transform::Truncate(3)]
-            ),
+            )),
             "mix"
         );
-        assert_eq!(apply_transform_chain(value.clone(), &[]), value);
+        assert_eq!(text(apply_transform_chain("MiXeD".into(), &[])), "MiXeD");
         // The hash of the lowercase text, not the lowercase of the hash
         assert_eq!(
-            apply_transform_chain(value.clone(), &[Transform::Lowercase, Transform::Hash]),
+            text(apply_transform_chain(
+                "MiXeD".into(),
+                &[Transform::Lowercase, Transform::Hash]
+            )),
             hash_bytes(b"mixed")
         );
     }

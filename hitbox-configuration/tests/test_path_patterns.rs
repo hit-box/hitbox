@@ -56,7 +56,7 @@ async fn key(endpoint: &Endpoint<Body, Body>, uri: &str) -> Vec<(String, Option<
         .unwrap()
         .into_cache_key();
     key.parts()
-        .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))
+        .map(|part| (part.key().to_owned(), part.value_str().map(str::to_owned)))
         .collect()
 }
 

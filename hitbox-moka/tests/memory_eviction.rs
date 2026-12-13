@@ -80,7 +80,7 @@ async fn test_max_bytes_eviction_precise() {
 #[tokio::test]
 async fn test_max_bytes_large_vs_small_entries() {
     let small_value = make_value(50);
-    let large_value = make_value(200);
+    let large_value = make_value(400);
 
     let small_key = make_key(1);
     let large_key = make_key(2);
@@ -89,7 +89,9 @@ async fn test_max_bytes_large_vs_small_entries() {
     let large_entry_size = entry_size(&large_key, &large_value);
 
     // Capacity for 1 large entry plus a small buffer
-    // This means 2 small entries fit, but adding a large entry triggers eviction
+    // This means 2 small entries fit, but adding a large entry triggers eviction.
+    // Two small entries fit while key and value overhead stay under
+    // 2 * 400 - 3 * 50 = 650 bytes per entry
     let capacity = large_entry_size + small_entry_size / 2;
 
     let backend = MokaBackend::builder().max_bytes(capacity as u64).build();
@@ -104,7 +106,7 @@ async fn test_max_bytes_large_vs_small_entries() {
     assert!(backend.read(&make_key(2)).await.unwrap().is_some());
 
     // Insert 1 large entry - should evict at least one small entry
-    backend.write(&make_key(3), make_value(200)).await.unwrap();
+    backend.write(&make_key(3), make_value(400)).await.unwrap();
 
     backend.cache().run_pending_tasks().await;
 

@@ -1,5 +1,5 @@
 use hitbox_http::extractors;
-use regex::Regex;
+use regex::bytes::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::transform::{Transform, into_http_transforms};

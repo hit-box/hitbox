@@ -1,5 +1,7 @@
 //! Tests for cache key serialization formats.
 
+mod properties;
+
 use hitbox_backend::CacheKeyFormat;
 use hitbox_core::{CacheKey, KeyPart};
 
@@ -42,11 +44,11 @@ fn test_bitcode_roundtrip_multiple_parts() {
     let parts: Vec<_> = decoded.parts().collect();
     assert_eq!(parts.len(), 3);
     assert_eq!(parts[0].key(), "method");
-    assert_eq!(parts[0].value(), Some("GET"));
+    assert_eq!(parts[0].value_str(), Some("GET"));
     assert_eq!(parts[1].key(), "path");
-    assert_eq!(parts[1].value(), Some("/users"));
+    assert_eq!(parts[1].value_str(), Some("/users"));
     assert_eq!(parts[2].key(), "flag");
-    assert_eq!(parts[2].value(), None);
+    assert_eq!(parts[2].value_str(), None);
 }
 
 #[test]

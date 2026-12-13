@@ -44,7 +44,7 @@ pub use error::CacheError;
 pub use hitbox_core::{
     And, BackendLabel, CacheKey, CachePolicy, CacheState, CacheValue, Cacheable,
     CacheablePolicyData, CacheableRequest, CacheableResponse, DisabledOffload, EntityPolicyConfig,
-    Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts, Neutral,
+    Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts, KeyValue, Neutral,
     NonCacheableReason, NonCacheableRequest, Not, Offload, OffloadKey, Or, Predicate, PredicateExt,
     Raw, RequestCachePolicy, ResponseCachePolicy, Upstream,
 };

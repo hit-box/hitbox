@@ -20,6 +20,7 @@ bitcode = { workspace = true, features = ["derive"] }
 bytes = { workspace = true }
 smol_str = { workspace = true }
 smallbox = { workspace = true }
+smallvec = { workspace = true }
 pin-project = { workspace = true }
 
 # Optional rkyv support

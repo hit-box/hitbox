@@ -201,6 +201,14 @@ pub struct FixedKeyExtractor {
     pub reject: bool,
 }
 
+/// Namespace of the keys in FSM scenarios, for plain and selective futures.
+pub const FSM_NAMESPACE: &str = "fsm";
+
+/// The key that [`FixedKeyExtractor`] gives every request, in [`FSM_NAMESPACE`].
+pub fn fixed_cache_key() -> CacheKey {
+    CacheKey::from_str("fixed_key", "value").scoped(FSM_NAMESPACE, 0)
+}
+
 #[async_trait::async_trait]
 impl Extractor for FixedKeyExtractor {
     type Subject = SimpleRequest;
@@ -551,7 +559,8 @@ impl FsmWorld {
                                     policy,
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
-                                );
+                                )
+                                .with_key_scope(FSM_NAMESPACE, 0);
 
                                 cache_future.await
                             } else {
@@ -570,7 +579,8 @@ impl FsmWorld {
                                     policy,
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
-                                );
+                                )
+                                .with_key_scope(FSM_NAMESPACE, 0);
 
                                 cache_future.await
                             }
@@ -631,6 +641,9 @@ impl FsmWorld {
                             reject: cfg.response_tags_rejected,
                         })
                         .policy(policy)
+                        // Every config shares the namespace, so the scenarios
+                        // read and write one fixed key whichever config matches
+                        .namespace(FSM_NAMESPACE)
                         .build()
                 })
                 .collect(),
@@ -696,7 +709,7 @@ impl FsmWorld {
 
     async fn prepopulate_cache(&self, backend: &Arc<MokaBackend>) {
         let mut ctx = CacheContext::default().boxed();
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
 
         match &self.cache_state {
             CacheState::Empty => {}
@@ -735,7 +748,7 @@ impl FsmWorld {
 
     /// Pre-populate L1 and L2 caches based on composition configuration.
     async fn prepopulate_composition_cache(&self) {
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
 
         // Populate L1 based on l1_state
         self.populate_backend(&self.l1_backend, &cache_key, &self.composition.l1_state)
@@ -785,7 +798,7 @@ impl FsmWorld {
     }
 
     pub async fn cache_contains_value(&self, expected: u32) -> bool {
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
         let mut ctx = CacheContext::default().boxed();
         let result = self
             .backend
@@ -800,7 +813,7 @@ impl FsmWorld {
     }
 
     pub async fn cache_is_empty(&self) -> bool {
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
         let mut ctx = CacheContext::default().boxed();
         self.backend
             .get::<SimpleResponse>(&cache_key, &mut ctx)
@@ -816,7 +829,7 @@ impl FsmWorld {
 
     /// Check if L1 contains a specific value.
     pub async fn l1_contains_value(&self, expected: u32) -> bool {
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
         let mut ctx = CacheContext::default().boxed();
         if let Ok(Some(cached)) = self
             .l1_backend
@@ -831,7 +844,7 @@ impl FsmWorld {
 
     /// Check if L1 cache is empty.
     pub async fn l1_is_empty(&self) -> bool {
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
         let mut ctx = CacheContext::default().boxed();
         self.l1_backend
             .get::<SimpleResponse>(&cache_key, &mut ctx)
@@ -843,7 +856,7 @@ impl FsmWorld {
 
     /// Check if L2 contains a specific value.
     pub async fn l2_contains_value(&self, expected: u32) -> bool {
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
         let mut ctx = CacheContext::default().boxed();
         if let Ok(Some(cached)) = self
             .l2_backend
@@ -858,7 +871,7 @@ impl FsmWorld {
 
     /// Check if L2 cache is empty.
     pub async fn l2_is_empty(&self) -> bool {
-        let cache_key = CacheKey::from_str("fixed_key", "value");
+        let cache_key = fixed_cache_key();
         let mut ctx = CacheContext::default().boxed();
         self.l2_backend
             .get::<SimpleResponse>(&cache_key, &mut ctx)

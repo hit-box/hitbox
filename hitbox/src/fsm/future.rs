@@ -14,7 +14,10 @@ use std::{
 use crate::{CacheContext, CacheStatus, CacheableResponse, ResponseSource};
 use futures::ready;
 use hitbox_core::tag::{NeutralTagExtractor, TagExtractor};
-use hitbox_core::{Cacheable, DisabledOffload, Offload, OffloadKey, Upstream};
+use hitbox_core::{
+    CachePolicy, Cacheable, CacheablePolicyData, DisabledOffload, Offload, OffloadKey, SmolStr,
+    Upstream,
+};
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, span, trace, warn};
 
@@ -77,6 +80,9 @@ pub struct CacheFuture<
     start_time: Instant,
     /// Parent span for the entire cache operation (DEBUG level).
     span: Span,
+    /// Namespace and version of the cache keys this future builds.
+    key_namespace: SmolStr,
+    key_version: u32,
     /// Phantom lifetime marker for offload spawning.
     _lifetime: std::marker::PhantomData<&'offload ()>,
 }
@@ -159,6 +165,18 @@ where
     ReqTE: TagExtractor<Subject = Req> + Send + Sync,
     ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync,
 {
+    /// Scopes the cache keys of this future to a namespace and a version, the
+    /// values of [`CacheConfig::namespace`](hitbox_core::CacheConfig::namespace)
+    /// and [`CacheConfig::version`](hitbox_core::CacheConfig::version).
+    ///
+    /// Without it, keys have an empty namespace and version 0. Futures whose
+    /// configs share a backend need different namespaces.
+    pub fn with_key_scope(mut self, namespace: impl Into<SmolStr>, version: u32) -> Self {
+        self.key_namespace = namespace.into();
+        self.key_version = version;
+        self
+    }
+
     /// Creates a new cache future with explicit request and response tag extractors.
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_tags(
@@ -196,6 +214,8 @@ where
             concurrency_manager,
             start_time: Instant::now(),
             span: parent_span,
+            key_namespace: SmolStr::default(),
+            key_version: 0,
             _lifetime: std::marker::PhantomData,
         }
     }
@@ -283,6 +303,8 @@ where
             concurrency_manager: NoopConcurrencyManager,
             start_time: Instant::now(),
             span: parent_span,
+            key_namespace: SmolStr::default(),
+            key_version: 0,
             _lifetime: std::marker::PhantomData,
         }
     }
@@ -360,6 +382,8 @@ where
             concurrency_manager,
             start_time: Instant::now(),
             span: parent_span,
+            key_namespace: SmolStr::default(),
+            key_version: 0,
             _lifetime: std::marker::PhantomData,
         }
     }
@@ -404,6 +428,16 @@ where
                     trace!(parent: &state_ref.span, "FSM state: CheckRequestCachePolicy");
                     let (policy, request_tags) = ready!(cache_policy_future.poll(cx));
                     let check_state = state.take().expect(POLL_AFTER_READY_ERROR);
+                    // The key carries the namespace and version of this config
+                    let policy = match policy {
+                        CachePolicy::Cacheable(data) => {
+                            let key = data
+                                .key
+                                .scoped(this.key_namespace.clone(), *this.key_version);
+                            CachePolicy::Cacheable(CacheablePolicyData::new(key, data.request))
+                        }
+                        non_cacheable => non_cacheable,
+                    };
 
                     let tag_invalidation_enabled = this.policy.tag_invalidation_enabled();
                     check_state

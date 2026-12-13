@@ -15,6 +15,8 @@ use jaq_core::{Compiler, Ctx, DataT, RunPtr, ValXs, Vars, data};
 use jaq_json::{Num, Rc, Val, read};
 use serde_json::{Number, Value};
 
+use hitbox::KeyValue;
+
 use crate::extractors::transform::hash_bytes;
 
 /// Data the filters run on: plain values, no extra context.
@@ -116,11 +118,8 @@ impl JqExpression {
     }
 
     /// Every value the filter outputs for `input`, skipping errors.
-    pub(crate) fn outputs(&self, input: Val) -> Vec<Value> {
-        self.run(input)
-            .filter_map(Result::ok)
-            .map(|value| val_to_json(&value))
-            .collect()
+    pub(crate) fn outputs(&self, input: Val) -> Vec<Val> {
+        self.run(input).filter_map(Result::ok).collect()
     }
 
     /// Runs the filter on `input`, yielding each output value or error.
@@ -207,26 +206,125 @@ fn load_reason(errors: &LoadErrors<&str, ()>) -> String {
 /// function pointers type-check for any data whose values are [`Val`].
 fn hitbox_funs<D: for<'a> DataT<V<'a> = Val>>() -> impl Iterator<Item = Fun<D>> {
     // hash: hex SHA-256 of the input's string form
-    let hash: RunPtr<D> = |cv| bome(Ok(Val::utf8_str(hash_bytes(hash_input(&cv.1).as_bytes()))));
+    let hash: RunPtr<D> = |cv| bome(Ok(Val::utf8_str(hash_bytes(&hash_input(&cv.1)))));
     std::iter::once(native::run::<D>(("hash", v(0), hash)))
 }
 
-/// The string form `hash` digests.
+/// The bytes `hash` digests.
 ///
 /// Matches jaq-json 1, which hitbox used before: strings as is, numbers read
 /// from JSON in `serde_json`'s rendering, computed floats via `Display`, and
-/// arrays and objects as compact JSON.
-fn hash_input(val: &Val) -> String {
+/// arrays and objects as compact JSON. Strings keep their bytes, so two strings
+/// that are not UTF-8 and differ get different hashes.
+fn hash_input(val: &Val) -> Vec<u8> {
     match val {
-        Val::TStr(s) | Val::BStr(s) => String::from_utf8_lossy(s).into_owned(),
-        Val::Num(Num::Int(n)) => n.to_string(),
-        Val::Num(Num::Float(f)) => f.to_string(),
-        Val::Bool(b) => b.to_string(),
-        Val::Null => "null".to_owned(),
+        Val::TStr(s) | Val::BStr(s) => s.to_vec(),
+        Val::Num(Num::Int(n)) => n.to_string().into_bytes(),
+        Val::Num(Num::Float(f)) => f.to_string().into_bytes(),
+        Val::Bool(b) => b.to_string().into_bytes(),
+        Val::Null => b"null".to_vec(),
         Val::Num(Num::Dec(_) | Num::BigInt(_)) | Val::Arr(_) | Val::Obj(_) => {
-            val_to_json(val).to_string()
+            let mut out = Vec::new();
+            write_json(val, &mut out);
+            out
         }
     }
+}
+
+/// The key value of a jq output: a string as its bytes, other values as compact
+/// JSON (see [`write_json`]); `null` has no value.
+pub(crate) fn key_value(val: &Val) -> Option<KeyValue> {
+    match val {
+        Val::Null => None,
+        Val::TStr(s) | Val::BStr(s) => Some(KeyValue::from(&s[..])),
+        other => {
+            let mut out = Vec::new();
+            write_json(other, &mut out);
+            Some(KeyValue::from(out))
+        }
+    }
+}
+
+/// The key part name of an object field: the key as text, or `None` for a key
+/// that is not UTF-8, because names are text.
+pub(crate) fn key_name(key: &Val) -> Option<String> {
+    match key {
+        Val::TStr(s) | Val::BStr(s) => String::from_utf8(s.to_vec()).ok(),
+        other => {
+            let mut out = Vec::new();
+            write_json(other, &mut out);
+            String::from_utf8(out).ok()
+        }
+    }
+}
+
+/// Writes `val` as compact JSON, byte for byte as `serde_json` renders
+/// [`val_to_json`] for valid UTF-8, but keeps the bytes of strings that are not
+/// UTF-8 instead of replacing them, so different values give different keys.
+fn write_json(val: &Val, out: &mut Vec<u8>) {
+    match val {
+        Val::Null => out.extend_from_slice(b"null"),
+        Val::Bool(true) => out.extend_from_slice(b"true"),
+        Val::Bool(false) => out.extend_from_slice(b"false"),
+        Val::Num(num) => out.extend_from_slice(num_to_json(num).to_string().as_bytes()),
+        Val::TStr(s) | Val::BStr(s) => write_json_string(s, out),
+        Val::Arr(items) => {
+            out.push(b'[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_json(item, out);
+            }
+            out.push(b']');
+        }
+        Val::Obj(map) => {
+            out.push(b'{');
+            for (i, (key, value)) in map.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                match key {
+                    Val::TStr(s) | Val::BStr(s) => write_json_string(s, out),
+                    // A key that is not a string becomes the text of its JSON, as
+                    // `val_to_json` makes it
+                    other => {
+                        let mut text = Vec::new();
+                        write_json(other, &mut text);
+                        write_json_string(&text, out);
+                    }
+                }
+                out.push(b':');
+                write_json(value, out);
+            }
+            out.push(b'}');
+        }
+    }
+}
+
+/// Writes a JSON string with the escapes `serde_json` uses: `"`, `\` and
+/// control characters. Every other byte is written as it is.
+fn write_json_string(bytes: &[u8], out: &mut Vec<u8>) {
+    out.push(b'"');
+    for &byte in bytes {
+        match byte {
+            b'"' => out.extend_from_slice(b"\\\""),
+            b'\\' => out.extend_from_slice(b"\\\\"),
+            b'\n' => out.extend_from_slice(b"\\n"),
+            b'\r' => out.extend_from_slice(b"\\r"),
+            b'\t' => out.extend_from_slice(b"\\t"),
+            0x08 => out.extend_from_slice(b"\\b"),
+            0x0C => out.extend_from_slice(b"\\f"),
+            0x00..=0x1F => {
+                const HEX: &[u8; 16] = b"0123456789abcdef";
+                out.extend_from_slice(b"\\u00");
+                out.push(HEX[usize::from(byte >> 4)]);
+                out.push(HEX[usize::from(byte & 0xF)]);
+            }
+            _ => out.push(byte),
+        }
+    }
+    out.push(b'"');
 }
 
 /// A subject's body parsed for jq, kept in its [`Extensions`].
@@ -421,7 +519,7 @@ mod tests {
             JqExpression::compile(".user.id").unwrap(),
         ));
         let (_, key) = extractor.get(subject).await.unwrap().into_cache_key();
-        let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value())).collect();
+        let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value_str())).collect();
         assert_eq!(parts, [("body", Some("7"))]);
     }
 
@@ -465,7 +563,11 @@ mod tests {
             let expected: Value = serde_json::from_str(literal).unwrap();
             let val = parse(literal);
             assert_eq!(val_to_json(&val), expected, "{literal}");
-            assert_eq!(hash_input(&val), expected.to_string(), "{literal}");
+            assert_eq!(
+                hash_input(&val),
+                expected.to_string().into_bytes(),
+                "{literal}"
+            );
         }
     }
 }

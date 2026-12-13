@@ -92,12 +92,12 @@ async fn cache_is_empty(world: &mut FsmWorld) -> Result<(), Error> {
 #[then(expr = "cache should contain value {int}")]
 async fn cache_contains(world: &mut FsmWorld, expected: u32) -> Result<(), Error> {
     use crate::fsm::world::SimpleResponse;
-    use hitbox_core::{CacheContext, CacheKey};
+    use hitbox_core::CacheContext;
 
     // Sync moka's pending tasks to ensure all writes are visible
     world.backend.cache().run_pending_tasks().await;
 
-    let cache_key = CacheKey::from_str("fixed_key", "value");
+    let cache_key = crate::fsm::world::fixed_cache_key();
     let mut ctx = CacheContext::default().boxed();
 
     let result = world

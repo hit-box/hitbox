@@ -38,6 +38,23 @@ pub trait CacheConfig<Req, Res> {
     fn response_tag_extractors(&self) -> Self::ResponseTagExtractor;
     /// Returns TTL and behavior policy for cached entries.
     fn policy(&self) -> Arc<PolicyConfig>;
+
+    /// Returns the namespace of this config's cache keys, stored as the key
+    /// prefix.
+    ///
+    /// Configs that share a backend need different namespaces, or two of them
+    /// can build the same key for different requests. Empty by default; with
+    /// several configs, the selective state machine then uses the config's
+    /// position.
+    fn namespace(&self) -> &str {
+        ""
+    }
+
+    /// Returns the version of this config's cache keys. Raising it makes every
+    /// entry this config stored before miss. `0` by default.
+    fn version(&self) -> u32 {
+        0
+    }
 }
 
 /// Trait for providing one or more cache configurations.
@@ -85,5 +102,13 @@ where
 
     fn policy(&self) -> Arc<PolicyConfig> {
         self.as_ref().policy()
+    }
+
+    fn namespace(&self) -> &str {
+        self.as_ref().namespace()
+    }
+
+    fn version(&self) -> u32 {
+        self.as_ref().version()
     }
 }
