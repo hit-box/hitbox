@@ -15,7 +15,7 @@ use jaq_core::{Compiler, Ctx, DataT, RunPtr, ValXs, Vars, data};
 use jaq_json::{Num, Rc, Val, read};
 use serde_json::{Number, Value};
 
-use crate::extractors::transform::apply_hash;
+use crate::extractors::transform::hash_bytes;
 
 /// Data the filters run on: plain values, no extra context.
 type JqData = data::JustLut<Val>;
@@ -42,7 +42,8 @@ type JqData = data::JustLut<Val>;
 ///
 /// # Errors
 ///
-/// [`compile`](Self::compile) returns `Err` if the jq expression is invalid.
+/// [`compile`](Self::compile) returns [`JqExpressionError`] if the jq
+/// expression does not parse or compile.
 #[derive(Clone)]
 pub struct JqExpression {
     expression: Arc<str>,
@@ -58,8 +59,13 @@ impl JqExpression {
     ///
     /// # Errors
     ///
-    /// Returns `Err` if the expression cannot be parsed or compiled.
-    pub fn compile(expression: &str) -> Result<Self, String> {
+    /// Returns [`JqExpressionError`] if the expression does not parse or
+    /// compile, for example when it calls a function that does not exist.
+    pub fn compile(expression: &str) -> Result<Self, JqExpressionError> {
+        let rejected = |reason: String| JqExpressionError {
+            expression: expression.to_owned(),
+            reason,
+        };
         let program = File {
             code: expression,
             path: (),
@@ -71,7 +77,7 @@ impl JqExpression {
         let arena = Arena::default();
         let modules = loader
             .load(&arena, program)
-            .map_err(|e| format!("Failed to load jq program: {e:?}"))?;
+            .map_err(|e| rejected(format!("it does not parse: {e:?}")))?;
         let funs = jaq_core::funs()
             .chain(jaq_std::funs())
             .chain(jaq_json::funs())
@@ -79,7 +85,7 @@ impl JqExpression {
         let filter = Compiler::default()
             .with_funs(funs)
             .compile(modules)
-            .map_err(|e| format!("Failed to compile jq program: {e:?}"))?;
+            .map_err(|e| rejected(format!("it does not compile: {e:?}")))?;
         Ok(Self {
             expression: expression.into(),
             filter: Arc::new(filter),
@@ -132,13 +138,53 @@ impl Debug for JqExpression {
     }
 }
 
+/// A jq expression that does not parse or compile.
+///
+/// [`JqExpression::compile`] returns it, so an expression read from a
+/// configuration file can be rejected with a message that names it.
+///
+/// # Examples
+///
+/// ```
+/// use hitbox_http::jq::JqExpression;
+///
+/// let error = JqExpression::compile(".user |").unwrap_err();
+///
+/// assert_eq!(error.expression(), ".user |");
+/// assert!(error.to_string().starts_with("invalid jq expression `.user |`: "));
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct JqExpressionError {
+    expression: String,
+    reason: String,
+}
+
+impl JqExpressionError {
+    /// Returns the expression that was rejected.
+    pub fn expression(&self) -> &str {
+        &self.expression
+    }
+}
+
+impl fmt::Display for JqExpressionError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "invalid jq expression `{}`: {}",
+            self.expression, self.reason
+        )
+    }
+}
+
+impl std::error::Error for JqExpressionError {}
+
 /// Functions hitbox adds to the jq standard library.
 ///
 /// Generic over the data type, like jaq's own function tables, so the
 /// function pointers type-check for any data whose values are [`Val`].
 fn hitbox_funs<D: for<'a> DataT<V<'a> = Val>>() -> impl Iterator<Item = Fun<D>> {
     // hash: hex SHA-256 of the input's string form
-    let hash: RunPtr<D> = |cv| bome(Ok(Val::utf8_str(apply_hash(&hash_input(&cv.1)))));
+    let hash: RunPtr<D> = |cv| bome(Ok(Val::utf8_str(hash_bytes(hash_input(&cv.1).as_bytes()))));
     std::iter::once(native::run::<D>(("hash", v(0), hash)))
 }
 
@@ -274,6 +320,28 @@ mod tests {
 
     fn parse(json: &str) -> Val {
         read::parse_single(json.as_bytes()).unwrap()
+    }
+
+    #[test]
+    fn expression_that_does_not_parse_is_an_error() {
+        let error = JqExpression::compile(".user |").unwrap_err();
+        assert_eq!(error.expression(), ".user |");
+        let message = error.to_string();
+        assert!(
+            message.starts_with("invalid jq expression `.user |`: it does not parse: "),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn expression_with_an_unknown_function_is_an_error() {
+        let error = JqExpression::compile("nope(.user)").unwrap_err();
+        assert_eq!(error.expression(), "nope(.user)");
+        let message = error.to_string();
+        assert!(
+            message.starts_with("invalid jq expression `nope(.user)`: it does not compile: "),
+            "{message}"
+        );
     }
 
     #[test]

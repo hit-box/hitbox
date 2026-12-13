@@ -110,8 +110,7 @@ impl BodyOperationConfig {
                 };
 
                 // Compile the jq expression
-                let expression = JqExpression::compile(&expression_str)
-                    .map_err(ConfigError::InvalidPredicate)?;
+                let expression = JqExpression::compile(&expression_str)?;
 
                 Ok(BodyOperation::Jq {
                     filter: expression,

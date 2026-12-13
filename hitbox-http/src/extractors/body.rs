@@ -27,8 +27,8 @@ use tracing::warn;
 pub use super::transform::Transform;
 use super::transform::{apply_transform_chain, hash_bytes};
 use crate::CacheableHttpRequest;
-pub use crate::jq::JqExpression;
 use crate::jq::ParsedBody;
+pub use crate::jq::{JqExpression, JqExpressionError};
 
 /// Body extraction mode for generating cache key parts.
 ///
@@ -327,8 +327,8 @@ impl BodyConfig<NoMode> {
     ///
     /// # Errors
     ///
-    /// Returns `Err` if the jq expression is invalid.
-    pub fn jq(self, expression: &str) -> Result<BodyConfig<JqMode>, String> {
+    /// Returns [`JqExpressionError`] if the jq expression does not parse or compile.
+    pub fn jq(self, expression: &str) -> Result<BodyConfig<JqMode>, JqExpressionError> {
         Ok(BodyConfig {
             key: self.key,
             transforms: self.transforms,

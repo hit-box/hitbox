@@ -16,6 +16,9 @@
 //!
 //! // Hash and truncate to 16 hex characters
 //! let transforms = vec![Transform::Hash, Transform::Truncate(16)];
+//!
+//! // Apply one transform to a value
+//! assert_eq!(Transform::Lowercase.apply("Rust".to_owned()), "rust");
 //! ```
 
 use sha2::{Digest, Sha256};
@@ -48,9 +51,34 @@ pub enum Transform {
     Truncate(usize),
 }
 
-/// Apply SHA256 hash to value (full 64 hex characters).
-pub fn apply_hash(value: &str) -> String {
-    hash_bytes(value.as_bytes())
+impl Transform {
+    /// Applies this transform to a value.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use hitbox_http::extractors::transform::Transform;
+    ///
+    /// assert_eq!(Transform::Uppercase.apply("get".to_owned()), "GET");
+    /// assert_eq!(Transform::Truncate(2).apply("héllo".to_owned()), "hé");
+    /// assert_eq!(Transform::Hash.apply("secret".to_owned()).len(), 64);
+    /// ```
+    pub fn apply(&self, value: String) -> String {
+        match self {
+            Transform::Hash => hash_bytes(value.as_bytes()),
+            Transform::Lowercase => value.to_lowercase(),
+            Transform::Uppercase => value.to_uppercase(),
+            Transform::Truncate(len) => {
+                let mut value = value;
+                // The length counts characters: `String::truncate` takes a byte index and
+                // panics when it falls inside a multi-byte character.
+                if let Some((index, _)) = value.char_indices().nth(*len) {
+                    value.truncate(index);
+                }
+                value
+            }
+        }
+    }
 }
 
 /// SHA256 of raw bytes as 64 hex characters.
@@ -61,30 +89,11 @@ pub(crate) fn hash_bytes(value: &[u8]) -> String {
     hex::encode(result)
 }
 
-/// Apply a single transform to a value.
-pub fn apply_single_transform(value: String, transform: &Transform) -> String {
-    match transform {
-        Transform::Hash => apply_hash(&value),
-        Transform::Lowercase => value.to_lowercase(),
-        Transform::Uppercase => value.to_uppercase(),
-        Transform::Truncate(len) => {
-            let mut s = value;
-            // The length counts characters: `String::truncate` takes a byte index and
-            // panics when it falls inside a multi-byte character.
-            if let Some((index, _)) = s.char_indices().nth(*len) {
-                s.truncate(index);
-            }
-            s
-        }
-    }
-}
-
-/// Apply a chain of transforms to a value.
-pub fn apply_transform_chain(mut value: String, chain: &[Transform]) -> String {
-    for transform in chain {
-        value = apply_single_transform(value, transform);
-    }
-    value
+/// Applies each transform of `chain` in order.
+pub(crate) fn apply_transform_chain(value: String, chain: &[Transform]) -> String {
+    chain
+        .iter()
+        .fold(value, |value, transform| transform.apply(value))
 }
 
 #[cfg(test)]
@@ -92,7 +101,7 @@ mod tests {
     use super::*;
 
     fn truncate(value: &str, len: usize) -> String {
-        apply_single_transform(value.to_owned(), &Transform::Truncate(len))
+        Transform::Truncate(len).apply(value.to_owned())
     }
 
     #[test]
@@ -130,6 +139,28 @@ mod tests {
             &[Transform::Hash, Transform::Truncate(16)],
         );
         assert_eq!(digest.len(), 16);
-        assert!(apply_hash("secret").starts_with(&digest));
+        assert!(
+            Transform::Hash
+                .apply("secret".to_owned())
+                .starts_with(&digest)
+        );
+    }
+
+    #[test]
+    fn chain_applies_the_transforms_in_order() {
+        let value = "MiXeD".to_owned();
+        assert_eq!(
+            apply_transform_chain(
+                value.clone(),
+                &[Transform::Lowercase, Transform::Truncate(3)]
+            ),
+            "mix"
+        );
+        assert_eq!(apply_transform_chain(value.clone(), &[]), value);
+        // The hash of the lowercase text, not the lowercase of the hash
+        assert_eq!(
+            apply_transform_chain(value.clone(), &[Transform::Lowercase, Transform::Hash]),
+            hash_bytes(b"mixed")
+        );
     }
 }

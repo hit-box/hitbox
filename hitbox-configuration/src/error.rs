@@ -42,13 +42,14 @@ pub enum ConfigError {
     #[error(transparent)]
     InvalidPathPattern(#[from] hitbox_http::path::PathPatternError),
 
+    /// A jq expression of a body predicate or extractor that does not parse or compile; the
+    /// message names the expression.
+    #[error(transparent)]
+    InvalidJq(#[from] hitbox_http::jq::JqExpressionError),
+
     /// A regex of a `Path` extractor that has no named capture group
     #[error(transparent)]
     InvalidPathRegex(#[from] hitbox_http::extractors::PathRegexError),
-
-    /// Invalid predicate configuration
-    #[error("Invalid predicate: {0}")]
-    InvalidPredicate(String),
 
     /// Backend not available (feature not enabled)
     #[error("Backend '{0}' is not available. Enable the corresponding feature flag.")]
