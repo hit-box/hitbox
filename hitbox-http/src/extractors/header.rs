@@ -21,11 +21,12 @@
 //! ```
 
 use std::borrow::Cow;
+use std::str;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, ExtractorRejected, KeyPart, KeyParts};
+use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
 use http::HeaderValue;
-use regex::Regex;
+use regex::bytes::Regex;
 
 pub use super::transform::Transform;
 use super::transform::apply_transform_chain;
@@ -62,7 +63,15 @@ impl NameSelector {
 pub enum ValueExtractor {
     /// Use the full header value.
     Full,
-    /// Extract using regex (returns first capture group, or full match if no groups).
+    /// Extract using a regex (returns first capture group, or full match if no groups).
+    ///
+    /// The regex matches the bytes of the value, as the header predicate does, so
+    /// a value with bytes outside ASCII can match. A Unicode class such as `.` or
+    /// `\w` matches UTF-8 characters only; `(?-u:.)` matches any byte. The capture
+    /// becomes key text with one character per byte, like a full value.
+    ///
+    /// A value that the regex does not match rejects the key: a placeholder would
+    /// give every such value one key.
     Regex(Regex),
 }
 
@@ -137,12 +146,17 @@ impl HeaderConfig {
     ///
     /// - [`Exact`](NameSelector::Exact): emits one part per value of the named
     ///   header, in the order of the request. An absent header emits one part
-    ///   whose value is `None`; so does a value that the value extractor does
-    ///   not match.
+    ///   whose value is `None`.
     /// - [`Starts`](NameSelector::Starts): emits one part per value of each
     ///   matching header, sorted by name for deterministic output. The values
     ///   of one name keep the order of the request.
-    pub fn select(&self, headers: &http::HeaderMap) -> Vec<KeyPart> {
+    ///
+    /// # Errors
+    ///
+    /// Returns an [`ExtractorRejection`] with the source `"header"` when a
+    /// selected value does not match the [`Regex`](ValueExtractor::Regex) of the
+    /// value extractor.
+    pub fn select(&self, headers: &http::HeaderMap) -> Result<Vec<KeyPart>, ExtractorRejection> {
         let mut parts = Vec::new();
         match &self.name_selector {
             NameSelector::Exact(name) => {
@@ -153,25 +167,43 @@ impl HeaderConfig {
                     parts.push(KeyPart::new(name.clone(), None::<&str>));
                 }
                 for value in values {
-                    let extracted = extract_value(value, &self.value_extractor)
-                        .map(|v| apply_transform_chain(v, &self.transforms));
-                    parts.push(KeyPart::new(name.clone(), extracted));
+                    let extracted = self.extract(name, value)?;
+                    parts.push(KeyPart::new(name.clone(), Some(extracted)));
                 }
             }
             NameSelector::Starts(prefix) => {
                 for (name, value) in headers.iter() {
-                    let name_str = name.as_str();
-                    if name_str.starts_with(prefix.as_str()) {
-                        let extracted = extract_value(value, &self.value_extractor)
-                            .map(|v| apply_transform_chain(v, &self.transforms));
-                        parts.push(KeyPart::new(name_str, extracted));
+                    let name = name.as_str();
+                    if name.starts_with(prefix.as_str()) {
+                        let extracted = self.extract(name, value)?;
+                        parts.push(KeyPart::new(name, Some(extracted)));
                     }
                 }
                 // Sort by header name for deterministic cache keys.
                 parts.sort_by(|a, b| a.key().cmp(b.key()));
             }
         }
-        parts
+        Ok(parts)
+    }
+
+    /// The key text of one value: the value or its capture, then the transforms.
+    fn extract(&self, name: &str, value: &HeaderValue) -> Result<String, ExtractorRejection> {
+        let text = match &self.value_extractor {
+            ValueExtractor::Full => header_text(value.as_bytes()),
+            ValueExtractor::Regex(regex) => {
+                let captures = regex.captures(value.as_bytes()).ok_or_else(|| {
+                    ExtractorRejection::new(
+                        "header",
+                        format!("a value of the header `{name}` does not match the regex of the extractor"),
+                    )
+                })?;
+                // The first capture group if it took part in the match, otherwise
+                // the whole match
+                let matched = captures.get(1).or_else(|| captures.get(0));
+                header_text(matched.map_or(&[][..], |m| m.as_bytes()))
+            }
+        };
+        Ok(apply_transform_chain(text.into_owned(), &self.transforms))
     }
 }
 
@@ -262,27 +294,10 @@ where
 /// a recipient treats them as opaque data. Each such byte becomes the character with
 /// the same code point (`U+0080`-`U+00FF`), so different values give different text
 /// and no charset is assumed.
-fn header_text(value: &HeaderValue) -> Cow<'_, str> {
-    match value.to_str() {
-        Ok(text) => Cow::Borrowed(text),
-        Err(_) => Cow::Owned(value.as_bytes().iter().copied().map(char::from).collect()),
-    }
-}
-
-/// Extract value from header using the value extractor.
-fn extract_value(value: &HeaderValue, extractor: &ValueExtractor) -> Option<String> {
-    let value_str = header_text(value);
-
-    match extractor {
-        ValueExtractor::Full => Some(value_str.into_owned()),
-        ValueExtractor::Regex(regex) => {
-            regex.captures(&value_str).and_then(|caps| {
-                // Return first capture group if exists, otherwise full match
-                caps.get(1)
-                    .or_else(|| caps.get(0))
-                    .map(|m| m.as_str().to_string())
-            })
-        }
+fn header_text(bytes: &[u8]) -> Cow<'_, str> {
+    match str::from_utf8(bytes) {
+        Ok(text) if bytes.is_ascii() => Cow::Borrowed(text),
+        _ => Cow::Owned(bytes.iter().copied().map(char::from).collect()),
     }
 }
 
@@ -299,7 +314,10 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let mut extracted_parts = self.config.select(&subject.parts().headers);
+        let mut extracted_parts = match self.config.select(&subject.parts().headers) {
+            Ok(parts) => parts,
+            Err(rejection) => return Err(ExtractorRejected::new(subject, rejection)),
+        };
         let mut parts = self.inner.get(subject).await?;
         parts.append(&mut extracted_parts);
         Ok(parts)

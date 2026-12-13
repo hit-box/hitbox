@@ -84,10 +84,13 @@ where
     ) -> Result<(Self::Subject, Vec<CacheTag>), ExtractorRejected<Self::Subject>> {
         // Reuse the shared header selection, then project the parts that
         // actually carried a value into `"name=value"` tags. Absent headers
-        // (value `None`) yield no tag.
-        let tags = self
-            .config
-            .select(subject.headers())
+        // (value `None`) yield no tag. A value that the regex does not match
+        // rejects the tags, so the response is not stored without them
+        let parts = match self.config.select(subject.headers()) {
+            Ok(parts) => parts,
+            Err(rejection) => return Err(ExtractorRejected::new(subject, rejection)),
+        };
+        let tags = parts
             .iter()
             .filter(|part| part.value().is_some())
             .map(CacheTag::from)
@@ -104,7 +107,7 @@ mod tests {
     use bytes::Bytes;
     use http::Response;
     use http_body_util::Full;
-    use regex::Regex;
+    use regex::bytes::Regex;
 
     fn response_with(headers: &[(&str, &str)]) -> CacheableHttpResponse<Full<Bytes>> {
         let mut builder = Response::builder().status(200);
@@ -137,6 +140,18 @@ mod tests {
         let (_subject, tags) = ext.extract_tags(resp).await.unwrap();
         let tags: Vec<_> = tags.iter().map(|tag| tag.as_str()).collect();
         assert_eq!(tags, ["x-tag=user-1", "x-tag=team-7"]);
+    }
+
+    #[tokio::test]
+    async fn regex_miss_rejects_the_tags() {
+        // A weak ETag does not match: stored without its tag, the entry could
+        // not be invalidated by it
+        let config = HeaderConfig::name(NameSelector::exact("etag"))
+            .value(ValueExtractor::Regex(Regex::new("^\"(.+)\"$").unwrap()));
+        let ext = ResponseHeaderTagExtractor::<Full<Bytes>>::new(config);
+        let resp = response_with(&[("etag", "W/\"abc123\"")]);
+        let rejection = ext.extract_tags(resp).await.unwrap_err();
+        assert_eq!(rejection.rejection().source(), "header");
     }
 
     #[tokio::test]

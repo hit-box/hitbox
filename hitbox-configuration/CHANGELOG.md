@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
+- A header extractor `regex` matches the bytes of the value, and a query or header value that its `regex` does not match bypasses the cache instead of sharing a key ([#345](https://github.com/hit-box/hitbox/pull/345))
 - A request whose configured request tags cannot be extracted (for example a `Body` tag on a body that fails to read) is not cached, and a response whose response tags cannot be extracted is not stored; they were tagged with nothing ([#348](https://github.com/hit-box/hitbox/pull/348))
 - **Breaking:** a jq expression that does not parse or compile is `ConfigError::InvalidJq`, which wraps the `JqExpressionError` of hitbox-http and names the expression; `ConfigError::InvalidPredicate` is removed ([#346](https://github.com/hit-box/hitbox/pull/346))
 - Header `regex` and `contains` predicates match the bytes of the value, so a value with bytes outside visible ASCII can match; it never matched before ([#345](https://github.com/hit-box/hitbox/pull/345))

@@ -69,6 +69,9 @@ pub enum ValueExtractor {
     /// Use the full parameter value.
     Full,
     /// Extract using regex (returns first capture group, or full match if no groups).
+    ///
+    /// A selected value that the regex does not match rejects the key: dropping
+    /// it would give `?v=v1` and `?v=v1&v=beta` one key.
     Regex(Regex),
 }
 
@@ -291,10 +294,21 @@ where
                     ),
                 ));
             };
-            if let Some(extracted) = extract_value(value, &self.value_extractor) {
-                let extracted = apply_transform_chain(extracted, &self.transforms);
-                extracted_parts.push(KeyPart::new(name, Some(extracted)));
-            }
+            // Dropping a value that the regex does not match would give
+            // `v=v1` and `v=v1&v=beta` one key
+            let Some(extracted) = extract_value(value, &self.value_extractor) else {
+                return Err(ExtractorRejected::new(
+                    subject,
+                    ExtractorRejection::new(
+                        "query",
+                        format!(
+                            "a value of the query parameter `{name}` does not match the regex of the extractor"
+                        ),
+                    ),
+                ));
+            };
+            let extracted = apply_transform_chain(extracted, &self.transforms);
+            extracted_parts.push(KeyPart::new(name, Some(extracted)));
         }
 
         let mut parts = self.inner.get(subject).await?;

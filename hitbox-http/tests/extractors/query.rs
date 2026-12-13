@@ -264,3 +264,37 @@ async fn test_request_query_extractor_decodes_the_value() {
 
     assert_eq!(parts, vec![part("q", "café au lait")]);
 }
+
+#[tokio::test]
+async fn test_request_query_extractor_regex_miss_rejects_the_key() {
+    // Dropping `beta` would give these requests the key of `?v=v1`, while an
+    // upstream that reads the last value sees `beta`
+    let exact = || {
+        NeutralExtractor::new().query(QueryConfig::name(NameSelector::exact("v")).value(
+            ValueExtractor::Regex(regex::Regex::new(r"^v([0-9]+)$").unwrap()),
+        ))
+    };
+    let prefix = || {
+        NeutralExtractor::new().query(QueryConfig::name(NameSelector::starts("v")).value(
+            ValueExtractor::Regex(regex::Regex::new(r"^v([0-9]+)$").unwrap()),
+        ))
+    };
+    for uri in ["/p?v=v1&v=beta", "/p?v=beta&v=v1", "/p?v=beta"] {
+        for extractor in [exact(), prefix()] {
+            let request = Request::builder()
+                .uri(uri)
+                .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+                .unwrap();
+            let (_request, rejection) = extractor
+                .get(CacheableHttpRequest::from_request(request))
+                .await
+                .expect_err("a value the regex does not match has no key")
+                .into_parts();
+            assert_eq!(rejection.source(), "query", "{uri}");
+        }
+    }
+
+    // A matching value and an absent parameter still give a key
+    assert_eq!(key_parts_of("/p?v=v1", exact()).await, [part("v", "1")]);
+    assert!(key_parts_of("/p?other=1", exact()).await.is_empty());
+}
