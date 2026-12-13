@@ -145,3 +145,156 @@ async fn test_request_query_extractor_with_transform() {
     let search_part = key_parts.iter().find(|p| p.key() == "search").unwrap();
     assert_eq!(search_part.value(), Some("hello"));
 }
+
+/// The key parts that `extractor` gives for a request with `uri`, as `(name, value)`.
+async fn key_parts_of<E>(uri: &str, extractor: E) -> Vec<(String, Option<String>)>
+where
+    E: Extractor<Subject = CacheableHttpRequest<Empty<Bytes>>>,
+{
+    let request = Request::builder()
+        .uri(uri)
+        .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+        .unwrap();
+    let parts = extractor
+        .get(CacheableHttpRequest::from_request(request))
+        .await
+        .expect("the query has a key");
+    let (_subject, cache_key) = parts.into_cache_key();
+    cache_key
+        .parts()
+        .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))
+        .collect()
+}
+
+fn part(name: &str, value: &str) -> (String, Option<String>) {
+    (name.to_owned(), Some(value.to_owned()))
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_repeated_parameter() {
+    let extractor = || NeutralExtractor::new().query("cars");
+    let expected = vec![part("cars", "Saab"), part("cars", "Audi")];
+
+    // The three list forms give the same parts, in the order of the query
+    for uri in [
+        "/test-path?cars=Saab&cars=Audi",
+        "/test-path?cars[]=Saab&cars[]=Audi",
+        "/test-path?cars%5B%5D=Saab&cars%5B%5D=Audi",
+    ] {
+        assert_eq!(key_parts_of(uri, extractor()).await, expected, "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_nested_parameter_by_full_name() {
+    let extractor = NeutralExtractor::new().query("page[number]");
+
+    let parts = key_parts_of("/test-path?page[number]=2&page[size]=10", extractor).await;
+
+    assert_eq!(parts, vec![part("page[number]", "2")]);
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_nested_parameters_by_prefix() {
+    let extractor = NeutralExtractor::new().query(QueryConfig::name(NameSelector::starts("page[")));
+
+    let parts = key_parts_of("/test-path?page[size]=10&q=rust&page[number]=2", extractor).await;
+
+    // Sorted by name
+    assert_eq!(
+        parts,
+        vec![part("page[number]", "2"), part("page[size]", "10")]
+    );
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_prefix_keeps_the_order_of_repeated_values() {
+    let extractor = || NeutralExtractor::new().query(QueryConfig::name(NameSelector::starts("ta")));
+
+    // Names are sorted; the values of one name stay in the order of the query
+    assert_eq!(
+        key_parts_of("/test-path?tag=b&tab=x&tag=a", extractor()).await,
+        vec![part("tab", "x"), part("tag", "b"), part("tag", "a")]
+    );
+    assert_eq!(
+        key_parts_of("/test-path?tag=a&tab=x&tag=b", extractor()).await,
+        vec![part("tab", "x"), part("tag", "a"), part("tag", "b")]
+    );
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_encoded_separators_do_not_merge_keys() {
+    let extractor = || NeutralExtractor::new().query("a");
+
+    // `%26` and `%3D` are text of the value, not a second `a` parameter
+    assert_eq!(
+        key_parts_of("/test-path?a=1%26a%3D2", extractor()).await,
+        vec![part("a", "1&a=2")]
+    );
+    assert_eq!(
+        key_parts_of("/test-path?a=1&a=2", extractor()).await,
+        vec![part("a", "1"), part("a", "2")]
+    );
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_other_parameters_do_not_hide_the_selected_one() {
+    // The parser before this one read none of these queries, or read them as an
+    // empty map, so each request got the key of `/search` without a query
+    for uri in [
+        "/search?q=rust&page[number]=2",
+        "/search?q=rust&tag=a&tag=b",
+        "/search?q=rust&[]",
+        "/search?[]=x&q=rust",
+    ] {
+        let extractor = NeutralExtractor::new().query("q");
+        assert_eq!(
+            key_parts_of(uri, extractor).await,
+            vec![part("q", "rust")],
+            "{uri}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_decodes_the_value() {
+    let extractor = NeutralExtractor::new().query("q");
+
+    let parts = key_parts_of("/search?q=caf%C3%A9+au+lait", extractor).await;
+
+    assert_eq!(parts, vec![part("q", "café au lait")]);
+}
+
+#[tokio::test]
+async fn test_request_query_extractor_regex_miss_rejects_the_key() {
+    // Dropping `beta` would give these requests the key of `?v=v1`, while an
+    // upstream that reads the last value sees `beta`
+    let exact = || {
+        NeutralExtractor::new().query(QueryConfig::name(NameSelector::exact("v")).value(
+            ValueExtractor::Regex(regex::Regex::new(r"^v([0-9]+)$").unwrap()),
+        ))
+    };
+    let prefix = || {
+        NeutralExtractor::new().query(QueryConfig::name(NameSelector::starts("v")).value(
+            ValueExtractor::Regex(regex::Regex::new(r"^v([0-9]+)$").unwrap()),
+        ))
+    };
+    for uri in ["/p?v=v1&v=beta", "/p?v=beta&v=v1", "/p?v=beta"] {
+        for extractor in [exact(), prefix()] {
+            let request = Request::builder()
+                .uri(uri)
+                .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+                .unwrap();
+            let (_request, rejection) = extractor
+                .get(CacheableHttpRequest::from_request(request))
+                .await
+                .expect_err("a value the regex does not match has no key")
+                .into_parts();
+            assert_eq!(rejection.source(), "query", "{uri}");
+        }
+    }
+
+    // A matching value and an absent parameter still give a key
+    assert_eq!(key_parts_of("/p?v=v1", exact()).await, [part("v", "1")]);
+    assert!(key_parts_of("/p?other=1", exact()).await.is_empty());
+}

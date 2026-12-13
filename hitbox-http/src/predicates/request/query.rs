@@ -3,6 +3,7 @@
 //! Provides [`Query`] predicate and [`Operation`] for matching URL query parameters.
 
 use crate::CacheableHttpRequest;
+use crate::query::QueryParams;
 use async_trait::async_trait;
 use hitbox::predicate::{Predicate, PredicateResult};
 
@@ -13,6 +14,24 @@ use hitbox::predicate::{Predicate, PredicateResult};
 /// - [`Eq`](Self::Eq) — Parameter must equal a specific value
 /// - [`Exist`](Self::Exist) — Parameter must be present
 /// - [`In`](Self::In) — Parameter value must be one of the specified values
+///
+/// # Repeated Parameters
+///
+/// A parameter that repeats (`tag=a&tag=b` or `tag[]=a&tag[]=b`) has a list of
+/// values. [`Eq`](Self::Eq) and [`In`](Self::In) match when any value of the
+/// list matches, while an upstream may read only the first value or the last.
+///
+/// If the response depends on a parameter that a predicate tests, add the
+/// parameter to the cache key with a
+/// [query extractor](crate::extractors::query). The key then has one part per
+/// value, so `format=json&format=xml` does not get the key of `format=json`.
+///
+/// # Bytes
+///
+/// Names and values are compared as bytes, after percent-decoding:
+/// `q=caf%C3%A9` equals the value `café`, and `q=%FF` is the one byte `0xFF`,
+/// which equals no text value. A byte that is not UTF-8 in one parameter does
+/// not change how the other parameters match.
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Operation {
@@ -127,22 +146,25 @@ where
     async fn check(&self, request: Self::Subject) -> PredicateResult<Self::Subject> {
         match self.inner.check(request).await {
             PredicateResult::Cacheable(request) => {
-                let is_cacheable = match request.parts().uri.query().and_then(crate::query::parse) {
-                    Some(query_map) => match &self.operation {
-                        Operation::Eq(name, value) => query_map
-                            .get(name)
-                            .map(|v| v.contains(value))
-                            .unwrap_or_default(),
-                        Operation::Exist(name) => {
-                            query_map.get(name).map(|_| true).unwrap_or_default()
-                        }
-                        Operation::In(name, values) => query_map
-                            .get(name)
-                            .and_then(|value| values.iter().find(|v| value.contains(v)))
-                            .map(|_| true)
-                            .unwrap_or_default(),
-                    },
-                    None => false,
+                // The bytes always have a reading, so a query that is not
+                // UTF-8 never leaves the predicate without an answer that
+                // `Not` could turn into a match
+                let params = request
+                    .parts()
+                    .uri
+                    .query()
+                    .map(QueryParams::parse)
+                    .unwrap_or_default();
+                let is_cacheable = match &self.operation {
+                    Operation::Eq(name, expected) => params
+                        .get_all(name)
+                        .any(|value| value == expected.as_bytes()),
+                    Operation::Exist(name) => params.get_all(name).next().is_some(),
+                    Operation::In(name, expected) => params.get_all(name).any(|value| {
+                        expected
+                            .iter()
+                            .any(|candidate| value == candidate.as_bytes())
+                    }),
                 };
                 if is_cacheable {
                     PredicateResult::Cacheable(request)

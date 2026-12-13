@@ -16,7 +16,7 @@ use hitbox::{
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::extractors::body::{BodyConfig, BodyExtractor};
 use hitbox_http::extractors::header::HeaderExtractor;
-use hitbox_http::extractors::query::QueryExtractor;
+use hitbox_http::extractors::query::{NameSelector, QueryConfig, QueryExtractor};
 use hitbox_http::{
     BufferedBody, CacheableHttpRequest, CacheableHttpResponse, PartialBufferedBody, Remaining,
 };
@@ -138,26 +138,76 @@ fn request_with_uri(uri: &str) -> CacheableHttpRequest<Empty<Bytes>> {
 }
 
 #[tokio::test]
-async fn query_that_fails_to_parse_rejects_the_key() {
-    let extractor = NeutralExtractor::new().query("q");
-
-    // The parser reads no nested key, at any depth. With no rejection, all these
-    // requests would get the key of `/search` without a query
-    for uri in [
-        "/search?q=rust&x[a][b][c][d][e][f]=1",
-        "/search?q=go&x[a][b][c][d][e][f]=1",
-        "/search?q=rust&page[number]=2",
-    ] {
+async fn selected_query_parameter_that_is_not_utf8_rejects_the_key() {
+    // Lossy decoding would read `%FF` and `%FE` as one character, and the two
+    // requests would get one key. Any value of a repeated name counts
+    let cases = [
+        (NeutralExtractor::new().query("q"), "/search?q=%FF"),
+        (NeutralExtractor::new().query("q"), "/search?q=%FE"),
+        (
+            NeutralExtractor::new().query("q"),
+            "/search?q=rust&q=%C3%28",
+        ),
+        // A prefix selects names, so a name can hold the bytes
+        (
+            NeutralExtractor::new().query(QueryConfig::name(NameSelector::starts("filter"))),
+            "/search?filter%FF=1",
+        ),
+    ];
+    for (extractor, uri) in cases {
         let rejected = extractor
             .get(request_with_uri(uri))
             .await
-            .expect_err("a query that failed to parse has no key");
+            .expect_err("a selected parameter that is not UTF-8 has no key");
 
         let (request, rejection) = rejected.into_parts();
         assert_eq!(rejection.source(), "query");
-        assert_eq!(rejection.message(), "the query string failed to parse");
+        assert_eq!(
+            rejection.message(),
+            "a selected query parameter is not UTF-8 after percent-decoding"
+        );
         // The request comes back unchanged for the upstream
         assert_eq!(request.into_request().uri(), uri);
+    }
+}
+
+#[tokio::test]
+async fn query_parameter_that_is_not_selected_does_not_reject_the_key() {
+    let extractor = NeutralExtractor::new().query("q");
+
+    for uri in [
+        "/search?q=rust&lang=%C3%28",
+        "/search?q=rust&%FF=1",
+        "/search?%FF=1&q=rust",
+    ] {
+        let (_, key) = extractor
+            .get(request_with_uri(uri))
+            .await
+            .expect("the selected parameter is UTF-8")
+            .into_cache_key();
+        let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value())).collect();
+        assert_eq!(parts, [("q", Some("rust"))], "{uri}");
+    }
+}
+
+#[tokio::test]
+async fn query_with_nested_or_repeated_names_is_not_rejected() {
+    let extractor = NeutralExtractor::new().query("q");
+
+    for uri in [
+        "/search?q=rust&x[a][b][c][d][e][f]=1",
+        "/search?q=rust&page[number]=2",
+        "/search?q=rust&tag=a&tag=b",
+        "/search?q=rust&[]",
+    ] {
+        let parts = extractor
+            .get(request_with_uri(uri))
+            .await
+            .unwrap_or_else(|_| panic!("{uri} has a key"));
+        let (_, key) = parts.into_cache_key();
+        let q: Vec<_> = key.parts().filter(|part| part.key() == "q").collect();
+        assert_eq!(q.len(), 1, "{uri}");
+        assert_eq!(q[0].value(), Some("rust"), "{uri}");
     }
 }
 

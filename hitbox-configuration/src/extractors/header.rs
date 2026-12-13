@@ -35,7 +35,7 @@ use hitbox_http::extractors::header::{
     HeaderConfig as HttpHeaderConfig, HeaderExtractor, NameSelector as HttpNameSelector,
     ValueExtractor as HttpValueExtractor,
 };
-use regex::Regex;
+use regex::bytes::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::transform::{Transform, into_http_transforms};

@@ -147,8 +147,8 @@ Feature: Request Query Cache Key Extractor
       session_id: "abc123"
       ```
 
-  # Note: Array query parameters require bracket syntax (color[]=a&color[]=b)
-  # The repeated key format (color=a&color=b) is not supported by serde_qs
+  # A parameter that repeats is a list, with brackets (color[]=a&color[]=b)
+  # or without them (color=a&color=b)
   @extractor @query @array
   Scenario: Extract query parameter with array values
     Given request predicates
@@ -170,6 +170,104 @@ Feature: Request Query Cache Key Extractor
       | color | red   |
       | color | blue  |
       | color | green |
+
+  @extractor @query @array
+  Scenario: Extract a query parameter that repeats without brackets
+    Given request predicates
+      ```yaml
+      - Method: GET
+      ```
+    And key extractors
+      ```yaml
+      - Query: color
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books?color=red&color=blue
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records
+    Then cache key exists
+      | color | red  |
+      | color | blue |
+
+  @extractor @query @nested
+  Scenario: Extract a nested query parameter by its full name
+    Given request predicates
+      ```yaml
+      - Method: GET
+      ```
+    And key extractors
+      ```yaml
+      - Query: "page[number]"
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books?page[number]=2&page[size]=10
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records
+    Then cache key exists
+      | page[number] | 2 |
+
+  # The route does not read the query, so the upstream answers 200 for each request
+  @extractor @query @key-rejected
+  Scenario: A selected query parameter that is not UTF-8 is not cached
+    Given request predicates
+      ```yaml
+      - Method: GET
+      ```
+    And key extractors
+      ```yaml
+      - Query: page
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/echo?page=%FF
+      ```
+    Then response status is 200
+    And cache has 0 records
+    When execute request
+      ```hurl
+      GET http://localhost/echo?page=%FE
+      ```
+    Then response status is 200
+    And cache has 0 records
+    When execute request
+      ```hurl
+      GET http://localhost/echo?page=1
+      ```
+    Then response status is 200
+    And cache has 1 records
+
+  @extractor @query
+  Scenario: A query parameter that is not selected and not UTF-8 does not block caching
+    Given request predicates
+      ```yaml
+      - Method: GET
+      ```
+    And key extractors
+      ```yaml
+      - Query: page
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/echo?page=1&x=%FF
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records
+    Then cache key exists
+      | page | 1 |
+    When execute request
+      ```hurl
+      GET http://localhost/echo?page=1&x=%FE
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "HIT"
+    And cache has 1 records
 
   @extractor @query @hash
   Scenario: Extract query parameter with hash transform

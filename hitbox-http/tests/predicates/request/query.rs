@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateExt, PredicateResult};
 use hitbox_http::predicates::NeutralRequestPredicate;
 use hitbox_http::predicates::request::QueryPredicate;
 use hitbox_http::predicates::request::query;
@@ -110,5 +110,115 @@ async fn test_request_query_constructors() {
         vec!["asc".to_owned(), "desc".to_owned()],
     ));
     let prediction = predicate.check(request).await;
+    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+}
+
+fn request_with_uri(uri: &str) -> CacheableHttpRequest<Empty<Bytes>> {
+    CacheableHttpRequest::from_request(
+        Request::builder()
+            .uri(uri)
+            .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+            .unwrap(),
+    )
+}
+
+#[tokio::test]
+async fn test_request_query_predicate_matches_any_value_of_a_repeated_parameter() {
+    for uri in [
+        "/path/?tag=rust&tag=http",
+        "/path/?tag[]=rust&tag[]=http",
+        "/path/?tag%5B%5D=rust&tag%5B%5D=http",
+    ] {
+        let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("tag", "http"));
+        let prediction = predicate.check(request_with_uri(uri)).await;
+        assert!(matches!(prediction, PredicateResult::Cacheable(_)), "{uri}");
+    }
+
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("tag", "grpc"));
+    let prediction = predicate
+        .check(request_with_uri("/path/?tag=rust&tag=http"))
+        .await;
+    assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+}
+
+#[tokio::test]
+async fn test_request_query_predicate_matches_a_nested_parameter_by_full_name() {
+    let uri = "/path/?page[number]=2&page[size]=10";
+
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("page[number]", "2"));
+    let prediction = predicate.check(request_with_uri(uri)).await;
+    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+
+    // The first segment alone is not a parameter
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::exist("page"));
+    let prediction = predicate.check(request_with_uri(uri)).await;
+    assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+}
+
+#[tokio::test]
+async fn test_request_query_predicate_reads_a_query_that_is_not_utf8() {
+    // `%FF` is one byte in `other`; the parameter `name` still matches
+    let uri = "/path/?name=value&other=%FF";
+
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("name", "value"));
+    let prediction = predicate.check(request_with_uri(uri)).await;
+    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("other", "value"));
+    let prediction = predicate.check(request_with_uri(uri)).await;
+    assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::exist("other"));
+    let prediction = predicate.check(request_with_uri(uri)).await;
+    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+}
+
+#[tokio::test]
+async fn test_request_query_predicate_compares_bytes() {
+    // A percent-encoded UTF-8 value equals its text
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("q", "café"));
+    let prediction = predicate
+        .check(request_with_uri("/search?q=caf%C3%A9"))
+        .await;
+    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+
+    // A lossy reading would see U+FFFD in both values. As bytes they differ
+    // from each other and from U+FFFD itself
+    for uri in ["/search?q=%FF", "/search?q=%FE"] {
+        let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("q", "\u{FFFD}"));
+        let prediction = predicate.check(request_with_uri(uri)).await;
+        assert!(
+            matches!(prediction, PredicateResult::NonCacheable(_)),
+            "{uri}"
+        );
+    }
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::eq("q", "\u{FFFD}"));
+    let prediction = predicate
+        .check(request_with_uri("/search?q=%EF%BF%BD"))
+        .await;
+    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+
+    // A name with a byte that is not UTF-8 is a parameter of its own
+    let predicate = NeutralRequestPredicate::new().query(query::Operation::exist("q"));
+    let prediction = predicate.check(request_with_uri("/search?q%FF=1")).await;
+    assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+}
+
+#[tokio::test]
+async fn test_request_query_predicate_under_not_still_declines_a_query_that_is_not_utf8() {
+    // "Do not cache previews". A byte that is not UTF-8 in another parameter
+    // must not hide `preview=true` from the predicate
+    let not_a_preview = || {
+        NeutralRequestPredicate::new()
+            .query(query::Operation::eq("preview", "true"))
+            .not()
+    };
+
+    let prediction = not_a_preview()
+        .check(request_with_uri("/page?preview=true&x=%FF"))
+        .await;
+    assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+
+    let prediction = not_a_preview().check(request_with_uri("/page?x=%FF")).await;
     assert!(matches!(prediction, PredicateResult::Cacheable(_)));
 }
