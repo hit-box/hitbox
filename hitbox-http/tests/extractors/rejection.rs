@@ -2,20 +2,27 @@
 //! cached.
 
 use std::io::{Error, ErrorKind};
+use std::marker::PhantomData;
 
+use async_trait::async_trait;
 use bytes::Bytes;
 use futures::stream::{self, Iter};
 use hitbox::predicate::{Neutral, Not};
-use hitbox::tag::{ExtractorExt, NeutralTagExtractor};
-use hitbox::{CachePolicy, CacheableRequest, Extractor, NonCacheableReason};
+use hitbox::tag::{CacheTag, ExtractorExt, NeutralTagExtractor, TagExtractor};
+use hitbox::{
+    CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig, Extractor,
+    ExtractorRejected, ExtractorRejection, NonCacheableReason,
+};
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::extractors::body::{BodyConfig, BodyExtractor};
 use hitbox_http::extractors::header::HeaderExtractor;
 use hitbox_http::extractors::query::QueryExtractor;
-use hitbox_http::{BufferedBody, CacheableHttpRequest, PartialBufferedBody, Remaining};
-use http::Request;
+use hitbox_http::{
+    BufferedBody, CacheableHttpRequest, CacheableHttpResponse, PartialBufferedBody, Remaining,
+};
+use http::{Request, Response};
 use http_body::Frame;
-use http_body_util::{BodyExt, Empty, StreamBody};
+use http_body_util::{BodyExt, Empty, Full, StreamBody};
 
 type FailingBody = StreamBody<Iter<std::vec::IntoIter<Result<Frame<Bytes>, Error>>>>;
 
@@ -233,4 +240,45 @@ async fn body_whose_error_was_already_yielded_rejects_the_key_without_a_cause() 
     let frame = body.frame().await.unwrap().unwrap();
     assert_eq!(frame.into_data().unwrap(), Bytes::from_static(b"partial"));
     assert!(body.frame().await.is_none());
+}
+
+/// Rejects the tags of each subject: it stands for a tag extractor that got bad input.
+struct RejectingTags<S>(PhantomData<fn() -> S>);
+
+#[async_trait]
+impl<S: Send> TagExtractor for RejectingTags<S> {
+    type Subject = S;
+
+    async fn extract_tags(&self, subject: S) -> Result<(S, Vec<CacheTag>), ExtractorRejected<S>> {
+        Err(ExtractorRejected::new(
+            subject,
+            ExtractorRejection::new("test", "bad input"),
+        ))
+    }
+}
+
+#[tokio::test]
+async fn response_with_rejected_tags_is_not_stored() {
+    // Stored without its tags, the entry could not be invalidated by them
+    let response = Response::builder()
+        .status(200)
+        .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
+            b"body",
+        ))))
+        .unwrap();
+
+    let (policy, tags) = CacheableHttpResponse::from_response(response)
+        .cache_policy(
+            Neutral::new(),
+            Some(RejectingTags(PhantomData)),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+
+    let CachePolicy::NonCacheable(response) = policy else {
+        panic!("a response with rejected tags must not be stored");
+    };
+    // The response is still served as it came
+    assert_eq!(response.into_response().status(), 200);
+    assert!(tags.is_empty());
 }
