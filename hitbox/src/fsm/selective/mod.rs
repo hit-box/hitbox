@@ -264,17 +264,18 @@ where
                 } => {
                     let passthrough = state.as_ref().expect(POLL_AFTER_READY);
                     trace!(parent: &passthrough.span, "FSM state: Passthrough");
-                    let key_rejected_at = passthrough.key_rejected_at;
+                    let rejected_at = passthrough.rejected_at;
                     let response = ready!(upstream_future.poll(cx));
                     let mut ctx = CacheContext::default().boxed();
-                    let Some(key_rejected_at) = key_rejected_at else {
+                    let Some(rejected_at) = rejected_at else {
                         return Poll::Ready((response, hitbox_core::finalize_context(ctx)));
                     };
-                    // A request with a rejected key matched a config: it is a miss
-                    // that the upstream answered, with the metrics of one
+                    // A request with a rejected key or rejected tags matched a
+                    // config: it is a miss that the upstream answered, with the
+                    // metrics of one
                     ctx.set_source(ResponseSource::Upstream);
                     let ctx = hitbox_core::finalize_context(ctx);
-                    let duration = key_rejected_at.elapsed();
+                    let duration = rejected_at.elapsed();
                     crate::metrics::record_upstream_duration(duration);
                     crate::metrics::record_context_metrics(&ctx, duration, false);
                     return Poll::Ready((response, ctx));

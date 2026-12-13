@@ -20,8 +20,8 @@ use hitbox_backend::BackendError;
 use hitbox_core::tag::{CacheTag, CacheTags};
 use hitbox_core::{
     BoxContext, CachePolicy, CacheValue, Cacheable, CacheablePolicyData, EntityPolicyConfig,
-    KeyRejection, NonCacheableReason, NonCacheableRequest, Predicate, ReadMode, RequestCachePolicy,
-    ResponseCachePolicy, Upstream,
+    ExtractorRejection, NonCacheableReason, NonCacheableRequest, Predicate, ReadMode,
+    RequestCachePolicy, ResponseCachePolicy, Upstream,
 };
 use pin_project::pin_project;
 use tokio::sync::OwnedSemaphorePermit;
@@ -804,7 +804,7 @@ impl<U> CheckRequestCachePolicy<U> {
         Self {
             ctx,
             upstream,
-            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty, cache.key_rejected = field::Empty),
+            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty, cache.key_rejected = field::Empty, cache.tag_rejected = field::Empty),
         }
     }
 
@@ -854,9 +854,7 @@ impl<U> CheckRequestCachePolicy<U> {
             CachePolicy::NonCacheable(NonCacheableRequest {
                 request, reason, ..
             }) => {
-                if let NonCacheableReason::KeyRejected(rejection) = &reason {
-                    record_key_rejection(&self.span, rejection);
-                }
+                record_rejection(&self.span, &reason);
                 let upstream_future = self.upstream.call(request);
                 CheckRequestCachePolicyTransition::PollUpstream {
                     upstream_future,
@@ -867,26 +865,50 @@ impl<U> CheckRequestCachePolicy<U> {
     }
 }
 
-/// Makes a rejected cache key visible: a span field, a debug event and a metric.
+/// Makes a rejected cache key or rejected request tags visible: a span field
+/// (`cache.key_rejected` or `cache.tag_rejected`), a debug event and a metric.
+/// Other reasons are not reported.
 ///
-/// A request with a rejected key goes to the upstream on each call, which looks like
-/// a permanent miss without this record. The event is at the debug level because a
+/// A rejected request goes to the upstream on each call, which looks like a
+/// permanent miss without this record. The event is at the debug level because a
 /// client can cause a rejection with each request, and a warning would fill the log.
-pub(crate) fn record_key_rejection(span: &Span, rejection: &KeyRejection) {
+pub(crate) fn record_rejection(span: &Span, reason: &NonCacheableReason) {
+    let (rejection, field, metric): (&ExtractorRejection, _, fn(&ExtractorRejection)) = match reason
+    {
+        NonCacheableReason::KeyRejected(rejection) => (
+            rejection,
+            "cache.key_rejected",
+            crate::metrics::record_key_rejected,
+        ),
+        NonCacheableReason::TagRejected(rejection) => (
+            rejection,
+            "cache.tag_rejected",
+            crate::metrics::record_tag_rejected,
+        ),
+        _ => return,
+    };
     let (source, reason) = (rejection.source(), rejection.message());
-    span.record("cache.key_rejected", source);
+    span.record(field, source);
     // The state spans are at the trace level. A disabled span as the explicit parent
     // makes a root event, which has no request span around it, so the event names
     // the state span only when that span is enabled
     if span.is_disabled() {
         debug!(
             source,
-            reason, "Cache key rejected, the request is not cached"
+            reason,
+            rejected = field,
+            "Cache key or tags rejected, the request is not cached"
         );
     } else {
-        debug!(parent: span, source, reason, "Cache key rejected, the request is not cached");
+        debug!(
+            parent: span,
+            source,
+            reason,
+            rejected = field,
+            "Cache key or tags rejected, the request is not cached"
+        );
     }
-    crate::metrics::record_key_rejected(rejection);
+    metric(rejection);
 }
 
 impl<U> std::fmt::Debug for CheckRequestCachePolicy<U> {

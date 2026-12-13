@@ -22,7 +22,7 @@ pub use context::{
     BoxContext, CacheContext, CacheStatus, CacheStatusExt, Context, ReadMode, ResponseSource,
     finalize_context,
 };
-pub use extractor::{Extractor, KeyRejected, KeyRejection, StaticExtractor};
+pub use extractor::{Extractor, ExtractorRejected, ExtractorRejection, StaticExtractor};
 pub use key::{CacheKey, KeyPart, KeyParts};
 pub use label::BackendLabel;
 pub use offload::{DisabledOffload, Offload, OffloadKey};

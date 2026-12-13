@@ -8,9 +8,9 @@ use std::marker::PhantomData;
 
 use async_trait::async_trait;
 use hitbox::predicate::{Neutral, Not};
-use hitbox::tag::NeutralTagExtractor;
+use hitbox::tag::{ExtractorExt, NeutralTagExtractor};
 use hitbox::{
-    CachePolicy, CacheableRequest, Extractor, KeyParts, KeyRejected, KeyRejection,
+    CachePolicy, CacheableRequest, Extractor, ExtractorRejected, ExtractorRejection, KeyParts,
     NonCacheableReason,
 };
 use hitbox_derive::CacheableRequest;
@@ -36,11 +36,32 @@ where
 {
     type Subject = S;
 
-    async fn get(&self, subject: S) -> Result<KeyParts<S>, KeyRejected<S>> {
-        Err(KeyRejected::new(
+    async fn get(&self, subject: S) -> Result<KeyParts<S>, ExtractorRejected<S>> {
+        Err(ExtractorRejected::new(
             subject,
-            KeyRejection::new("test", "bad input"),
+            ExtractorRejection::new("test", "bad input"),
         ))
+    }
+}
+
+/// Gives each subject an empty key.
+struct Accepting<S>(PhantomData<fn() -> S>);
+
+impl<S> Accepting<S> {
+    fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+#[async_trait]
+impl<S> Extractor for Accepting<S>
+where
+    S: Send,
+{
+    type Subject = S;
+
+    async fn get(&self, subject: S) -> Result<KeyParts<S>, ExtractorRejected<S>> {
+        Ok(KeyParts::new(subject))
     }
 }
 
@@ -88,6 +109,54 @@ async fn test_args_with_rejected_key_are_not_cacheable() {
         panic!("the reason must be the rejected key");
     };
     assert_eq!(rejection.source(), "test");
+    assert_eq!(rejection.message(), "bad input");
+    assert!(tags.is_empty());
+}
+
+// =============================================================================
+// Rejected tags
+// =============================================================================
+
+// Without its tags, the read could not see that the entry was invalidated
+
+#[tokio::test]
+async fn test_zero_args_with_rejected_tags_are_not_cacheable() {
+    let (policy, tags) = Args(())
+        .cache_policy(
+            Neutral::new(),
+            Accepting::<Args<()>>::new(),
+            Some(Rejecting::<Args<()>>::new().into_tag_extractor()),
+        )
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("arguments with rejected tags must not be cacheable");
+    };
+    let NonCacheableReason::TagRejected(rejection) = non_cacheable.reason else {
+        panic!("the reason must be the rejected tags");
+    };
+    assert_eq!(rejection.source(), "test");
+    assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn test_args_with_rejected_tags_are_not_cacheable() {
+    let (policy, tags) = Args((42u64,))
+        .cache_policy(
+            Neutral::new(),
+            Accepting::<Args<(u64,)>>::new(),
+            Some(Rejecting::<Args<(u64,)>>::new().into_tag_extractor()),
+        )
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("arguments with rejected tags must not be cacheable");
+    };
+    // The arguments come back, so the function can still be called
+    assert_eq!(non_cacheable.request.into_inner(), (42,));
+    let NonCacheableReason::TagRejected(rejection) = non_cacheable.reason else {
+        panic!("the reason must be the rejected tags");
+    };
     assert_eq!(rejection.message(), "bad input");
     assert!(tags.is_empty());
 }
@@ -167,6 +236,32 @@ async fn test_derived_request_with_rejected_key_is_not_cacheable() {
     assert_eq!(non_cacheable.request.page, 1);
     let NonCacheableReason::KeyRejected(rejection) = non_cacheable.reason else {
         panic!("the reason must be the rejected key");
+    };
+    assert_eq!(rejection.source(), "test");
+    assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn test_derived_request_with_rejected_tags_is_not_cacheable() {
+    let request = SearchRequest {
+        query: "rust".into(),
+        page: 1,
+    };
+
+    let (policy, tags) = request
+        .cache_policy(
+            Neutral::new(),
+            Accepting::<SearchRequest>::new(),
+            Some(Rejecting::<SearchRequest>::new().into_tag_extractor()),
+        )
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("a request with rejected tags must not be cacheable");
+    };
+    assert_eq!(non_cacheable.request.query, "rust");
+    let NonCacheableReason::TagRejected(rejection) = non_cacheable.reason else {
+        panic!("the reason must be the rejected tags");
     };
     assert_eq!(rejection.source(), "test");
     assert!(tags.is_empty());

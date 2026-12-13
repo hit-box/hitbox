@@ -3,7 +3,7 @@
 use std::marker::PhantomData;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected};
+use hitbox::{Extractor, ExtractorRejected, KeyPart, KeyParts};
 
 use crate::Args;
 
@@ -186,7 +186,7 @@ where
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         let extracted = subject.extract();
         let mut parts = KeyParts::new(subject);
         parts.push(KeyPart::new("fn", Some(self.fn_path)));

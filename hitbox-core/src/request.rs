@@ -19,7 +19,7 @@ use std::future::Future;
 
 use crate::{
     CacheKey, CachePolicy,
-    extractor::{Extractor, KeyRejected, KeyRejection},
+    extractor::{Extractor, ExtractorRejected, ExtractorRejection},
     predicate::Predicate,
     tag::CacheTag,
     tag::TagExtractor,
@@ -50,15 +50,19 @@ impl<T> CacheablePolicyData<T> {
 pub enum NonCacheableReason {
     /// A request predicate returned `NonCacheable`.
     Predicate,
-    /// A key extractor could not build a cache key.
-    KeyRejected(KeyRejection),
+    /// A key extractor rejected the request: it could not build a cache key.
+    KeyRejected(ExtractorRejection),
+    /// A request tag extractor rejected the request: without its tags, the
+    /// invalidation check could not see that an entry was invalidated.
+    TagRejected(ExtractorRejection),
 }
 
 /// A request that is not cached, with the reason.
 ///
 /// Build it with [`by_predicate`](Self::by_predicate) for a request that a predicate
-/// declined, or with `From<KeyRejected<T>>` for a request whose key an extractor
-/// rejected.
+/// declined, with [`key_rejected`](Self::key_rejected) for a request whose key an
+/// extractor rejected, or with [`tag_rejected`](Self::tag_rejected) for a request whose
+/// tags a tag extractor rejected.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct NonCacheableRequest<T> {
@@ -70,23 +74,30 @@ pub struct NonCacheableRequest<T> {
 
 impl<T> NonCacheableRequest<T> {
     /// A request that a predicate made non-cacheable.
-    ///
-    /// For a rejected key, use `From<KeyRejected<T>>`: it keeps the reason, which
-    /// the state machine reports.
     pub fn by_predicate(request: T) -> Self {
         NonCacheableRequest {
             request,
             reason: NonCacheableReason::Predicate,
         }
     }
-}
 
-impl<T> From<KeyRejected<T>> for NonCacheableRequest<T> {
-    fn from(rejected: KeyRejected<T>) -> Self {
+    /// A request whose key an extractor rejected. The reason keeps the rejection,
+    /// which the state machine reports.
+    pub fn key_rejected(rejected: ExtractorRejected<T>) -> Self {
         let (request, rejection) = rejected.into_parts();
         NonCacheableRequest {
             request,
             reason: NonCacheableReason::KeyRejected(rejection),
+        }
+    }
+
+    /// A request whose tags a request tag extractor rejected. The reason keeps the
+    /// rejection, which the state machine reports.
+    pub fn tag_rejected(rejected: ExtractorRejected<T>) -> Self {
+        let (request, rejection) = rejected.into_parts();
+        NonCacheableRequest {
+            request,
+            reason: NonCacheableReason::TagRejected(rejection),
         }
     }
 }
@@ -118,9 +129,13 @@ pub type RequestCachePolicy<T> = CachePolicy<CacheablePolicyData<T>, NonCacheabl
 ///
 /// `NonCacheable` holds a [`NonCacheableRequest`] with the reason:
 /// - a predicate declined the request: [`NonCacheableRequest::by_predicate`]
-/// - an extractor rejected the key: `NonCacheableRequest::from(rejected)`, with an
-///   empty tag list. The state machine reports a rejection (span field, event and
-///   metric) only for this reason
+/// - an extractor rejected the key: [`NonCacheableRequest::key_rejected`], with an
+///   empty tag list
+/// - a request tag extractor rejected the tags: [`NonCacheableRequest::tag_rejected`],
+///   with an empty tag list
+///
+/// The state machine reports a rejection (span field, event and metric) only for
+/// the two rejection reasons.
 pub trait CacheableRequest: Sized {
     /// The future type returned by `cache_policy`.
     ///

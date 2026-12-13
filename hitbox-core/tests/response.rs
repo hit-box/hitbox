@@ -1,9 +1,11 @@
+use std::marker::PhantomData;
+
 use async_trait::async_trait;
 use chrono::Utc;
 use hitbox_core::tag::{CacheTag, NeutralTagExtractor, TagExtractor};
 use hitbox_core::{
-    CachePolicy, CacheValue, CacheableResponse, EntityPolicyConfig, Predicate, PredicateResult,
-    ResponseCachePolicy,
+    CachePolicy, CacheValue, CacheableResponse, EntityPolicyConfig, ExtractorRejected,
+    ExtractorRejection, Neutral, Predicate, PredicateResult, ResponseCachePolicy,
 };
 
 #[derive(Clone, Debug)]
@@ -42,7 +44,13 @@ impl CacheableResponse for TestResponse {
         match predicates.check(self).await {
             PredicateResult::Cacheable(cacheable) => {
                 let (cacheable, tags) = match tag_extractor {
-                    Some(te) => te.extract_tags(cacheable).await,
+                    Some(te) => match te.extract_tags(cacheable).await {
+                        Ok(tagged) => tagged,
+                        Err(rejected) => {
+                            let (response, _rejection) = rejected.into_parts();
+                            return (CachePolicy::NonCacheable(response), Vec::new());
+                        }
+                    },
                     None => (cacheable, Vec::new()),
                 };
                 match cacheable.into_cached().await {
@@ -109,4 +117,81 @@ async fn test_cacheable_result() {
         )
         .await;
     dbg!(&policy);
+}
+
+/// Rejects the tags of each subject: it stands for a tag extractor that got bad input.
+struct RejectingTags<S>(PhantomData<fn() -> S>);
+
+impl<S> RejectingTags<S> {
+    fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+#[async_trait]
+impl<S: Send> TagExtractor for RejectingTags<S> {
+    type Subject = S;
+
+    async fn extract_tags(&self, subject: S) -> Result<(S, Vec<CacheTag>), ExtractorRejected<S>> {
+        Err(ExtractorRejected::new(
+            subject,
+            ExtractorRejection::new("test", "bad input"),
+        ))
+    }
+}
+
+// A response stored without its tags could not be invalidated by them, so a
+// response whose tags are rejected is served and not stored
+
+#[tokio::test]
+async fn test_scalar_with_rejected_tags_is_not_stored() {
+    let (policy, tags) = 42u32
+        .cache_policy(
+            Neutral::new(),
+            Some(RejectingTags::new()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    assert!(matches!(policy, CachePolicy::NonCacheable(42)));
+    assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn test_vec_with_rejected_tags_is_not_stored() {
+    let (policy, tags) = vec![1u32, 2]
+        .cache_policy(
+            Neutral::new(),
+            Some(RejectingTags::new()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    assert!(matches!(policy, CachePolicy::NonCacheable(ref values) if values == &[1, 2]));
+    assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn test_result_with_rejected_tags_is_not_stored() {
+    let response: Result<TestResponse, ()> = Ok(TestResponse::new());
+    let (policy, tags) = response
+        .cache_policy(
+            NeuralPredicate::new(),
+            Some(RejectingTags::new()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    assert!(matches!(policy, CachePolicy::NonCacheable(Ok(_))));
+    assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn test_response_with_rejected_tags_is_not_stored() {
+    let (policy, tags) = TestResponse::new()
+        .cache_policy(
+            NeuralPredicate::new(),
+            Some(RejectingTags::new()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    assert!(matches!(policy, CachePolicy::NonCacheable(_)));
+    assert!(tags.is_empty());
 }

@@ -49,6 +49,16 @@ lazy_static! {
         "hitbox_key_rejected_total"
     };
 
+    /// Track requests that bypassed the cache because a request tag extractor
+    /// rejected the tags.
+    pub static ref TAG_REJECTED_COUNTER: &'static str = {
+        metrics::describe_counter!(
+            "hitbox_tag_rejected_total",
+            "Total number of requests not cached because a request tag extractor rejected the tags."
+        );
+        "hitbox_tag_rejected_total"
+    };
+
     // Latency metrics
 
     /// Histogram of cache request duration.
@@ -141,14 +151,31 @@ lazy_static! {
 /// When the `metrics` feature is disabled, this function is a no-op.
 #[cfg(feature = "metrics")]
 #[inline]
-pub fn record_key_rejected(rejection: &hitbox_core::KeyRejection) {
+pub fn record_key_rejected(rejection: &hitbox_core::ExtractorRejection) {
     metrics::counter!(*KEY_REJECTED_COUNTER, "source" => rejection.source()).increment(1);
 }
 
 /// No-op version when metrics feature is disabled.
 #[cfg(not(feature = "metrics"))]
 #[inline]
-pub fn record_key_rejected(_rejection: &hitbox_core::KeyRejection) {}
+pub fn record_key_rejected(_rejection: &hitbox_core::ExtractorRejection) {}
+
+/// Record a request that bypassed the cache because a request tag extractor
+/// rejected the tags.
+///
+/// The `source` label is the name of the extractor.
+///
+/// When the `metrics` feature is disabled, this function is a no-op.
+#[cfg(feature = "metrics")]
+#[inline]
+pub fn record_tag_rejected(rejection: &hitbox_core::ExtractorRejection) {
+    metrics::counter!(*TAG_REJECTED_COUNTER, "source" => rejection.source()).increment(1);
+}
+
+/// No-op version when metrics feature is disabled.
+#[cfg(not(feature = "metrics"))]
+#[inline]
+pub fn record_tag_rejected(_rejection: &hitbox_core::ExtractorRejection) {}
 
 /// Record upstream call duration.
 ///
@@ -219,7 +246,7 @@ pub fn record_context_metrics(_ctx: &CacheContext, _duration: Duration, _revalid
 mod tests {
     use std::collections::HashMap;
 
-    use hitbox_core::KeyRejection;
+    use hitbox_core::ExtractorRejection;
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 
     use super::*;
@@ -229,15 +256,15 @@ mod tests {
         let recorder = DebuggingRecorder::new();
         let snapshotter = recorder.snapshotter();
         metrics::with_local_recorder(&recorder, || {
-            record_key_rejected(&KeyRejection::new(
+            record_key_rejected(&ExtractorRejection::new(
                 "query",
                 "the query string failed to parse",
             ));
-            record_key_rejected(&KeyRejection::new(
+            record_key_rejected(&ExtractorRejection::new(
                 "query",
                 "the query string failed to parse",
             ));
-            record_key_rejected(&KeyRejection::new(
+            record_key_rejected(&ExtractorRejection::new(
                 "body",
                 "the request body failed to read",
             ));
@@ -264,5 +291,32 @@ mod tests {
         assert_eq!(counts.len(), 2);
         assert_eq!(counts["query"], 2);
         assert_eq!(counts["body"], 1);
+    }
+
+    #[test]
+    fn rejected_tags_are_counted_apart_from_rejected_keys() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            record_tag_rejected(&ExtractorRejection::new("query", "not UTF-8"));
+            record_key_rejected(&ExtractorRejection::new("query", "not UTF-8"));
+            record_tag_rejected(&ExtractorRejection::new("query", "not UTF-8"));
+        });
+
+        let counts: HashMap<String, u64> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| {
+                let DebugValue::Counter(count) = value else {
+                    return None;
+                };
+                let source = key.key().labels().find(|label| label.key() == "source")?;
+                Some((format!("{} {}", key.key().name(), source.value()), count))
+            })
+            .collect();
+
+        assert_eq!(counts["hitbox_tag_rejected_total query"], 2);
+        assert_eq!(counts["hitbox_key_rejected_total query"], 1);
     }
 }

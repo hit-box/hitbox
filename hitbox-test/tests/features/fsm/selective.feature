@@ -85,6 +85,21 @@ Feature: Selective Cache FSM Behavior
       | ExtractKey {selective.config_index = 0}     |
       | Passthrough                                 |
 
+  @selective @tag-rejected
+  Scenario: Single config rejects the request tags - passthrough
+    Given 1 selective configs
+    And config 1 request is cacheable
+    And config 1 request tag extractor rejects the tags
+    And cache contains fresh value 42
+    When 1 selective request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 42
+    And FSM states should be:
+      | CheckPredicate {selective.config_index = 0}  |
+      | ExtractKey {cache.tag_rejected = fixed_tags} |
+      | Passthrough                                  |
+
   # =============================================================================
   # Multi-Config Routing
   # =============================================================================

@@ -10,7 +10,7 @@ use hitbox::concurrency::BroadcastConcurrencyManager;
 use hitbox::fsm::SelectiveCacheFuture;
 use hitbox::policy::{PolicyConfig, TagInvalidation};
 use hitbox::tag::{CacheTag, TagExtractor};
-use hitbox::{Config, SelectiveConfig};
+use hitbox::{Config, ExtractorRejected, SelectiveConfig};
 use hitbox_core::DisabledOffload;
 use hitbox_moka::MokaBackend;
 use hitbox_test::fsm::world::{
@@ -25,9 +25,12 @@ struct CountingTags(Arc<AtomicUsize>);
 impl TagExtractor for CountingTags {
     type Subject = SimpleRequest;
 
-    async fn extract_tags(&self, subject: SimpleRequest) -> (SimpleRequest, Vec<CacheTag>) {
+    async fn extract_tags(
+        &self,
+        subject: SimpleRequest,
+    ) -> Result<(SimpleRequest, Vec<CacheTag>), ExtractorRejected<SimpleRequest>> {
         self.0.fetch_add(1, Ordering::SeqCst);
-        (subject, vec![CacheTag::new("user=42")])
+        Ok((subject, vec![CacheTag::new("user=42")]))
     }
 }
 

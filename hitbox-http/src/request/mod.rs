@@ -185,13 +185,28 @@ where
         Box::pin(async move {
             let (request, key) = match extractors.get(self).await {
                 Ok(parts) => parts.into_cache_key(),
-                Err(rejected) => return (CachePolicy::NonCacheable(rejected.into()), Vec::new()),
+                Err(rejected) => {
+                    return (
+                        CachePolicy::NonCacheable(NonCacheableRequest::key_rejected(rejected)),
+                        Vec::new(),
+                    );
+                }
             };
 
             match predicates.check(request).await {
                 PredicateResult::Cacheable(request) => {
                     let (request, tags) = match tag_extractor {
-                        Some(te) => te.extract_tags(request).await,
+                        Some(te) => match te.extract_tags(request).await {
+                            Ok(tagged) => tagged,
+                            Err(rejected) => {
+                                return (
+                                    CachePolicy::NonCacheable(NonCacheableRequest::tag_rejected(
+                                        rejected,
+                                    )),
+                                    Vec::new(),
+                                );
+                            }
+                        },
                         None => (request, Vec::new()),
                     };
                     (

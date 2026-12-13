@@ -56,6 +56,18 @@ fn key_rejected(world: &mut FsmWorld) -> Result<(), Error> {
     Ok(())
 }
 
+#[given(expr = "request tag extractor rejects the tags")]
+fn request_tags_rejected(world: &mut FsmWorld) -> Result<(), Error> {
+    world.config.request_tags_rejected = true;
+    Ok(())
+}
+
+#[given(expr = "response tag extractor rejects the tags")]
+fn response_tags_rejected(world: &mut FsmWorld) -> Result<(), Error> {
+    world.config.response_tags_rejected = true;
+    Ok(())
+}
+
 // =============================================================================
 // Response Cacheability Steps
 // =============================================================================
@@ -214,6 +226,8 @@ fn selective_configs(world: &mut FsmWorld, count: usize) -> Result<(), Error> {
             cache_enabled: true,
             request_cacheable: true,
             key_rejected: false,
+            request_tags_rejected: false,
+            response_tags_rejected: false,
             response_cacheable: true,
             concurrency: world.config.concurrency,
             ttl: world.config.ttl,
@@ -241,6 +255,13 @@ fn selective_request_non_cacheable(world: &mut FsmWorld, index: usize) -> Result
 fn selective_key_rejected(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
     ensure_selective_config(world, index)?;
     world.selective_configs[index - 1].key_rejected = true;
+    Ok(())
+}
+
+#[given(expr = "config {int} request tag extractor rejects the tags")]
+fn selective_request_tags_rejected(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
+    ensure_selective_config(world, index)?;
+    world.selective_configs[index - 1].request_tags_rejected = true;
     Ok(())
 }
 

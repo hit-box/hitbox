@@ -60,7 +60,7 @@ impl<'a> ToTokens for CacheableRequestImpl<'a> {
                                     ::std::result::Result::Err(rejected) => {
                                         return (
                                             hitbox::CachePolicy::NonCacheable(
-                                                ::std::convert::From::from(rejected)
+                                                hitbox::NonCacheableRequest::key_rejected(rejected)
                                             ),
                                             ::std::vec::Vec::new(),
                                         );
@@ -68,7 +68,19 @@ impl<'a> ToTokens for CacheableRequestImpl<'a> {
                                 };
                                 let (subject, tags) = match tag_extractor {
                                     ::std::option::Option::Some(__te) => {
-                                        __te.extract_tags(subject).await
+                                        match __te.extract_tags(subject).await {
+                                            ::std::result::Result::Ok(tagged) => tagged,
+                                            ::std::result::Result::Err(rejected) => {
+                                                return (
+                                                    hitbox::CachePolicy::NonCacheable(
+                                                        hitbox::NonCacheableRequest::tag_rejected(
+                                                            rejected
+                                                        )
+                                                    ),
+                                                    ::std::vec::Vec::new(),
+                                                );
+                                            }
+                                        }
                                     }
                                     ::std::option::Option::None => {
                                         (subject, ::std::vec::Vec::new())

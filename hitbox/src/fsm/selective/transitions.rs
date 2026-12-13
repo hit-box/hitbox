@@ -66,7 +66,7 @@ impl<'a, Req, UF> CheckPredicateTransition<'a, Req, UF> {
 pub enum ExtractKeyTransition<Inner, UF> {
     /// Cache key extracted — delegate to CacheFuture.
     RunCacheFuture { inner: Inner },
-    /// An extractor rejected the key — pass through to upstream.
+    /// An extractor rejected the key or the request tags — pass through to upstream.
     Passthrough { upstream_future: UF },
 }
 
@@ -78,7 +78,7 @@ impl<Inner, UF> ExtractKeyTransition<Inner, UF> {
             }
             ExtractKeyTransition::Passthrough { upstream_future } => SelectiveState::Passthrough {
                 upstream_future,
-                state: Some(Passthrough::key_rejected(parent)),
+                state: Some(Passthrough::rejected(parent)),
             },
         }
     }

@@ -17,6 +17,7 @@
 use std::marker::PhantomData;
 
 use async_trait::async_trait;
+use hitbox::ExtractorRejected;
 use hitbox::tag::{CacheTag, TagExtractor};
 use hyper::body::Body as HttpBody;
 
@@ -77,7 +78,10 @@ where
 {
     type Subject = CacheableHttpResponse<ResBody>;
 
-    async fn extract_tags(&self, subject: Self::Subject) -> (Self::Subject, Vec<CacheTag>) {
+    async fn extract_tags(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<(Self::Subject, Vec<CacheTag>), ExtractorRejected<Self::Subject>> {
         // Reuse the shared header selection, then project the parts that
         // actually carried a value into `"name=value"` tags. Absent headers
         // (value `None`) yield no tag.
@@ -88,7 +92,7 @@ where
             .filter(|part| part.value().is_some())
             .map(CacheTag::from)
             .collect();
-        (subject, tags)
+        Ok((subject, tags))
     }
 }
 
@@ -121,7 +125,7 @@ mod tests {
         // response header (header lookup itself is case-insensitive).
         let ext = ResponseHeaderTagExtractor::<Full<Bytes>>::new("etag");
         let resp = response_with(&[("etag", "abc123")]);
-        let (_subject, tags) = ext.extract_tags(resp).await;
+        let (_subject, tags) = ext.extract_tags(resp).await.unwrap();
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].as_str(), "etag=abc123");
     }
@@ -130,7 +134,7 @@ mod tests {
     async fn no_tag_when_header_absent() {
         let ext = ResponseHeaderTagExtractor::<Full<Bytes>>::new("etag");
         let resp = response_with(&[("server", "hitbox-test")]);
-        let (_subject, tags) = ext.extract_tags(resp).await;
+        let (_subject, tags) = ext.extract_tags(resp).await.unwrap();
         assert!(tags.is_empty());
     }
 
@@ -142,7 +146,7 @@ mod tests {
             .value(ValueExtractor::Regex(Regex::new("\"(.+)\"").unwrap()));
         let ext = ResponseHeaderTagExtractor::<Full<Bytes>>::new(config);
         let resp = response_with(&[("etag", "\"abc123\"")]);
-        let (_subject, tags) = ext.extract_tags(resp).await;
+        let (_subject, tags) = ext.extract_tags(resp).await.unwrap();
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].as_str(), "etag=abc123");
     }

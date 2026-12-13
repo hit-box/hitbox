@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection};
+use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
 use hyper::body::Body as HttpBody;
 use regex::Regex;
 use serde_json::Value;
@@ -569,7 +569,7 @@ where
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         let (mut parts, body) = subject.into_parts();
 
         // Collect body
@@ -586,9 +586,9 @@ where
                 ));
                 // A body that failed to read has no key. The request goes on with
                 // the body in its error state
-                return Err(KeyRejected::new(
+                return Err(ExtractorRejected::new(
                     request,
-                    KeyRejection::new("body", message),
+                    ExtractorRejection::new("body", message),
                 ));
             }
         };

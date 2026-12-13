@@ -36,8 +36,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use smol_str::SmolStr;
 
-use crate::Extractor;
 use crate::key::{CacheKey, KeyPart};
+use crate::{Extractor, ExtractorRejected};
 
 /// A cache tag for group invalidation.
 ///
@@ -168,6 +168,7 @@ impl CacheTags {
 /// # Example
 ///
 /// ```ignore
+/// use hitbox_core::ExtractorRejected;
 /// use hitbox_core::tag::{CacheTag, TagExtractor};
 ///
 /// struct UserTagExtractor;
@@ -176,8 +177,11 @@ impl CacheTags {
 /// impl TagExtractor for UserTagExtractor {
 ///     type Subject = u64;
 ///
-///     async fn extract_tags(&self, user_id: u64) -> (u64, Vec<CacheTag>) {
-///         (user_id, vec![CacheTag::new(format!("user:{user_id}"))])
+///     async fn extract_tags(
+///         &self,
+///         user_id: u64,
+///     ) -> Result<(u64, Vec<CacheTag>), ExtractorRejected<u64>> {
+///         Ok((user_id, vec![CacheTag::new(format!("user:{user_id}"))]))
 ///     }
 /// }
 /// ```
@@ -190,7 +194,18 @@ pub trait TagExtractor {
     ///
     /// Takes ownership of the subject and returns it alongside the tags,
     /// mirroring the [`Extractor`] ownership pattern.
-    async fn extract_tags(&self, subject: Self::Subject) -> (Self::Subject, Vec<CacheTag>);
+    ///
+    /// # Errors
+    ///
+    /// Returns [`ExtractorRejected`], with the subject, when the input has no
+    /// correct tags. A request is then not cached, and a response is not stored:
+    /// an empty tag list in its place would skip the invalidation check for the
+    /// tags the input should have given. A tag extractor that wraps another one
+    /// passes the error of the inner extractor on, usually with `?`.
+    async fn extract_tags(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<(Self::Subject, Vec<CacheTag>), ExtractorRejected<Self::Subject>>;
 }
 
 #[async_trait]
@@ -201,7 +216,10 @@ where
 {
     type Subject = T::Subject;
 
-    async fn extract_tags(&self, subject: T::Subject) -> (T::Subject, Vec<CacheTag>) {
+    async fn extract_tags(
+        &self,
+        subject: T::Subject,
+    ) -> Result<(T::Subject, Vec<CacheTag>), ExtractorRejected<T::Subject>> {
         (**self).extract_tags(subject).await
     }
 }
@@ -214,7 +232,10 @@ where
 {
     type Subject = T::Subject;
 
-    async fn extract_tags(&self, subject: T::Subject) -> (T::Subject, Vec<CacheTag>) {
+    async fn extract_tags(
+        &self,
+        subject: T::Subject,
+    ) -> Result<(T::Subject, Vec<CacheTag>), ExtractorRejected<T::Subject>> {
         self.as_ref().extract_tags(subject).await
     }
 }
@@ -227,17 +248,20 @@ where
 {
     type Subject = T::Subject;
 
-    async fn extract_tags(&self, subject: T::Subject) -> (T::Subject, Vec<CacheTag>) {
+    async fn extract_tags(
+        &self,
+        subject: T::Subject,
+    ) -> Result<(T::Subject, Vec<CacheTag>), ExtractorRejected<T::Subject>> {
         self.as_ref().extract_tags(subject).await
     }
 }
 
 /// Adapter that wraps an [`Extractor`] to use it as a [`TagExtractor`].
 ///
-/// Converts each [`KeyPart`] produced by the extractor into
-/// a [`CacheTag`]. An extractor that rejects its input
-/// ([`KeyRejected`](crate::KeyRejected)) gives no tags. This allows reusing existing extractor implementations
-/// (e.g., HTTP method, path extractors) for tag-based invalidation.
+/// Converts each [`KeyPart`] produced by the extractor into a [`CacheTag`]. A
+/// rejection of the extractor ([`ExtractorRejected`]) is passed on unchanged. This
+/// allows reusing existing extractor implementations (e.g., HTTP method, path
+/// extractors) for tag-based invalidation.
 ///
 /// # Example
 ///
@@ -265,17 +289,13 @@ where
 {
     type Subject = E::Subject;
 
-    async fn extract_tags(&self, subject: E::Subject) -> (E::Subject, Vec<CacheTag>) {
-        match self.0.get(subject).await {
-            Ok(key_parts) => {
-                let (subject, cache_key) = key_parts.into_cache_key();
-                let tags = cache_key.parts().map(CacheTag::from).collect();
-                (subject, tags)
-            }
-            // Tag extraction has no error path: input that the extractor rejects
-            // gives no tags
-            Err(rejected) => (rejected.into_parts().0, Vec::new()),
-        }
+    async fn extract_tags(
+        &self,
+        subject: E::Subject,
+    ) -> Result<(E::Subject, Vec<CacheTag>), ExtractorRejected<E::Subject>> {
+        let (subject, cache_key) = self.0.get(subject).await?.into_cache_key();
+        let tags = cache_key.parts().map(CacheTag::from).collect();
+        Ok((subject, tags))
     }
 }
 
@@ -313,7 +333,8 @@ impl<T: Extractor> ExtractorExt for T {}
 ///
 /// Subjects are threaded through each inner extractor in order: each one
 /// receives the subject value, may produce tags, and returns the subject
-/// for the next extractor in the chain.
+/// for the next extractor in the chain. The first rejection stops the chain and
+/// is passed on.
 pub struct ChainTagExtractor<S> {
     inner: Vec<Box<dyn TagExtractor<Subject = S> + Send + Sync>>,
 }
@@ -340,14 +361,17 @@ where
 {
     type Subject = S;
 
-    async fn extract_tags(&self, mut subject: S) -> (S, Vec<CacheTag>) {
+    async fn extract_tags(
+        &self,
+        mut subject: S,
+    ) -> Result<(S, Vec<CacheTag>), ExtractorRejected<S>> {
         let mut tags = Vec::new();
         for ext in &self.inner {
-            let (returned_subject, mut new_tags) = ext.extract_tags(subject).await;
+            let (returned_subject, mut new_tags) = ext.extract_tags(subject).await?;
             subject = returned_subject;
             tags.append(&mut new_tags);
         }
-        (subject, tags)
+        Ok((subject, tags))
     }
 }
 
@@ -373,14 +397,15 @@ where
 {
     type Subject = S;
 
-    async fn extract_tags(&self, subject: S) -> (S, Vec<CacheTag>) {
-        (subject, Vec::new())
+    async fn extract_tags(&self, subject: S) -> Result<(S, Vec<CacheTag>), ExtractorRejected<S>> {
+        Ok((subject, Vec::new()))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::ExtractorRejection;
 
     /// Tag extractor that emits a fixed list of tags. Test-only — production
     /// code should use [`StaticExtractor`](crate::StaticExtractor) plus
@@ -391,8 +416,29 @@ mod tests {
     impl TagExtractor for FixedTags {
         type Subject = u32;
 
-        async fn extract_tags(&self, subject: u32) -> (u32, Vec<CacheTag>) {
-            (subject, self.0.clone())
+        async fn extract_tags(
+            &self,
+            subject: u32,
+        ) -> Result<(u32, Vec<CacheTag>), ExtractorRejected<u32>> {
+            Ok((subject, self.0.clone()))
+        }
+    }
+
+    /// Tag extractor that rejects each subject: it stands for bad input.
+    struct RejectingTags;
+
+    #[async_trait]
+    impl TagExtractor for RejectingTags {
+        type Subject = u32;
+
+        async fn extract_tags(
+            &self,
+            subject: u32,
+        ) -> Result<(u32, Vec<CacheTag>), ExtractorRejected<u32>> {
+            Err(ExtractorRejected::new(
+                subject,
+                ExtractorRejection::new("test", "bad input"),
+            ))
         }
     }
 
@@ -403,7 +449,7 @@ mod tests {
             Box::new(FixedTags(vec![CacheTag::new("c")])),
         ]);
 
-        let (subject, tags) = chain.extract_tags(7).await;
+        let (subject, tags) = chain.extract_tags(7).await.unwrap();
         assert_eq!(subject, 7);
         let strs: Vec<&str> = tags.iter().map(|t| t.as_str()).collect();
         assert_eq!(strs, vec!["a", "b", "c"]);
@@ -412,7 +458,7 @@ mod tests {
     #[tokio::test]
     async fn empty_chain_produces_no_tags() {
         let chain: ChainTagExtractor<u32> = ChainTagExtractor::new(Vec::new());
-        let (_subject, tags) = chain.extract_tags(0).await;
+        let (_subject, tags) = chain.extract_tags(0).await.unwrap();
         assert!(tags.is_empty());
     }
 
@@ -424,9 +470,36 @@ mod tests {
             Box::new(FixedTags(vec![CacheTag::new("only-tag")])),
         ]);
 
-        let (subject, tags) = chain.extract_tags(99).await;
+        let (subject, tags) = chain.extract_tags(99).await.unwrap();
         assert_eq!(subject, 99);
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].as_str(), "only-tag");
+    }
+
+    #[tokio::test]
+    async fn chain_stops_at_the_first_rejection() {
+        // The tags before the rejection are dropped with it: a partial list
+        // would skip the invalidation check of the missing tags
+        let chain = ChainTagExtractor::<u32>::new(vec![
+            Box::new(FixedTags(vec![CacheTag::new("a")])),
+            Box::new(RejectingTags),
+            Box::new(FixedTags(vec![CacheTag::new("b")])),
+        ]);
+
+        let (subject, rejection) = chain.extract_tags(5).await.unwrap_err().into_parts();
+        assert_eq!(subject, 5);
+        assert_eq!(rejection.message(), "bad input");
+    }
+
+    #[tokio::test]
+    async fn wrappers_pass_the_rejection_on() {
+        let by_reference: &RejectingTags = &RejectingTags;
+        assert!(
+            <&RejectingTags as TagExtractor>::extract_tags(&by_reference, 1)
+                .await
+                .is_err()
+        );
+        assert!(Box::new(RejectingTags).extract_tags(1).await.is_err());
+        assert!(Arc::new(RejectingTags).extract_tags(1).await.is_err());
     }
 }
