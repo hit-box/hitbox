@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
-- **Breaking:** `ResponseHeaderTagExtractor` returns the `Result` of `TagExtractor::extract_tags`; a request whose tags are rejected is not cached, and a response whose tags are rejected is not stored ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** `ResponseHeaderTagExtractor` returns the `Result` of `TagExtractor::extract_tags`; a request whose tags are rejected is not cached, and a response whose tags are rejected is not stored ([#348](https://github.com/hit-box/hitbox/pull/348))
 - **Breaking:** the extractors return `Result` from `Extractor::get`, as the trait of hitbox-core now does; the body extractor needs `ReqBody::Error: Debug` ([#344](https://github.com/hit-box/hitbox/pull/344))
 - **Breaking:** the operation enums of the predicates (`Operation` of `method`, `path`, `query`, `header`, `status`, `version` and `body`, `PlainOperation`, `JqOperation`) are `#[non_exhaustive]`, so a later release can add an operation; a `match` on one needs a wildcard arm ([#342](https://github.com/hit-box/hitbox/pull/342))
 - **Breaking:** path patterns are matched by `matchit`, the router that axum uses, not by `actix-router`: `path::Operation::Pattern` holds a `PathPattern` instead of `actix_router::ResourceDef`, and the dependency is dropped together with the second copy of `http` it pulled in; a pattern may have more than 16 segments, and at most 25 parameters ([#327](https://github.com/hit-box/hitbox/pull/327))
