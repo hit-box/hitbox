@@ -9,8 +9,8 @@ use hyper::body::Body as HttpBody;
 use serde_json::Value;
 
 use crate::BufferedBody;
-pub use crate::jq::JqExpression;
 use crate::jq::ParsedBody;
+pub use crate::jq::{JqExpression, JqExpressionError};
 
 /// Operations for matching jq query results.
 ///

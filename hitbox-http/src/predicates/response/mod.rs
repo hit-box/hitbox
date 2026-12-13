@@ -42,7 +42,9 @@ pub use header::{Header, HeaderPredicate};
 pub use status::{StatusClass, StatusCode, StatusCodePredicate};
 
 // Re-export shared body types for convenience
-pub use crate::predicates::body::{JqExpression, JqOperation, Operation, PlainOperation};
+pub use crate::predicates::body::{
+    JqExpression, JqExpressionError, JqOperation, Operation, PlainOperation,
+};
 
 use super::NeutralResponsePredicate;
 

@@ -3,7 +3,7 @@ use http::Extensions;
 use hyper::body::Body as HttpBody;
 
 use super::{
-    jq::{JqExpression, JqOperation},
+    jq::{JqExpression, JqExpressionError, JqOperation},
     plain::PlainOperation,
 };
 use crate::BufferedBody;
@@ -134,8 +134,8 @@ impl Operation {
     ///
     /// # Errors
     ///
-    /// Returns an error if the JQ filter expression is invalid.
-    pub fn jq(filter: &str, operation: JqOperation) -> Result<Self, String> {
+    /// Returns [`JqExpressionError`] if the jq expression does not parse or compile.
+    pub fn jq(filter: &str, operation: JqOperation) -> Result<Self, JqExpressionError> {
         Ok(Operation::Jq {
             filter: JqExpression::compile(filter)?,
             operation,
