@@ -244,3 +244,33 @@ Feature: Request Header Cache Key Extractor
       ```
     Then cache key exists
       | X-Code | ABC123 |
+
+  @extractor @header
+  Scenario: Every value of a repeated header is part of the key
+    Given request predicates
+      ```yaml
+      - Method: GET
+      ```
+    And key extractors
+      ```yaml
+      - Header: X-Format
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      X-Format: json
+      X-Format: xml
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache key exists
+      | X-Format | json |
+      | X-Format | xml  |
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      X-Format: json
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 2 records
