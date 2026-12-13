@@ -25,6 +25,116 @@ async fn test_request_header_extractor_some() {
     assert_eq!(header_part.value(), Some("test-value"));
 }
 
+/// The key parts of a request with the given headers, in order.
+async fn parts_of(headers: &[(&str, &str)], config: HeaderConfig) -> Vec<(String, Option<String>)> {
+    let mut builder = Request::builder();
+    for (name, value) in headers {
+        builder = builder.header(*name, *value);
+    }
+    let request = builder
+        .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+        .unwrap();
+    let (_subject, key) = NeutralExtractor::new()
+        .header(config)
+        .get(CacheableHttpRequest::from_request(request))
+        .await
+        .unwrap()
+        .into_cache_key();
+    key.parts()
+        .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))
+        .collect()
+}
+
+fn part(name: &str, value: Option<&str>) -> (String, Option<String>) {
+    (name.to_owned(), value.map(str::to_owned))
+}
+
+#[tokio::test]
+async fn test_request_header_extractor_keys_every_value_of_a_repeated_header() {
+    let config = || HeaderConfig::name(NameSelector::exact("x-format"));
+
+    let both = parts_of(&[("x-format", "json"), ("x-format", "xml")], config()).await;
+    assert_eq!(
+        both,
+        [
+            part("x-format", Some("json")),
+            part("x-format", Some("xml"))
+        ]
+    );
+
+    // Keying only the first value would give these two requests one key
+    let first_only = parts_of(&[("x-format", "json")], config()).await;
+    assert_ne!(both, first_only);
+
+    // The order of the request is kept
+    let reversed = parts_of(&[("x-format", "xml"), ("x-format", "json")], config()).await;
+    assert_eq!(
+        reversed,
+        [
+            part("x-format", Some("xml")),
+            part("x-format", Some("json"))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn test_request_header_extractor_absent_header_gives_a_part_without_a_value() {
+    let parts = parts_of(
+        &[("x-other", "1")],
+        HeaderConfig::name(NameSelector::exact("x-format")),
+    )
+    .await;
+    assert_eq!(parts, [part("x-format", None)]);
+}
+
+#[tokio::test]
+async fn test_request_header_extractor_regex_and_transforms_apply_to_each_value() {
+    let config = HeaderConfig::name(NameSelector::exact("x-version"))
+        .value(ValueExtractor::Regex(Regex::new(r"v(\d+)").unwrap()))
+        .transform(Transform::Uppercase);
+    let parts = parts_of(
+        &[
+            ("x-version", "v1"),
+            ("x-version", "beta"),
+            ("x-version", "v2"),
+        ],
+        config,
+    )
+    .await;
+    // A value that the regex does not match gives a part without a value
+    assert_eq!(
+        parts,
+        [
+            part("x-version", Some("1")),
+            part("x-version", None),
+            part("x-version", Some("2"))
+        ]
+    );
+}
+
+#[tokio::test]
+async fn test_request_header_extractor_prefix_keeps_the_order_of_repeated_values() {
+    let parts = parts_of(
+        &[
+            ("x-custom-b", "2"),
+            ("x-custom-a", "second"),
+            ("x-custom-b", "1"),
+            ("x-custom-a", "first"),
+        ],
+        HeaderConfig::name(NameSelector::starts("x-custom")),
+    )
+    .await;
+    assert_eq!(
+        parts,
+        [
+            part("x-custom-a", Some("second")),
+            part("x-custom-a", Some("first")),
+            part("x-custom-b", Some("2")),
+            part("x-custom-b", Some("1")),
+        ]
+    );
+}
+
 #[tokio::test]
 async fn test_request_header_extractor_from_string() {
     let request = Request::builder()

@@ -32,6 +32,9 @@ use super::transform::apply_transform_chain;
 use crate::CacheableHttpRequest;
 
 /// Selects which headers to extract.
+///
+/// A header that repeats (`X-Format: json` and `X-Format: xml`) gives one key
+/// part per value, in the order of the request.
 #[derive(Debug, Clone)]
 pub enum NameSelector {
     /// Match a single header by exact name.
@@ -132,20 +135,28 @@ impl HeaderConfig {
     /// [`Header`] extractor and the response header tag extractor
     /// ([`ResponseHeaderTagExtractor`](crate::tags::ResponseHeaderTagExtractor)).
     ///
-    /// - [`Exact`](NameSelector::Exact): emits one part for the named header.
-    ///   The value is `None` when the header is absent (or the value extractor
-    ///   matched nothing).
-    /// - [`Starts`](NameSelector::Starts): emits one part per matching header,
-    ///   sorted by name for deterministic output.
+    /// - [`Exact`](NameSelector::Exact): emits one part per value of the named
+    ///   header, in the order of the request. An absent header emits one part
+    ///   whose value is `None`; so does a value that the value extractor does
+    ///   not match.
+    /// - [`Starts`](NameSelector::Starts): emits one part per value of each
+    ///   matching header, sorted by name for deterministic output. The values
+    ///   of one name keep the order of the request.
     pub fn select(&self, headers: &http::HeaderMap) -> Vec<KeyPart> {
         let mut parts = Vec::new();
         match &self.name_selector {
             NameSelector::Exact(name) => {
-                let value = headers
-                    .get(name.as_str())
-                    .and_then(|v| extract_value(v, &self.value_extractor))
-                    .map(|v| apply_transform_chain(v, &self.transforms));
-                parts.push(KeyPart::new(name.clone(), value));
+                // Every value counts: keying only the first would give
+                // `json` and `json` + `xml` one key
+                let values = headers.get_all(name.as_str());
+                if values.iter().next().is_none() {
+                    parts.push(KeyPart::new(name.clone(), None::<&str>));
+                }
+                for value in values {
+                    let extracted = extract_value(value, &self.value_extractor)
+                        .map(|v| apply_transform_chain(v, &self.transforms));
+                    parts.push(KeyPart::new(name.clone(), extracted));
+                }
             }
             NameSelector::Starts(prefix) => {
                 for (name, value) in headers.iter() {
