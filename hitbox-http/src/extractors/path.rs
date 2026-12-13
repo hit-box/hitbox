@@ -1,7 +1,7 @@
 use std::fmt;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected};
+use hitbox::{Extractor, ExtractorRejected, KeyPart, KeyParts};
 use regex::Regex;
 
 use crate::CacheableHttpRequest;
@@ -317,7 +317,7 @@ where
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         let mut matched_parts = self.source.key_parts(subject.parts().uri.path());
         let mut parts = self.inner.get(subject).await?;
         parts.append(&mut matched_parts);

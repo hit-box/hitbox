@@ -69,6 +69,52 @@ Feature: Cache FSM Behavior
     And cache should contain value 42
 
   # =============================================================================
+  # Rejected Tags
+  # =============================================================================
+
+  @fsm @tag-rejected
+  Scenario: Rejected request tags bypass the cache
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And request tag extractor rejects the tags
+    And cache is empty
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+    And FSM states should be:
+      | Initial                                                   |
+      | CheckRequestCachePolicy {cache.tag_rejected = fixed_tags} |
+      | PollUpstream                                              |
+      | Response                                                  |
+
+  # Without its tags the read could not see that the entry was invalidated
+  @fsm @tag-rejected
+  Scenario: Rejected request tags do not read a cached value
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And request tag extractor rejects the tags
+    And cache contains fresh value 42
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 42
+
+  # Stored without its tags, the entry could not be invalidated by them
+  @fsm @tag-rejected
+  Scenario: Rejected response tags do not store the response
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And response tag extractor rejects the tags
+    And cache is empty
+    And concurrency control is disabled
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+
+  # =============================================================================
   # Cache Miss - No Dogpile Prevention
   # =============================================================================
 

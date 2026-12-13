@@ -138,7 +138,10 @@ mod tests {
             "etag".into(),
         ))];
         let ext = build_response_boxed::<Full<Bytes>>(configs).unwrap();
-        let (_subject, tags) = ext.extract_tags(response_with(&[("etag", "abc123")])).await;
+        let (_subject, tags) = ext
+            .extract_tags(response_with(&[("etag", "abc123")]))
+            .await
+            .unwrap();
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].as_str(), "etag=abc123");
     }
@@ -152,7 +155,10 @@ mod tests {
             ResponseTagExtractor::Header(HeaderOperation::Simple("etag".into())),
         ];
         let ext = build_response_boxed::<Full<Bytes>>(configs).unwrap();
-        let (_subject, tags) = ext.extract_tags(response_with(&[("etag", "abc123")])).await;
+        let (_subject, tags) = ext
+            .extract_tags(response_with(&[("etag", "abc123")]))
+            .await
+            .unwrap();
         let strs: Vec<&str> = tags.iter().map(|t| t.as_str()).collect();
         assert_eq!(strs, vec!["tier=premium", "etag=abc123"]);
     }

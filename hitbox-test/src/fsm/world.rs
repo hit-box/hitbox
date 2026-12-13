@@ -15,7 +15,7 @@ use hitbox_backend::{CacheBackend, CompositionBackend};
 use hitbox_core::tag::{CacheTag, TagExtractor};
 use hitbox_core::{
     CacheKey, CachePolicy, CacheValue, CacheablePolicyData, CacheableRequest, CacheableResponse,
-    EntityPolicyConfig, Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection,
+    EntityPolicyConfig, Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts,
     NonCacheableRequest, Offload, Predicate, PredicateResult, RequestCachePolicy,
     ResponseCachePolicy, SmolStr, Upstream,
 };
@@ -62,13 +62,25 @@ impl CacheableRequest for SimpleRequest {
                         Ok(key_parts) => key_parts.into_cache_key(),
                         Err(rejected) => {
                             return (
-                                RequestCachePolicy::NonCacheable(rejected.into()),
+                                RequestCachePolicy::NonCacheable(
+                                    NonCacheableRequest::key_rejected(rejected),
+                                ),
                                 Vec::new(),
                             );
                         }
                     };
                     let (request, tags) = match tag_extractor {
-                        Some(te) => te.extract_tags(request).await,
+                        Some(te) => match te.extract_tags(request).await {
+                            Ok(tagged) => tagged,
+                            Err(rejected) => {
+                                return (
+                                    RequestCachePolicy::NonCacheable(
+                                        NonCacheableRequest::tag_rejected(rejected),
+                                    ),
+                                    Vec::new(),
+                                );
+                            }
+                        },
                         None => (request, Vec::new()),
                     };
                     (
@@ -110,7 +122,13 @@ impl CacheableResponse for SimpleResponse {
         match predicates.check(self).await {
             PredicateResult::Cacheable(response) => {
                 let (response, tags) = match tag_extractor {
-                    Some(te) => te.extract_tags(response).await,
+                    Some(te) => match te.extract_tags(response).await {
+                        Ok(tagged) => tagged,
+                        Err(rejected) => {
+                            let (response, _rejection) = rejected.into_parts();
+                            return (CachePolicy::NonCacheable(response), Vec::new());
+                        }
+                    },
                     None => (response, Vec::new()),
                 };
                 (
@@ -190,16 +208,64 @@ impl Extractor for FixedKeyExtractor {
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         if self.reject {
-            return Err(KeyRejected::new(
+            return Err(ExtractorRejected::new(
                 subject,
-                KeyRejection::new("fixed", "the scenario rejects the key"),
+                ExtractorRejection::new("fixed", "the scenario rejects the key"),
             ));
         }
         let mut key_parts = KeyParts::new(subject);
         key_parts.push(KeyPart::new("fixed_key", Some("value")));
         Ok(key_parts)
+    }
+}
+
+/// Gives each request no tags, or rejects its tags when `reject` is set.
+#[derive(Debug)]
+pub struct FixedRequestTags {
+    pub reject: bool,
+}
+
+#[async_trait::async_trait]
+impl TagExtractor for FixedRequestTags {
+    type Subject = SimpleRequest;
+
+    async fn extract_tags(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<(Self::Subject, Vec<CacheTag>), ExtractorRejected<Self::Subject>> {
+        if self.reject {
+            return Err(ExtractorRejected::new(
+                subject,
+                ExtractorRejection::new("fixed_tags", "the scenario rejects the tags"),
+            ));
+        }
+        Ok((subject, Vec::new()))
+    }
+}
+
+/// Gives each response no tags, or rejects its tags when `reject` is set.
+#[derive(Debug)]
+pub struct FixedResponseTags {
+    pub reject: bool,
+}
+
+#[async_trait::async_trait]
+impl TagExtractor for FixedResponseTags {
+    type Subject = SimpleResponse;
+
+    async fn extract_tags(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<(Self::Subject, Vec<CacheTag>), ExtractorRejected<Self::Subject>> {
+        if self.reject {
+            return Err(ExtractorRejected::new(
+                subject,
+                ExtractorRejection::new("fixed_tags", "the scenario rejects the tags"),
+            ));
+        }
+        Ok((subject, Vec::new()))
     }
 }
 
@@ -266,6 +332,10 @@ pub struct FsmConfig {
     pub request_cacheable: bool,
     /// The key extractor rejects the key of each request
     pub key_rejected: bool,
+    /// The request tag extractor rejects the tags of each request
+    pub request_tags_rejected: bool,
+    /// The response tag extractor rejects the tags of each response
+    pub response_tags_rejected: bool,
     pub response_cacheable: bool,
     pub concurrency: Option<ConcurrencyLimit>,
     pub ttl: Option<Duration>,
@@ -360,6 +430,8 @@ impl FsmWorld {
                 cache_enabled: true,
                 request_cacheable: true,
                 key_rejected: false,
+                request_tags_rejected: false,
+                response_tags_rejected: false,
                 response_cacheable: true,
                 concurrency: ConcurrencyLimit::new(1),
                 ttl: Some(Duration::from_secs(60)),
@@ -394,6 +466,12 @@ impl FsmWorld {
         let extractor = Arc::new(FixedKeyExtractor {
             reject: self.config.key_rejected,
         });
+        let request_tags = Arc::new(FixedRequestTags {
+            reject: self.config.request_tags_rejected,
+        });
+        let response_tags = Arc::new(FixedResponseTags {
+            reject: self.config.response_tags_rejected,
+        });
         let concurrency_manager = Arc::new(BroadcastConcurrencyManager::<SimpleResponse>::new());
 
         let policy = Arc::new(if self.config.cache_enabled {
@@ -425,6 +503,8 @@ impl FsmWorld {
             let request_pred = request_pred.clone();
             let response_pred = response_pred.clone();
             let extractor = extractor.clone();
+            let request_tags = request_tags.clone();
+            let response_tags = response_tags.clone();
             let policy = policy.clone();
             let concurrency_manager = concurrency_manager.clone();
             let upstream_call_count = upstream_call_count.clone();
@@ -459,13 +539,15 @@ impl FsmWorld {
                                     .with_policy(CompositionPolicy::new().refill(refill_policy));
                                 let backend = Arc::new(composition);
 
-                                let cache_future = CacheFuture::new(
+                                let cache_future = CacheFuture::new_with_tags(
                                     backend,
                                     SimpleRequest(request_value),
                                     upstream,
                                     request_pred,
                                     response_pred,
                                     extractor,
+                                    request_tags,
+                                    response_tags,
                                     policy,
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
@@ -476,13 +558,15 @@ impl FsmWorld {
                                 // Use single MokaBackend
                                 let backend = Arc::new(single_backend);
 
-                                let cache_future = CacheFuture::new(
+                                let cache_future = CacheFuture::new_with_tags(
                                     backend,
                                     SimpleRequest(request_value),
                                     upstream,
                                     request_pred,
                                     response_pred,
                                     extractor,
+                                    request_tags,
+                                    response_tags,
                                     policy,
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
@@ -539,6 +623,12 @@ impl FsmWorld {
                         })
                         .extractor(FixedKeyExtractor {
                             reject: cfg.key_rejected,
+                        })
+                        .request_tags(FixedRequestTags {
+                            reject: cfg.request_tags_rejected,
+                        })
+                        .response_tags(FixedResponseTags {
+                            reject: cfg.response_tags_rejected,
                         })
                         .policy(policy)
                         .build()

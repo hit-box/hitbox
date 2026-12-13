@@ -42,7 +42,13 @@ impl CacheableResponse for TestResponse {
         match predicates.check(self).await {
             PredicateResult::Cacheable(cacheable) => {
                 let (cacheable, tags) = match tag_extractor {
-                    Some(te) => te.extract_tags(cacheable).await,
+                    Some(te) => match te.extract_tags(cacheable).await {
+                        Ok(tagged) => tagged,
+                        Err(rejected) => {
+                            let (response, _rejection) = rejected.into_parts();
+                            return (CachePolicy::NonCacheable(response), Vec::new());
+                        }
+                    },
                     None => (cacheable, Vec::new()),
                 };
                 match cacheable.into_cached().await {

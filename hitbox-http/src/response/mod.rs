@@ -485,7 +485,15 @@ where
         match predicates.check(self).await {
             PredicateResult::Cacheable(cacheable) => {
                 let (cacheable, tags) = match tag_extractor {
-                    Some(te) => te.extract_tags(cacheable).await,
+                    Some(te) => match te.extract_tags(cacheable).await {
+                        Ok(tagged) => tagged,
+                        // Without its tags the entry could not be invalidated by
+                        // them: serve the response, do not store it
+                        Err(rejected) => {
+                            let (response, _rejection) = rejected.into_parts();
+                            return (CachePolicy::NonCacheable(response), Vec::new());
+                        }
+                    },
                     None => (cacheable, Vec::new()),
                 };
                 match cacheable.into_cached().await {

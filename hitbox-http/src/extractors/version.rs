@@ -4,7 +4,7 @@
 //! in cache keys.
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected};
+use hitbox::{Extractor, ExtractorRejected, KeyPart, KeyParts};
 
 use crate::CacheableHttpRequest;
 
@@ -95,7 +95,7 @@ where
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         let version = format!("{:?}", subject.parts().version);
         let mut parts = self.inner.get(subject).await?;
         parts.push(KeyPart::new("version", Some(version)));

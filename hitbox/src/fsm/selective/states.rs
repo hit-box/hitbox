@@ -12,8 +12,8 @@ use std::time::Instant;
 use futures::future::BoxFuture;
 use hitbox_core::tag::{CacheTag, TagExtractor as _};
 use hitbox_core::{
-    CacheConfigs, CacheKey, Cacheable, Extractor as _, KeyRejected, Offload, Predicate as _,
-    PredicateResult, Upstream,
+    CacheConfigs, CacheKey, Cacheable, Extractor as _, NonCacheableRequest, Offload,
+    Predicate as _, PredicateResult, Upstream,
 };
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, field, span, trace};
@@ -21,7 +21,7 @@ use tracing::{Level, Span, debug, field, span, trace};
 use crate::backend::CacheBackend;
 use crate::concurrency::ConcurrencyManager;
 use crate::fsm::CacheFuture;
-use crate::fsm::states::record_key_rejection;
+use crate::fsm::states::record_rejection;
 use crate::policy::PolicyConfig;
 use crate::{CacheConfig, CacheableRequest, CacheableResponse};
 
@@ -33,8 +33,9 @@ use super::{InnerCacheFuture, ResSubject, TAKE_ERROR};
 // =============================================================================
 
 /// What the extract future of the matched config gives: the request with its cache
-/// key and request tags, or the request back when an extractor rejected the key.
-pub type Extracted<Req> = Result<(Req, CacheKey, Vec<CacheTag>), KeyRejected<Req>>;
+/// key and request tags, or the request back with the reason when an extractor
+/// rejected the key or the request tags.
+pub type Extracted<Req> = Result<(Req, CacheKey, Vec<CacheTag>), NonCacheableRequest<Req>>;
 
 /// Internal state machine for [`super::SelectiveCacheFuture`].
 #[allow(missing_docs)]
@@ -131,9 +132,16 @@ impl CheckPredicate {
                     .tag_invalidation_enabled()
                     .then(|| config.request_tag_extractors());
                 let extract_future = Box::pin(async move {
-                    let (request, cache_key) = ext.get(request).await?.into_cache_key();
+                    let (request, cache_key) = ext
+                        .get(request)
+                        .await
+                        .map_err(NonCacheableRequest::key_rejected)?
+                        .into_cache_key();
                     let (request, request_tags) = match tag_ext {
-                        Some(tag_ext) => tag_ext.extract_tags(request).await,
+                        Some(tag_ext) => tag_ext
+                            .extract_tags(request)
+                            .await
+                            .map_err(NonCacheableRequest::tag_rejected)?,
                         None => (request, Vec::new()),
                     };
                     Ok((request, cache_key, request_tags))
@@ -209,6 +217,7 @@ impl ExtractKey {
                 selective.config_index = config_index,
                 cache.key = field::Empty,
                 cache.key_rejected = field::Empty,
+                cache.tag_rejected = field::Empty,
             ),
         }
     }
@@ -245,9 +254,10 @@ impl ExtractKey {
     {
         let (request, cache_key, request_tags) = match extracted {
             Ok(extracted) => extracted,
-            Err(rejected) => {
-                let (request, rejection) = rejected.into_parts();
-                record_key_rejection(&self.span, &rejection);
+            Err(NonCacheableRequest {
+                request, reason, ..
+            }) => {
+                record_rejection(&self.span, &reason);
                 let upstream = upstream.take().expect(TAKE_ERROR);
                 let upstream_future = upstream.call(request);
                 return ExtractKeyTransition::Passthrough { upstream_future };
@@ -299,11 +309,12 @@ impl ExtractKey {
 pub struct Passthrough {
     /// Tracing span for this state.
     pub span: Span,
-    /// When the upstream call started, for a request whose key an extractor rejected.
+    /// When the upstream call started, for a request whose key or request tags an
+    /// extractor rejected.
     ///
     /// Such a request matched a config, so it is counted as a miss, as `CacheFuture`
     /// counts it. `None` for a request that matched no config: it is not counted.
-    pub key_rejected_at: Option<Instant>,
+    pub rejected_at: Option<Instant>,
 }
 
 impl Passthrough {
@@ -311,14 +322,15 @@ impl Passthrough {
     pub fn new(parent: &Span) -> Self {
         Self {
             span: span!(parent: parent, Level::TRACE, "fsm.Passthrough"),
-            key_rejected_at: None,
+            rejected_at: None,
         }
     }
 
-    /// Create a new Passthrough state for a request whose key an extractor rejected.
-    pub fn key_rejected(parent: &Span) -> Self {
+    /// Create a new Passthrough state for a request whose key or request tags an
+    /// extractor rejected.
+    pub fn rejected(parent: &Span) -> Self {
         Self {
-            key_rejected_at: Some(Instant::now()),
+            rejected_at: Some(Instant::now()),
             ..Self::new(parent)
         }
     }

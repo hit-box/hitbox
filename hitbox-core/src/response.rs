@@ -120,7 +120,14 @@ pub enum CacheState<Cached> {
 ///         match predicates.check(self).await {
 ///             PredicateResult::Cacheable(data) => {
 ///                 let (data, tags) = match tag_extractor {
-///                     Some(te) => te.extract_tags(data).await,
+///                     Some(te) => match te.extract_tags(data).await {
+///                         Ok(tagged) => tagged,
+///                         // Without its tags the entry could not be invalidated
+///                         Err(rejected) => {
+///                             let (data, _rejection) = rejected.into_parts();
+///                             return (CachePolicy::NonCacheable(data), Vec::new());
+///                         }
+///                     },
 ///                     None => (data, Vec::new()),
 ///                 };
 ///                 let cached = data.body.clone();
@@ -230,9 +237,17 @@ macro_rules! impl_cacheable_response_for_scalar {
                     match predicates.check(self).await {
                         PredicateResult::Cacheable(data) => {
                             let (data, tags) = match tag_extractor {
-                    Some(te) => te.extract_tags(data).await,
-                    None => (data, Vec::new()),
-                };
+                                Some(te) => match te.extract_tags(data).await {
+                                    Ok(tagged) => tagged,
+                                    // Without its tags the entry could not be
+                                    // invalidated: serve it, do not store it
+                                    Err(rejected) => {
+                                        let (data, _rejection) = rejected.into_parts();
+                                        return (CachePolicy::NonCacheable(data), Vec::new());
+                                    }
+                                },
+                                None => (data, Vec::new()),
+                            };
                             let cached = data.clone();
                             (
                                 CachePolicy::Cacheable(CacheValue::from_config(cached, config)),
@@ -294,7 +309,15 @@ where
         match predicates.check(self).await {
             PredicateResult::Cacheable(data) => {
                 let (data, tags) = match tag_extractor {
-                    Some(te) => te.extract_tags(data).await,
+                    Some(te) => match te.extract_tags(data).await {
+                        Ok(tagged) => tagged,
+                        // Without its tags the entry could not be invalidated:
+                        // serve it, do not store it
+                        Err(rejected) => {
+                            let (data, _rejection) = rejected.into_parts();
+                            return (CachePolicy::NonCacheable(data), Vec::new());
+                        }
+                    },
                     None => (data, Vec::new()),
                 };
                 let cached = data.clone();
@@ -402,7 +425,15 @@ where
             Ok(response) => match predicates.check(response).await {
                 PredicateResult::Cacheable(cacheable) => {
                     let (cacheable, tags) = match tag_extractor {
-                        Some(te) => te.extract_tags(cacheable).await,
+                        Some(te) => match te.extract_tags(cacheable).await {
+                            Ok(tagged) => tagged,
+                            // Without its tags the entry could not be
+                            // invalidated: serve it, do not store it
+                            Err(rejected) => {
+                                let (res, _rejection) = rejected.into_parts();
+                                return (CachePolicy::NonCacheable(Ok(res)), Vec::new());
+                            }
+                        },
                         None => (cacheable, Vec::new()),
                     };
                     match cacheable.into_cached().await {

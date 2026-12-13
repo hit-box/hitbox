@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use hitbox::predicate::{Neutral, Not};
 use hitbox::tag::NeutralTagExtractor;
 use hitbox::{
-    CachePolicy, CacheableRequest, Extractor, KeyParts, KeyRejected, KeyRejection,
+    CachePolicy, CacheableRequest, Extractor, ExtractorRejected, ExtractorRejection, KeyParts,
     NonCacheableReason,
 };
 use hitbox_derive::CacheableRequest;
@@ -36,10 +36,10 @@ where
 {
     type Subject = S;
 
-    async fn get(&self, subject: S) -> Result<KeyParts<S>, KeyRejected<S>> {
-        Err(KeyRejected::new(
+    async fn get(&self, subject: S) -> Result<KeyParts<S>, ExtractorRejected<S>> {
+        Err(ExtractorRejected::new(
             subject,
-            KeyRejection::new("test", "bad input"),
+            ExtractorRejection::new("test", "bad input"),
         ))
     }
 }

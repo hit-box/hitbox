@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
+- A request whose configured request tags cannot be extracted (for example a `Body` tag on a body that fails to read) is not cached, and a response whose response tags cannot be extracted is not stored; they were tagged with nothing ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - **Breaking:** the `Path` extractor is an enum (`Pattern`, `Regex`) instead of a tuple struct; `Path::new` still makes a pattern ([#343](https://github.com/hit-box/hitbox/pull/343))
 - **Breaking:** `extractors::path::Path::into_extractors` returns `Result`, as the other extractors do ([#327](https://github.com/hit-box/hitbox/pull/327))
 - **Breaking:** path patterns follow the `matchit` syntax of hitbox-http: the rest of the path is `{*name}` instead of `{name}*` and is never empty (`Path: /files/{*path}` does not match `/files/`), and `{name:regex}` is replaced by `Path: {regex: ...}` ([#327](https://github.com/hit-box/hitbox/pull/327))

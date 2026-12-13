@@ -24,7 +24,7 @@
 use std::collections::HashMap;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected, KeyRejection};
+use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
 use regex::Regex;
 
 pub use super::transform::Transform;
@@ -238,16 +238,16 @@ where
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         // A query that does not parse has no key. An empty map in its place would
         // give the request the key of the same path without a query
         let query_map = match subject.parts().uri.query().map(parse) {
             None => HashMap::new(),
             Some(Some(query_map)) => query_map,
             Some(None) => {
-                return Err(KeyRejected::new(
+                return Err(ExtractorRejected::new(
                     subject,
-                    KeyRejection::new("query", "the query string failed to parse"),
+                    ExtractorRejection::new("query", "the query string failed to parse"),
                 ));
             }
         };

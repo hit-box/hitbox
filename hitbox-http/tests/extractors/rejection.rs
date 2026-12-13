@@ -6,7 +6,7 @@ use std::io::{Error, ErrorKind};
 use bytes::Bytes;
 use futures::stream::{self, Iter};
 use hitbox::predicate::{Neutral, Not};
-use hitbox::tag::NeutralTagExtractor;
+use hitbox::tag::{ExtractorExt, NeutralTagExtractor};
 use hitbox::{CachePolicy, CacheableRequest, Extractor, NonCacheableReason};
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::extractors::body::{BodyConfig, BodyExtractor};
@@ -93,6 +93,33 @@ async fn request_with_a_rejected_key_is_not_cacheable() {
     };
     assert_eq!(rejection.source(), "body");
     assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn request_with_rejected_tags_is_not_cacheable() {
+    // The key needs no body; the request tags read it, and the body fails
+    let tags_from_body = NeutralExtractor::new()
+        .body(BodyConfig::new().hash())
+        .into_tag_extractor();
+
+    let (policy, tags) = request_with_failing_body()
+        .cache_policy(
+            Neutral::new(),
+            NeutralExtractor::new(),
+            Some(tags_from_body),
+        )
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("a request with rejected tags must not be cacheable");
+    };
+    let NonCacheableReason::TagRejected(rejection) = non_cacheable.reason else {
+        panic!("the reason must be the rejected tags");
+    };
+    assert_eq!(rejection.source(), "body");
+    assert!(tags.is_empty());
+    // The request comes back for the upstream
+    assert_eq!(non_cacheable.request.into_request().uri().path(), "/upload");
 }
 
 fn request_with_uri(uri: &str) -> CacheableHttpRequest<Empty<Bytes>> {

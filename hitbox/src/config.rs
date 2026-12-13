@@ -30,7 +30,7 @@ pub type BoxTagExtractor<S> = Box<dyn TagExtractor<Subject = S> + Send + Sync>;
 /// # Example
 ///
 /// ```
-/// use hitbox::{Config, Extractor, KeyParts, KeyRejected};
+/// use hitbox::{Config, Extractor, KeyParts, ExtractorRejected};
 /// use hitbox::policy::PolicyConfig;
 /// use hitbox::predicate::Neutral;
 /// use std::time::Duration;
@@ -42,7 +42,7 @@ pub type BoxTagExtractor<S> = Box<dyn TagExtractor<Subject = S> + Send + Sync>;
 /// #     async fn get(
 /// #         &self,
 /// #         subject: Self::Subject,
-/// #     ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+/// #     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
 /// #         Ok(KeyParts::new(subject))
 /// #     }
 /// # }

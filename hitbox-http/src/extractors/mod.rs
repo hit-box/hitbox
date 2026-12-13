@@ -55,7 +55,7 @@
 use std::marker::PhantomData;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyParts, KeyRejected};
+use hitbox::{Extractor, ExtractorRejected, KeyParts};
 
 use crate::CacheableHttpRequest;
 
@@ -130,7 +130,7 @@ where
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         Ok(KeyParts::new(subject))
     }
 }

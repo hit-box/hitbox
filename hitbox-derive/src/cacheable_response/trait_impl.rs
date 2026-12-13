@@ -58,7 +58,18 @@ impl<'a> CacheableResponseImpl<'a> {
                         hitbox::predicate::PredicateResult::Cacheable(data) => {
                             let (data, tags) = match tag_extractor {
                                 ::std::option::Option::Some(__te) => {
-                                    __te.extract_tags(data).await
+                                    match __te.extract_tags(data).await {
+                                        ::std::result::Result::Ok(tagged) => tagged,
+                                        // Without its tags the entry could not be
+                                        // invalidated: serve it, do not store it
+                                        ::std::result::Result::Err(rejected) => {
+                                            let (data, _rejection) = rejected.into_parts();
+                                            return (
+                                                hitbox::CachePolicy::NonCacheable(data),
+                                                ::std::vec::Vec::new(),
+                                            );
+                                        }
+                                    }
                                 }
                                 ::std::option::Option::None => {
                                     (data, ::std::vec::Vec::new())
@@ -129,7 +140,18 @@ impl<'a> CacheableResponseImpl<'a> {
                         hitbox::predicate::PredicateResult::Cacheable(data) => {
                             let (data, tags) = match tag_extractor {
                                 ::std::option::Option::Some(__te) => {
-                                    __te.extract_tags(data).await
+                                    match __te.extract_tags(data).await {
+                                        ::std::result::Result::Ok(tagged) => tagged,
+                                        // Without its tags the entry could not be
+                                        // invalidated: serve it, do not store it
+                                        ::std::result::Result::Err(rejected) => {
+                                            let (data, _rejection) = rejected.into_parts();
+                                            return (
+                                                hitbox::CachePolicy::NonCacheable(data),
+                                                ::std::vec::Vec::new(),
+                                            );
+                                        }
+                                    }
                                 }
                                 ::std::option::Option::None => {
                                     (data, ::std::vec::Vec::new())

@@ -23,7 +23,7 @@
 use std::borrow::Cow;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, KeyPart, KeyParts, KeyRejected};
+use hitbox::{Extractor, ExtractorRejected, KeyPart, KeyParts};
 use http::HeaderValue;
 use regex::Regex;
 
@@ -287,7 +287,7 @@ where
     async fn get(
         &self,
         subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, KeyRejected<Self::Subject>> {
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         let mut extracted_parts = self.config.select(&subject.parts().headers);
         let mut parts = self.inner.get(subject).await?;
         parts.append(&mut extracted_parts);

@@ -138,11 +138,26 @@ macro_rules! impl_cacheable_request_for_args {
                             let (subject, key) = match extractors.get(subject).await {
                                 Ok(parts) => parts.into_cache_key(),
                                 Err(rejected) => {
-                                    return (CachePolicy::NonCacheable(rejected.into()), Vec::new());
+                                    return (
+                                        CachePolicy::NonCacheable(NonCacheableRequest::key_rejected(
+                                            rejected,
+                                        )),
+                                        Vec::new(),
+                                    );
                                 }
                             };
                             let (subject, tags) = match tag_extractor {
-                                Some(te) => te.extract_tags(subject).await,
+                                Some(te) => match te.extract_tags(subject).await {
+                                    Ok(tagged) => tagged,
+                                    Err(rejected) => {
+                                        return (
+                                            CachePolicy::NonCacheable(
+                                                NonCacheableRequest::tag_rejected(rejected),
+                                            ),
+                                            Vec::new(),
+                                        );
+                                    }
+                                },
                                 None => (subject, Vec::new()),
                             };
                             (
@@ -187,11 +202,26 @@ macro_rules! impl_cacheable_request_for_args {
                             let (subject, key) = match extractors.get(subject).await {
                                 Ok(parts) => parts.into_cache_key(),
                                 Err(rejected) => {
-                                    return (CachePolicy::NonCacheable(rejected.into()), Vec::new());
+                                    return (
+                                        CachePolicy::NonCacheable(NonCacheableRequest::key_rejected(
+                                            rejected,
+                                        )),
+                                        Vec::new(),
+                                    );
                                 }
                             };
                             let (subject, tags) = match tag_extractor {
-                                Some(te) => te.extract_tags(subject).await,
+                                Some(te) => match te.extract_tags(subject).await {
+                                    Ok(tagged) => tagged,
+                                    Err(rejected) => {
+                                        return (
+                                            CachePolicy::NonCacheable(
+                                                NonCacheableRequest::tag_rejected(rejected),
+                                            ),
+                                            Vec::new(),
+                                        );
+                                    }
+                                },
                                 None => (subject, Vec::new()),
                             };
                             (
