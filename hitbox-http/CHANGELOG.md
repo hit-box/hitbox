@@ -14,7 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking:** `ResponseHeaderTagExtractor` returns the `Result` of `TagExtractor::extract_tags`; a request whose tags are rejected is not cached, and a response whose tags are rejected is not stored ([#348](https://github.com/hit-box/hitbox/pull/348))
-- **Breaking:** `JqExpression::compile`, `body::Operation::jq` and `BodyConfig::jq` return `JqExpressionError` instead of a `String`; it names the expression, as `PathPatternError` names a path pattern ([#346](https://github.com/hit-box/hitbox/pull/346))
+- **Breaking:** `JqExpression::compile`, `body::Operation::jq` and `BodyConfig::jq` return `JqExpressionError` instead of a `String`; it names the expression and tells a syntax error from an unsupported module `include`, as `PathPatternError` names a path pattern ([#346](https://github.com/hit-box/hitbox/pull/346))
 - **Breaking:** `Transform::apply` replaces the free functions `apply_hash`, `apply_single_transform` and `apply_transform_chain` of `extractors::transform` ([#346](https://github.com/hit-box/hitbox/pull/346))
 - **Breaking:** the extractors return `Result` from `Extractor::get`, as the trait of hitbox-core now does; the body extractor needs `ReqBody::Error: Debug` ([#344](https://github.com/hit-box/hitbox/pull/344))
 - **Breaking:** the operation enums of the predicates (`Operation` of `method`, `path`, `query`, `header`, `status`, `version` and `body`, `PlainOperation`, `JqOperation`) are `#[non_exhaustive]`, so a later release can add an operation; a `match` on one needs a wildcard arm ([#342](https://github.com/hit-box/hitbox/pull/342))

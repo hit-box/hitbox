@@ -9,7 +9,7 @@ use std::str::FromStr;
 use std::sync::Arc;
 
 use http::Extensions;
-use jaq_core::load::{Arena, File, Loader};
+use jaq_core::load::{Arena, Error as LoadError, Errors as LoadErrors, File, Loader};
 use jaq_core::native::{self, Fun, bome, v};
 use jaq_core::{Compiler, Ctx, DataT, RunPtr, ValXs, Vars, data};
 use jaq_json::{Num, Rc, Val, read};
@@ -77,7 +77,7 @@ impl JqExpression {
         let arena = Arena::default();
         let modules = loader
             .load(&arena, program)
-            .map_err(|e| rejected(format!("it does not parse: {e:?}")))?;
+            .map_err(|errors| rejected(load_reason(&errors)))?;
         let funs = jaq_core::funs()
             .chain(jaq_std::funs())
             .chain(jaq_json::funs())
@@ -177,6 +177,29 @@ impl fmt::Display for JqExpressionError {
 }
 
 impl std::error::Error for JqExpressionError {}
+
+/// Says why the jq loader rejected an expression.
+///
+/// The loader reads no modules, so an `include` or `import` fails as an
+/// input/output error of the module. That is not a syntax error, and the message
+/// names the modules instead.
+fn load_reason(errors: &LoadErrors<&str, ()>) -> String {
+    let modules: Vec<&str> = errors
+        .iter()
+        .flat_map(|(_, error)| match error {
+            LoadError::Io(modules) => modules.iter().map(|(name, _)| *name).collect(),
+            LoadError::Lex(_) | LoadError::Parse(_) => Vec::new(),
+        })
+        .collect();
+    if modules.is_empty() {
+        format!("it does not parse: {errors:?}")
+    } else {
+        format!(
+            "it includes or imports a module ({}), and hitbox loads no jq modules",
+            modules.join(", ")
+        )
+    }
+}
 
 /// Functions hitbox adds to the jq standard library.
 ///
@@ -331,6 +354,19 @@ mod tests {
             message.starts_with("invalid jq expression `.user |`: it does not parse: "),
             "{message}"
         );
+    }
+
+    #[test]
+    fn expression_that_includes_a_module_is_not_a_parse_error() {
+        // The expression is valid jq; the loader reads no modules
+        let error = JqExpression::compile(r#"include "helpers"; ."#).unwrap_err();
+        let message = error.to_string();
+        assert!(!message.contains("does not parse"), "{message}");
+        assert!(
+            message.contains("includes or imports a module"),
+            "{message}"
+        );
+        assert!(message.contains("helpers"), "{message}");
     }
 
     #[test]
