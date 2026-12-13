@@ -1,5 +1,5 @@
 use crate::app::app;
-use crate::core::{HitboxWorld, StepExt};
+use crate::core::{HitboxWorld, StepExt, raw_query};
 use anyhow::{Error, anyhow};
 use axum_test::TestServer;
 use chrono::Utc;
@@ -156,17 +156,11 @@ async fn concurrent_requests(
         .iter()
         .map(|h| (h.name.clone(), h.value.clone()))
         .collect();
+    let raw_query = raw_query(&request_spec.url);
     let query_params: Vec<_> = request_spec
-        .url
-        .query_params()
+        .querystring
         .iter()
         .map(|p| (p.name.clone(), p.value.clone()))
-        .chain(
-            request_spec
-                .querystring
-                .iter()
-                .map(|p| (p.name.clone(), p.value.clone())),
-        )
         .collect();
 
     // Spawn concurrent requests
@@ -176,6 +170,7 @@ async fn concurrent_requests(
             let path = path.clone();
             let method = method.clone();
             let headers = headers.clone();
+            let raw_query = raw_query.clone();
             let query_params = query_params.clone();
 
             tokio::spawn(async move {
@@ -188,6 +183,10 @@ async fn concurrent_requests(
 
                 for (name, value) in &headers {
                     request = request.add_header(name, value);
+                }
+
+                if let Some(raw_query) = &raw_query {
+                    request = request.add_raw_query_param(raw_query);
                 }
 
                 for (name, value) in &query_params {

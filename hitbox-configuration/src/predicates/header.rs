@@ -5,7 +5,7 @@
 
 use http::header::{HeaderName, HeaderValue as HttpHeaderValue};
 use indexmap::IndexMap;
-use regex::Regex;
+use regex::bytes::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::error::ConfigError;

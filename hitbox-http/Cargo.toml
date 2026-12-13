@@ -30,7 +30,7 @@ chrono = { workspace = true }
 hyper = { workspace = true }
 futures = { workspace = true }
 pin-project = { workspace = true }
-serde_qs = "0.15"
+percent-encoding = "2"
 serde = { workspace = true }
 serde_json = { workspace = true }
 jaq-core = "3.1"
@@ -66,6 +66,8 @@ tokio = { workspace = true, features = [
 criterion = { workspace = true, features = ["html_reports", "async_tokio"] }
 ron = "0.12.0"
 rkyv = { workspace = true }
+# The reference parser in the query tests
+form_urlencoded = "1"
 
 [[bench]]
 name = "predicate_performance"

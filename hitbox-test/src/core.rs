@@ -21,7 +21,18 @@ use axum_test::{TestResponse, TestServer};
 use cucumber::World;
 use cucumber::gherkin::Step;
 use hitbox::{Extractor, Predicate};
-use hurl::http::{Body, RequestSpec};
+use hurl::http::{Body, RequestSpec, Url};
+
+/// The query of a hurl URL, as written in the scenario.
+///
+/// The request sends it as written: to decode it into pairs and encode them again
+/// would change bytes such as `%FF`.
+pub(crate) fn raw_query(url: &Url) -> Option<String> {
+    let raw = url.raw();
+    let (_, query) = raw.split_once('?')?;
+    let query = query.split('#').next().unwrap_or_default();
+    (!query.is_empty()).then(|| query.to_owned())
+}
 
 #[derive(Debug, Default)]
 pub struct State {
@@ -172,9 +183,9 @@ impl HitboxWorld {
         for header in &request_spec.headers {
             request = request.add_header(&header.name, &header.value);
         }
-        // Add query params from URL
-        for param in request_spec.url.query_params() {
-            request = request.add_query_param(&param.name, &param.value);
+        // Add the query of the URL
+        if let Some(raw_query) = raw_query(&request_spec.url) {
+            request = request.add_raw_query_param(&raw_query);
         }
         // Add query params from [Query] section
         for param in &request_spec.querystring {

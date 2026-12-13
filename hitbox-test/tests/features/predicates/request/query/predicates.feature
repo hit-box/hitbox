@@ -201,3 +201,43 @@ Feature: Request Query Predicate Functionality
     Then response status is 200
     And response header "X-Cache-Status" is "MISS"
     And cache has 0 records
+
+  @request @query
+  Scenario: Value of a repeated query parameter matches
+    Given request predicates
+      ```yaml
+      - Query:
+          tag: { eq: "http" }
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime?tag=rust&tag=http
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records
+
+  # "Do not cache previews": a byte that is not UTF-8 in another parameter must
+  # not hide `preview=true`, or `Not` would make the preview cacheable
+  @request @query
+  Scenario: A negated query predicate sees its parameter next to a byte that is not UTF-8
+    Given request predicates
+      ```yaml
+      Not:
+        Query:
+          preview: { eq: "true" }
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime?preview=true&x=%FF
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime?x=%FF
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records

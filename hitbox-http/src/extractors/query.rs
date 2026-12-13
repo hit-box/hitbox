@@ -21,7 +21,7 @@
 //! # let _: &Query<Query<Method<NeutralExtractor<Empty<Bytes>>>>> = &extractor;
 //! ```
 
-use std::collections::HashMap;
+use std::str;
 
 use async_trait::async_trait;
 use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
@@ -30,9 +30,14 @@ use regex::Regex;
 pub use super::transform::Transform;
 use super::transform::apply_transform_chain;
 use crate::CacheableHttpRequest;
-use crate::query::parse;
+use crate::query::QueryParams;
 
 /// Selects which query parameters to extract.
+///
+/// A selector is compared with the name of a parameter as the
+/// [query parser](crate::query) reads it, without the `[]` list suffix: the
+/// name `tags` selects the list `tags[]=a&tags[]=b`, and the name `tags[]`
+/// does not.
 #[derive(Debug, Clone)]
 pub enum NameSelector {
     /// Match a single parameter by exact name.
@@ -40,6 +45,9 @@ pub enum NameSelector {
     /// Match all parameters starting with a prefix.
     ///
     /// Results are sorted by parameter name for deterministic cache keys.
+    ///
+    /// The prefix `page[` selects `page[number]` and `page[size]`. It does not
+    /// select the list `page[]=1`, because the name of that list is `page`.
     Starts(String),
 }
 
@@ -126,7 +134,10 @@ impl From<String> for QueryConfig {
 /// Extracts query parameters as cache key parts.
 ///
 /// Supports flexible parameter selection, value extraction, and transformation.
-/// Array parameters (e.g., `color[]=red&color[]=blue`) are handled correctly.
+/// A parameter that repeats (`color=red&color=blue` or `color[]=red&color[]=blue`)
+/// gives one key part per value, in the order of the query. A nested parameter
+/// is selected by its full name, for example `filter[status]`. See
+/// [`query`](crate::query) for the syntax.
 ///
 /// # Key Parts Generated
 ///
@@ -137,16 +148,20 @@ impl From<String> for QueryConfig {
 /// # Rejection
 ///
 /// The extractor rejects the cache key, with the source `"query"`, when the
-/// request has a query string that [`parse`] cannot read, whichever parameter
-/// is selected: a nested key (`filter[status]=active`) or a key that repeats
-/// without brackets (`color=red&color=blue`). The request is then not cached.
-/// A request without a query string is not rejected.
+/// name or a value of a selected parameter is not UTF-8 after percent-decoding
+/// (`q=%FF`). Key parts hold text, and such bytes have no exact text, so two
+/// different requests could get one key. The request is then not cached.
+///
+/// Parameters that are not selected do not matter: with the selector `page`,
+/// `?page=2&x=%FF` gets the key of `?page=2`. A request without a query string
+/// is not rejected.
 ///
 /// # Performance
 ///
-/// - Query string parsing allocates a `HashMap` for parameter lookup
-/// - When using [`NameSelector::Starts`], results are sorted alphabetically
-///   for deterministic cache keys (O(n log n) where n is matched parameters)
+/// - Each query extractor in a chain parses the query string into a list of
+///   pairs
+/// - When using [`NameSelector::Starts`], results are sorted by name for
+///   deterministic cache keys (O(n log n) where n is matched parameters)
 /// - Regex extraction ([`ValueExtractor::Regex`]) compiles the pattern once
 ///   at construction time
 #[derive(Debug)]
@@ -239,49 +254,48 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        // A query that does not parse has no key. An empty map in its place would
-        // give the request the key of the same path without a query
-        let query_map = match subject.parts().uri.query().map(parse) {
-            None => HashMap::new(),
-            Some(Some(query_map)) => query_map,
-            Some(None) => {
+        let params = subject
+            .parts()
+            .uri
+            .query()
+            .map(QueryParams::parse)
+            .unwrap_or_default();
+
+        let selected: Vec<(&[u8], &[u8])> = match &self.name_selector {
+            NameSelector::Exact(name) => params
+                .iter()
+                .filter(|(candidate, _)| *candidate == name.as_bytes())
+                .collect(),
+            NameSelector::Starts(prefix) => {
+                let mut selected: Vec<(&[u8], &[u8])> = params
+                    .iter()
+                    .filter(|(candidate, _)| candidate.starts_with(prefix.as_bytes()))
+                    .collect();
+                // Sorted by name for deterministic cache keys. The sort is
+                // stable, so the values of one name keep the order of the query
+                selected.sort_by(|a, b| a.0.cmp(b.0));
+                selected
+            }
+        };
+
+        let mut extracted_parts = Vec::with_capacity(selected.len());
+        for (name, value) in selected {
+            // Key parts hold text, and bytes that are not UTF-8 have no exact
+            // text: a lossy reading would give `q=%FF` and `q=%FE` one key
+            let (Ok(name), Ok(value)) = (str::from_utf8(name), str::from_utf8(value)) else {
                 return Err(ExtractorRejected::new(
                     subject,
-                    ExtractorRejection::new("query", "the query string failed to parse"),
+                    ExtractorRejection::new(
+                        "query",
+                        "a selected query parameter is not UTF-8 after percent-decoding",
+                    ),
                 ));
+            };
+            if let Some(extracted) = extract_value(value, &self.value_extractor) {
+                let extracted = apply_transform_chain(extracted, &self.transforms);
+                extracted_parts.push(KeyPart::new(name, Some(extracted)));
             }
-        };
-
-        let mut extracted_parts: Vec<KeyPart> = match &self.name_selector {
-            NameSelector::Exact(name) => query_map
-                .get(name)
-                .map(|v| v.inner())
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|value| {
-                    extract_value(&value, &self.value_extractor)
-                        .map(|v| apply_transform_chain(v, &self.transforms))
-                        .map(|v| KeyPart::new(name.clone(), Some(v)))
-                })
-                .collect(),
-
-            NameSelector::Starts(prefix) => {
-                let mut parts: Vec<KeyPart> = query_map
-                    .iter()
-                    .filter(|(name, _)| name.starts_with(prefix.as_str()))
-                    .flat_map(|(name, value)| {
-                        value.inner().into_iter().filter_map(|v| {
-                            extract_value(&v, &self.value_extractor)
-                                .map(|extracted| apply_transform_chain(extracted, &self.transforms))
-                                .map(|extracted| KeyPart::new(name.clone(), Some(extracted)))
-                        })
-                    })
-                    .collect();
-                // Sort by parameter name for deterministic cache keys
-                parts.sort_by(|a, b| a.key().cmp(b.key()));
-                parts
-            }
-        };
+        }
 
         let mut parts = self.inner.get(subject).await?;
         parts.append(&mut extracted_parts);

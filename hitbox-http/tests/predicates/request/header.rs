@@ -1,12 +1,87 @@
 use bytes::Bytes;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateExt, PredicateResult};
 use hitbox_http::predicates::NeutralRequestPredicate;
 use hitbox_http::predicates::request::HeaderPredicate;
 use hitbox_http::predicates::request::header::Operation;
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
 use http::{HeaderName, HeaderValue, Request};
 use http_body_util::Empty;
-use regex::Regex;
+use regex::bytes::Regex;
+
+/// A request with one header whose value is the given bytes.
+fn request_with_header_bytes(name: &str, value: &[u8]) -> CacheableHttpRequest<Empty<Bytes>> {
+    let request = Request::builder()
+        .header(name, HeaderValue::from_bytes(value).unwrap())
+        .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+        .unwrap();
+    CacheableHttpRequest::from_request(request)
+}
+
+#[cfg(test)]
+mod value_bytes_tests {
+    use super::*;
+
+    // Before the values were compared as bytes, `Contains` and `Regex` did not
+    // match any value with a byte outside visible ASCII
+    const DRAFT_UTF8: &[u8] = "draft – café".as_bytes();
+    const DRAFT_LATIN1: &[u8] = b"draft caf\xE9";
+
+    #[tokio::test]
+    async fn test_contains_matches_a_value_outside_ascii() {
+        for value in [DRAFT_UTF8, DRAFT_LATIN1] {
+            let predicate = NeutralRequestPredicate::new()
+                .header(Operation::contains("x-mode".parse().unwrap(), "draft"));
+            let prediction = predicate
+                .check(request_with_header_bytes("x-mode", value))
+                .await;
+            assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_contains_matches_text_outside_ascii() {
+        let predicate = NeutralRequestPredicate::new()
+            .header(Operation::contains("x-mode".parse().unwrap(), "café"));
+        let prediction = predicate
+            .check(request_with_header_bytes("x-mode", DRAFT_UTF8))
+            .await;
+        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+
+        // The Latin-1 `é` is another byte: no match
+        let predicate = NeutralRequestPredicate::new()
+            .header(Operation::contains("x-mode".parse().unwrap(), "café"));
+        let prediction = predicate
+            .check(request_with_header_bytes("x-mode", DRAFT_LATIN1))
+            .await;
+        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+    }
+
+    #[tokio::test]
+    async fn test_regex_matches_a_value_outside_ascii() {
+        for value in [DRAFT_UTF8, DRAFT_LATIN1] {
+            let predicate = NeutralRequestPredicate::new()
+                .header(Operation::regex("x-mode".parse().unwrap(), r"^draft\s").unwrap());
+            let prediction = predicate
+                .check(request_with_header_bytes("x-mode", value))
+                .await;
+            assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        }
+    }
+
+    #[tokio::test]
+    async fn test_not_still_declines_a_value_outside_ascii() {
+        // "Do not cache drafts": a byte outside ASCII must not hide the word
+        for value in [DRAFT_UTF8, DRAFT_LATIN1] {
+            let predicate = NeutralRequestPredicate::new()
+                .header(Operation::contains("x-mode".parse().unwrap(), "draft"))
+                .not();
+            let prediction = predicate
+                .check(request_with_header_bytes("x-mode", value))
+                .await;
+            assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        }
+    }
+}
 
 #[cfg(test)]
 mod eq_tests {
