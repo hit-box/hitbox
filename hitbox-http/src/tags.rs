@@ -134,7 +134,7 @@ mod tests {
     async fn emits_one_tag_per_value_of_a_repeated_header() {
         let ext = ResponseHeaderTagExtractor::<Full<Bytes>>::new("x-tag");
         let resp = response_with(&[("x-tag", "user-1"), ("x-tag", "team-7")]);
-        let (_subject, tags) = ext.extract_tags(resp).await;
+        let (_subject, tags) = ext.extract_tags(resp).await.unwrap();
         let tags: Vec<_> = tags.iter().map(|tag| tag.as_str()).collect();
         assert_eq!(tags, ["x-tag=user-1", "x-tag=team-7"]);
     }
