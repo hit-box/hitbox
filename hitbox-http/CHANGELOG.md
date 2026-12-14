@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
-- **Breaking:** predicates and their `check` methods return `PredicateResult::Match` and `NoMatch` (were `Cacheable` and `NonCacheable`) ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** predicates and their `check` methods return `PredicateResult::Match` and `NoMatch` (were `Cacheable` and `NonCacheable`) ([#353](https://github.com/hit-box/hitbox/pull/353))
 - **Breaking:** a 5xx response is an upstream error (`CacheableResponse::is_error`): it is served and never stored, whatever the response predicates say, and a refresh that gets one keeps the cached entry ([#352](https://github.com/hit-box/hitbox/pull/352))
 - `BufferedBody::collect` keeps the bytes read before a stream error: the returned body gives them, then the error, where they were dropped. A predicate or extractor that reads the body, such as a jq error predicate, no longer cuts them off the request that goes upstream or the response that goes to the client. Error predicates run before response predicates, so start a body-reading error chain with its own size limit ([#352](https://github.com/hit-box/hitbox/pull/352))
 - **Breaking:** body predicates fail (`PredicateFailed`) on a body that fails to read, a body that is not JSON for jq, or a jq run-time error, where they said no and `.not()` made the request cacheable; an empty body under jq is a no ([#351](https://github.com/hit-box/hitbox/pull/351))
