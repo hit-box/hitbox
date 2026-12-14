@@ -31,14 +31,14 @@ pub use policy::{
     PolicyConfig, PolicyConfigBuilder, StalePolicy, TagInvalidation,
 };
 pub use predicate::{
-    And, Neutral, Not, Or, Predicate, PredicateExt, PredicateFailed, PredicateFailure,
+    And, Neutral, Never, Not, Or, Predicate, PredicateExt, PredicateFailed, PredicateFailure,
     PredicateResult,
 };
 pub use request::{
     CacheablePolicyData, CacheableRequest, NonCacheableReason, NonCacheableRequest,
     RequestCachePolicy,
 };
-pub use response::{CacheState, CacheableResponse, ResponseCachePolicy};
+pub use response::{CacheState, CacheableResponse, ResponseCachePolicy, check_error};
 #[doc(hidden)]
 pub use serde;
 #[doc(hidden)]

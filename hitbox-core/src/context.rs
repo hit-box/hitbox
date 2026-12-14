@@ -8,6 +8,7 @@ use crate::label::BackendLabel;
 
 /// Whether the request resulted in a cache hit, miss, or stale data.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum CacheStatus {
     /// Cache hit - valid cached data was found and returned.
     Hit,

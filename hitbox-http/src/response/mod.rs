@@ -8,6 +8,7 @@ use futures::FutureExt;
 use futures::future::BoxFuture;
 use hitbox::{
     CachePolicy, CacheValue, CacheableResponse, EntityPolicyConfig, Predicate, ResponseCachePolicy,
+    check_error,
     predicate::PredicateResult,
     tag::{CacheTag, TagExtractor},
 };
@@ -473,17 +474,25 @@ where
     type IntoCachedFuture = BoxFuture<'static, CachePolicy<Self::Cached, Self>>;
     type FromCachedFuture = Ready<Self>;
 
-    async fn cache_policy<P, TE>(
+    async fn cache_policy<P, EP, TE>(
         self,
         predicates: P,
+        error_predicates: EP,
         tag_extractor: Option<TE>,
         config: &EntityPolicyConfig,
     ) -> (ResponseCachePolicy<Self>, Vec<CacheTag>)
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
+        EP: Predicate<Subject = Self::Subject> + Send + Sync,
         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
-        match predicates.check(self).await {
+        // A 5xx, or a response that the error predicates match: serve it, do not
+        // store it
+        let response = match check_error(self, &error_predicates).await {
+            Ok(response) => response,
+            Err(response) => return (ResponseCachePolicy::Error(response), Vec::new()),
+        };
+        match predicates.check(response).await {
             Ok(PredicateResult::Cacheable(cacheable)) => {
                 let (cacheable, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(cacheable).await {
@@ -492,20 +501,24 @@ where
                         // them: serve the response, do not store it
                         Err(rejected) => {
                             let (response, _rejection) = rejected.into_parts();
-                            return (CachePolicy::NonCacheable(response), Vec::new());
+                            return (ResponseCachePolicy::NonCacheable(response), Vec::new());
                         }
                     },
                     None => (cacheable, Vec::new()),
                 };
                 match cacheable.into_cached().await {
                     CachePolicy::Cacheable(res) => (
-                        CachePolicy::Cacheable(CacheValue::from_config(res, config)),
+                        ResponseCachePolicy::Cacheable(CacheValue::from_config(res, config)),
                         tags,
                     ),
-                    CachePolicy::NonCacheable(res) => (CachePolicy::NonCacheable(res), tags),
+                    CachePolicy::NonCacheable(res) => {
+                        (ResponseCachePolicy::NonCacheable(res), tags)
+                    }
                 }
             }
-            Ok(PredicateResult::NonCacheable(res)) => (CachePolicy::NonCacheable(res), Vec::new()),
+            Ok(PredicateResult::NonCacheable(res)) => {
+                (ResponseCachePolicy::NonCacheable(res), Vec::new())
+            }
             // A response that a predicate cannot evaluate, such as an HTML error page
             // under a jq predicate: serve it, do not store it
             Err(failed) => {
@@ -515,9 +528,14 @@ where
                     reason = failure.message(),
                     "Response predicate failed, the response is not stored"
                 );
-                (CachePolicy::NonCacheable(res), Vec::new())
+                (ResponseCachePolicy::NonCacheable(res), Vec::new())
             }
         }
+    }
+
+    /// A server error (5xx) is an upstream error.
+    fn is_error(&self) -> bool {
+        self.parts.status.is_server_error()
     }
 
     fn into_cached(self) -> Self::IntoCachedFuture {

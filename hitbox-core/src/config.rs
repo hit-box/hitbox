@@ -1,6 +1,7 @@
 //! Cache configuration traits.
 //!
-//! - [`CacheConfig`] — single cache configuration (predicates, extractor, policy)
+//! - [`CacheConfig`] — single cache configuration (predicates, error predicates,
+//!   extractor, policy)
 //! - [`CacheConfigs`] — ordered collection of configurations for multi-config routing
 
 use std::sync::Arc;
@@ -12,13 +13,16 @@ use crate::tag::TagExtractor;
 
 /// Trait for cache configuration.
 ///
-/// Provides predicates for determining cacheability, extractors for generating
-/// cache keys, tag extractors for invalidation, and policy for TTL/staleness behavior.
+/// Provides predicates for determining cacheability, predicates that detect
+/// upstream errors, extractors for generating cache keys, tag extractors for
+/// invalidation, and policy for TTL/staleness behavior.
 pub trait CacheConfig<Req, Res> {
     /// Predicate type for filtering requests.
     type RequestPredicate: Predicate<Subject = Req> + Send + Sync + 'static;
     /// Predicate type for filtering responses.
     type ResponsePredicate: Predicate<Subject = Res> + Send + Sync + 'static;
+    /// Predicate type for detecting upstream errors in responses.
+    type ErrorPredicate: Predicate<Subject = Res> + Send + Sync + 'static;
     /// Extractor type for generating cache keys.
     type Extractor: Extractor<Subject = Req> + Send + Sync + 'static;
     /// Tag extractor type for deriving request-side cache tags.
@@ -30,6 +34,14 @@ pub trait CacheConfig<Req, Res> {
     fn request_predicates(&self) -> Self::RequestPredicate;
     /// Returns predicates that decide if a response should be cached.
     fn response_predicates(&self) -> Self::ResponsePredicate;
+    /// Returns predicates that detect an upstream error in a response.
+    ///
+    /// A response that they match (`Cacheable`) or cannot evaluate is an upstream
+    /// error, in addition to a response that reports an error itself
+    /// ([`CacheableResponse::is_error`](crate::CacheableResponse::is_error), such
+    /// as an HTTP 5xx). An error is served and not stored; the response
+    /// predicates do not run. [`Never`](crate::predicate::Never) adds no errors.
+    fn error_predicates(&self) -> Self::ErrorPredicate;
     /// Returns extractors that generate cache keys from requests.
     fn extractors(&self) -> Self::Extractor;
     /// Returns tag extractors that derive cache tags from requests.
@@ -83,6 +95,7 @@ where
 {
     type RequestPredicate = T::RequestPredicate;
     type ResponsePredicate = T::ResponsePredicate;
+    type ErrorPredicate = T::ErrorPredicate;
     type Extractor = T::Extractor;
     type RequestTagExtractor = T::RequestTagExtractor;
     type ResponseTagExtractor = T::ResponseTagExtractor;
@@ -93,6 +106,10 @@ where
 
     fn response_predicates(&self) -> Self::ResponsePredicate {
         self.as_ref().response_predicates()
+    }
+
+    fn error_predicates(&self) -> Self::ErrorPredicate {
+        self.as_ref().error_predicates()
     }
 
     fn extractors(&self) -> Self::Extractor {

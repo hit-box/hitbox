@@ -1,7 +1,7 @@
 use crate::fsm::world::{CacheState, FsmConfig, FsmWorld};
 use anyhow::{Error, anyhow};
 use cucumber::given;
-use hitbox::policy::ConcurrencyLimit;
+use hitbox::policy::{ConcurrencyLimit, StalePolicy};
 use hitbox_backend::composition::policy::RefillPolicy;
 
 // =============================================================================
@@ -59,6 +59,29 @@ fn request_predicate_fails(world: &mut FsmWorld) -> Result<(), Error> {
 #[given(expr = "response predicate fails")]
 fn response_predicate_fails(world: &mut FsmWorld) -> Result<(), Error> {
     world.config.response_predicate_fails = true;
+    Ok(())
+}
+
+#[given(expr = "upstream response is an error")]
+fn upstream_response_is_an_error(world: &mut FsmWorld) -> Result<(), Error> {
+    world.config.upstream_error = true;
+    Ok(())
+}
+
+#[given(expr = "error predicate fails")]
+fn error_predicate_fails(world: &mut FsmWorld) -> Result<(), Error> {
+    world.config.error_predicate_fails = true;
+    Ok(())
+}
+
+#[given(expr = "stale policy is {string}")]
+fn stale_policy(world: &mut FsmWorld, policy: String) -> Result<(), Error> {
+    world.config.stale_policy = match policy.as_str() {
+        "Return" => StalePolicy::Return,
+        "Revalidate" => StalePolicy::Revalidate,
+        "OffloadRevalidate" => StalePolicy::OffloadRevalidate,
+        _ => return Err(anyhow::anyhow!("Unknown stale policy: {}", policy)),
+    };
     Ok(())
 }
 
@@ -243,6 +266,9 @@ fn selective_configs(world: &mut FsmWorld, count: usize) -> Result<(), Error> {
             response_tags_rejected: false,
             response_cacheable: true,
             response_predicate_fails: false,
+            upstream_error: false,
+            error_predicate_fails: false,
+            stale_policy: world.config.stale_policy,
             concurrency: world.config.concurrency,
             ttl: world.config.ttl,
             stale: world.config.stale,
@@ -276,6 +302,16 @@ fn selective_request_predicate_fails(world: &mut FsmWorld, index: usize) -> Resu
 fn selective_response_predicate_fails(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
     ensure_selective_config(world, index)?;
     world.selective_configs[index - 1].response_predicate_fails = true;
+    Ok(())
+}
+
+#[given(expr = "config {int} upstream response is an error")]
+fn selective_upstream_response_is_an_error(
+    world: &mut FsmWorld,
+    index: usize,
+) -> Result<(), Error> {
+    ensure_selective_config(world, index)?;
+    world.selective_configs[index - 1].upstream_error = true;
     Ok(())
 }
 

@@ -7,7 +7,7 @@ use chrono::Utc;
 use cucumber::World;
 use hitbox::concurrency::BroadcastConcurrencyManager;
 use hitbox::fsm::{CacheFuture, SelectiveCacheFuture};
-use hitbox::policy::{ConcurrencyLimit, EnabledCacheConfig, PolicyConfig};
+use hitbox::policy::{ConcurrencyLimit, EnabledCacheConfig, PolicyConfig, StalePolicy};
 use hitbox::{CacheContext, SelectiveConfig};
 use hitbox_backend::composition::CompositionPolicy;
 use hitbox_backend::composition::policy::RefillPolicy;
@@ -17,7 +17,7 @@ use hitbox_core::{
     CacheKey, CachePolicy, CacheValue, CacheablePolicyData, CacheableRequest, CacheableResponse,
     EntityPolicyConfig, Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts,
     KeyScope, NonCacheableRequest, Offload, Predicate, PredicateFailed, PredicateFailure,
-    PredicateResult, RequestCachePolicy, ResponseCachePolicy, SmolStr, Upstream,
+    PredicateResult, RequestCachePolicy, ResponseCachePolicy, SmolStr, Upstream, check_error,
 };
 use hitbox_moka::MokaBackend;
 
@@ -113,38 +113,48 @@ impl CacheableResponse for SimpleResponse {
     type IntoCachedFuture = Ready<CachePolicy<Self::Cached, Self>>;
     type FromCachedFuture = Ready<Self>;
 
-    async fn cache_policy<P, TE>(
+    async fn cache_policy<P, EP, TE>(
         self,
         predicates: P,
+        error_predicates: EP,
         tag_extractor: Option<TE>,
         _config: &EntityPolicyConfig,
     ) -> (ResponseCachePolicy<Self>, Vec<CacheTag>)
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
+        EP: Predicate<Subject = Self::Subject> + Send + Sync,
         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
-        match predicates.check(self).await {
+        let response = match check_error(self, &error_predicates).await {
+            Ok(response) => response,
+            // Served, not stored
+            Err(response) => return (ResponseCachePolicy::Error(response), Vec::new()),
+        };
+        match predicates.check(response).await {
             Ok(PredicateResult::Cacheable(response)) => {
                 let (response, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(response).await {
                         Ok(tagged) => tagged,
                         Err(rejected) => {
                             let (response, _rejection) = rejected.into_parts();
-                            return (CachePolicy::NonCacheable(response), Vec::new());
+                            return (ResponseCachePolicy::NonCacheable(response), Vec::new());
                         }
                     },
                     None => (response, Vec::new()),
                 };
                 (
-                    CachePolicy::Cacheable(CacheValue::new(response.0, None, None)),
+                    ResponseCachePolicy::Cacheable(CacheValue::new(response.0, None, None)),
                     tags,
                 )
             }
             Ok(PredicateResult::NonCacheable(response)) => {
-                (CachePolicy::NonCacheable(response), Vec::new())
+                (ResponseCachePolicy::NonCacheable(response), Vec::new())
             }
             // Served, not stored
-            Err(failed) => (CachePolicy::NonCacheable(failed.into_parts().0), Vec::new()),
+            Err(failed) => (
+                ResponseCachePolicy::NonCacheable(failed.into_parts().0),
+                Vec::new(),
+            ),
         }
     }
 
@@ -215,6 +225,26 @@ impl Predicate for ConfigurableResponsePredicate {
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         configured(subject, self.cacheable, self.fails)
+    }
+}
+
+/// Detects an upstream error: matches each response when `is_error` is set.
+#[derive(Debug, Clone, Copy)]
+pub struct ConfigurableErrorPredicate {
+    pub is_error: bool,
+    /// Fails on each response, as an error predicate that cannot read it
+    pub fails: bool,
+}
+
+#[async_trait::async_trait]
+impl Predicate for ConfigurableErrorPredicate {
+    type Subject = SimpleResponse;
+
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        configured(subject, self.is_error, self.fails)
     }
 }
 
@@ -376,9 +406,29 @@ pub struct FsmConfig {
     pub response_cacheable: bool,
     /// The response predicate fails on each response
     pub response_predicate_fails: bool,
+    /// The error predicate matches each response: the upstream failed
+    pub upstream_error: bool,
+    /// The error predicate fails on each response
+    pub error_predicate_fails: bool,
+    pub stale_policy: StalePolicy,
     pub concurrency: Option<ConcurrencyLimit>,
     pub ttl: Option<Duration>,
     pub stale: Option<Duration>,
+}
+
+impl FsmConfig {
+    /// The cache policy of this configuration.
+    pub fn policy(&self) -> PolicyConfig {
+        if !self.cache_enabled {
+            return PolicyConfig::Disabled;
+        }
+        let mut config = EnabledCacheConfig::default();
+        config.ttl = self.ttl;
+        config.stale = self.stale;
+        config.concurrency = self.concurrency;
+        config.policy.stale = self.stale_policy;
+        PolicyConfig::Enabled(config)
+    }
 }
 
 // =============================================================================
@@ -474,6 +524,9 @@ impl FsmWorld {
                 response_tags_rejected: false,
                 response_cacheable: true,
                 response_predicate_fails: false,
+                upstream_error: false,
+                error_predicate_fails: false,
+                stale_policy: StalePolicy::Return,
                 concurrency: ConcurrencyLimit::new(1),
                 ttl: Some(Duration::from_secs(60)),
                 stale: None,
@@ -506,6 +559,10 @@ impl FsmWorld {
             cacheable: self.config.response_cacheable,
             fails: self.config.response_predicate_fails,
         });
+        let error_pred = Arc::new(ConfigurableErrorPredicate {
+            is_error: self.config.upstream_error,
+            fails: self.config.error_predicate_fails,
+        });
         let extractor = Arc::new(FixedKeyExtractor {
             reject: self.config.key_rejected,
         });
@@ -517,17 +574,7 @@ impl FsmWorld {
         });
         let concurrency_manager = Arc::new(BroadcastConcurrencyManager::<SimpleResponse>::new());
 
-        let policy = Arc::new(if self.config.cache_enabled {
-            PolicyConfig::Enabled(EnabledCacheConfig {
-                ttl: self.config.ttl,
-                stale: self.config.stale,
-                concurrency: self.config.concurrency,
-                policy: Default::default(),
-                tag_invalidation: Default::default(),
-            })
-        } else {
-            PolicyConfig::Disabled
-        });
+        let policy = Arc::new(self.config.policy());
 
         // Pre-populate cache if needed
         if self.composition.enabled {
@@ -545,6 +592,7 @@ impl FsmWorld {
         for i in 0..num_requests {
             let request_pred = request_pred.clone();
             let response_pred = response_pred.clone();
+            let error_pred = error_pred.clone();
             let extractor = extractor.clone();
             let request_tags = request_tags.clone();
             let response_tags = response_tags.clone();
@@ -595,7 +643,8 @@ impl FsmWorld {
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
                                 )
-                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0);
+                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0)
+                                .with_error_predicates(error_pred);
 
                                 cache_future.await
                             } else {
@@ -615,7 +664,8 @@ impl FsmWorld {
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
                                 )
-                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0);
+                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0)
+                                .with_error_predicates(error_pred);
 
                                 cache_future.await
                             }
@@ -648,17 +698,6 @@ impl FsmWorld {
             self.selective_configs
                 .iter()
                 .map(|cfg| {
-                    let policy = if cfg.cache_enabled {
-                        PolicyConfig::Enabled(EnabledCacheConfig {
-                            ttl: cfg.ttl,
-                            stale: cfg.stale,
-                            concurrency: cfg.concurrency,
-                            policy: Default::default(),
-                            tag_invalidation: Default::default(),
-                        })
-                    } else {
-                        PolicyConfig::Disabled
-                    };
                     hitbox::Config::builder()
                         .request_predicate(ConfigurableRequestPredicate {
                             cacheable: cfg.request_cacheable,
@@ -667,6 +706,10 @@ impl FsmWorld {
                         .response_predicate(ConfigurableResponsePredicate {
                             cacheable: cfg.response_cacheable,
                             fails: cfg.response_predicate_fails,
+                        })
+                        .error_predicate(ConfigurableErrorPredicate {
+                            is_error: cfg.upstream_error,
+                            fails: cfg.error_predicate_fails,
                         })
                         .extractor(FixedKeyExtractor {
                             reject: cfg.key_rejected,
@@ -677,7 +720,7 @@ impl FsmWorld {
                         .response_tags(FixedResponseTags {
                             reject: cfg.response_tags_rejected,
                         })
-                        .policy(policy)
+                        .policy(cfg.policy())
                         // Every config shares the namespace, so the scenarios
                         // read and write one fixed key whichever config matches
                         .namespace(FSM_NAMESPACE)

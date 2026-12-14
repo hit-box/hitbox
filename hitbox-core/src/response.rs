@@ -4,7 +4,9 @@
 //!
 //! - [`CacheableResponse`] - Trait for types that can be cached
 //! - [`CacheState`] - Freshness state of cached data
-//! - [`ResponseCachePolicy`] - Type alias for response cache decisions
+//! - [`ResponseCachePolicy`] - What the cache policy decided about a response:
+//!   store it, serve it unstored, or treat it as an upstream error
+//! - [`check_error`] - Whether a response is an upstream error
 //!
 //! ## CacheableResponse Trait
 //!
@@ -23,8 +25,15 @@
 //! ## Result Handling
 //!
 //! This module provides a blanket implementation of `CacheableResponse` for
-//! `Result<T, E>` where `T: CacheableResponse`. This allows error responses
-//! to pass through uncached while successful responses are cached.
+//! `Result<T, E>` where `T: CacheableResponse`. An `Err` is an upstream error:
+//! it is served and never stored, while successful responses are cached.
+//!
+//! ## Upstream Errors
+//!
+//! A response that reports an error itself ([`CacheableResponse::is_error`],
+//! such as an HTTP 5xx), or that the error predicates of a config match, is an
+//! upstream error ([`ResponseCachePolicy::Error`]). It is served and not stored,
+//! so a refresh that gets an error keeps the entry that the key already has.
 
 use std::fmt::Debug;
 use std::future::Future;
@@ -43,12 +52,72 @@ use crate::{
     value::CacheValue,
 };
 
-/// Cache policy for responses.
+/// What [`CacheableResponse::cache_policy`] decided about an upstream response.
+pub enum ResponseCachePolicy<R>
+where
+    R: CacheableResponse,
+{
+    /// Store the response: its cached representation with TTL metadata.
+    Cacheable(CacheValue<R::Cached>),
+    /// Serve the response and do not store it: a response predicate declined it
+    /// or could not evaluate it, or the response tags were rejected.
+    NonCacheable(R),
+    /// The upstream failed: the response reports an error itself (an HTTP 5xx, a
+    /// Rust `Err`), or the error predicates match it or cannot evaluate it. The
+    /// response is served and not stored, so an entry that the key already has
+    /// stays as it is.
+    Error(R),
+}
+
+impl<R> Debug for ResponseCachePolicy<R>
+where
+    R: CacheableResponse + Debug,
+    R::Cached: Debug,
+{
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Cacheable(value) => f.debug_tuple("Cacheable").field(value).finish(),
+            Self::NonCacheable(response) => f.debug_tuple("NonCacheable").field(response).finish(),
+            Self::Error(response) => f.debug_tuple("Error").field(response).finish(),
+        }
+    }
+}
+
+/// Checks whether an upstream response is an error.
 ///
-/// Type alias that specializes [`CachePolicy`] for response caching:
-/// - `Cacheable` variant contains a [`CacheValue`] with the cached representation
-/// - `NonCacheable` variant contains the original response
-pub type ResponseCachePolicy<C> = CachePolicy<CacheValue<<C as CacheableResponse>::Cached>, C>;
+/// It is when the response reports an error itself
+/// ([`CacheableResponse::is_error`], such as an HTTP 5xx), when the error
+/// predicates match it, or when they cannot evaluate it. The error predicates add
+/// to the response's own check: they cannot turn an error into a success.
+///
+/// Returns the response in `Err` when it is an error, in `Ok` otherwise.
+/// [`CacheableResponse::cache_policy`] implementations call it before the
+/// response predicates.
+pub async fn check_error<EP>(
+    response: EP::Subject,
+    error_predicates: &EP,
+) -> Result<EP::Subject, EP::Subject>
+where
+    EP: Predicate + Send + Sync + ?Sized,
+    EP::Subject: CacheableResponse,
+{
+    if response.is_error() {
+        return Err(response);
+    }
+    match error_predicates.check(response).await {
+        Ok(PredicateResult::Cacheable(response)) => Err(response),
+        Ok(PredicateResult::NonCacheable(response)) => Ok(response),
+        Err(failed) => {
+            let (response, failure) = failed.into_parts();
+            debug!(
+                source = failure.source(),
+                reason = failure.message(),
+                "Error predicate failed, the response counts as an upstream error"
+            );
+            Err(response)
+        }
+    }
+}
 
 /// Freshness state of cached data.
 ///
@@ -85,14 +154,14 @@ pub enum CacheState<Cached> {
 /// A blanket implementation is provided for `Result<T, E>` where `T: CacheableResponse`.
 /// This allows:
 /// - `Ok(response)` to be cached if the inner response is cacheable
-/// - `Err(error)` to always pass through without caching
+/// - `Err(error)` to count as an upstream error: it is served and never stored
 ///
 /// # Example Implementation
 ///
 /// ```
 /// use hitbox_core::{CacheableResponse, CachePolicy, EntityPolicyConfig};
 /// use hitbox_core::predicate::{Predicate, PredicateResult};
-/// use hitbox_core::response::ResponseCachePolicy;
+/// use hitbox_core::response::{ResponseCachePolicy, check_error};
 /// use hitbox_core::tag::{CacheTag, TagExtractor};
 /// use hitbox_core::value::CacheValue;
 ///
@@ -108,17 +177,24 @@ pub enum CacheState<Cached> {
 ///     type IntoCachedFuture = std::future::Ready<CachePolicy<String, Self>>;
 ///     type FromCachedFuture = std::future::Ready<Self>;
 ///
-///     async fn cache_policy<P, TE>(
+///     async fn cache_policy<P, EP, TE>(
 ///         self,
 ///         predicates: P,
+///         error_predicates: EP,
 ///         tag_extractor: Option<TE>,
 ///         config: &EntityPolicyConfig,
 ///     ) -> (ResponseCachePolicy<Self>, Vec<CacheTag>)
 ///     where
 ///         P: Predicate<Subject = Self::Subject> + Send + Sync,
+///         EP: Predicate<Subject = Self::Subject> + Send + Sync,
 ///         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
 ///     {
-///         match predicates.check(self).await {
+///         // An upstream error is served and not stored
+///         let data = match check_error(self, &error_predicates).await {
+///             Ok(data) => data,
+///             Err(data) => return (ResponseCachePolicy::Error(data), Vec::new()),
+///         };
+///         match predicates.check(data).await {
 ///             Ok(PredicateResult::Cacheable(data)) => {
 ///                 let (data, tags) = match tag_extractor {
 ///                     Some(te) => match te.extract_tags(data).await {
@@ -126,27 +202,32 @@ pub enum CacheState<Cached> {
 ///                         // Without its tags the entry could not be invalidated
 ///                         Err(rejected) => {
 ///                             let (data, _rejection) = rejected.into_parts();
-///                             return (CachePolicy::NonCacheable(data), Vec::new());
+///                             return (ResponseCachePolicy::NonCacheable(data), Vec::new());
 ///                         }
 ///                     },
 ///                     None => (data, Vec::new()),
 ///                 };
 ///                 let cached = data.body.clone();
 ///                 (
-///                     CachePolicy::Cacheable(CacheValue::from_config(cached, config)),
+///                     ResponseCachePolicy::Cacheable(CacheValue::from_config(cached, config)),
 ///                     tags,
 ///                 )
 ///             }
 ///             Ok(PredicateResult::NonCacheable(data)) => {
-///                 (CachePolicy::NonCacheable(data), Vec::new())
+///                 (ResponseCachePolicy::NonCacheable(data), Vec::new())
 ///             }
 ///             // The predicate could not evaluate the response: serve it, do not
 ///             // store it
 ///             Err(failed) => {
 ///                 let (data, _failure) = failed.into_parts();
-///                 (CachePolicy::NonCacheable(data), Vec::new())
+///                 (ResponseCachePolicy::NonCacheable(data), Vec::new())
 ///             }
 ///         }
+///     }
+///
+///     // A server error is an upstream error even without error predicates
+///     fn is_error(&self) -> bool {
+///         self.status >= 500
 ///     }
 ///
 ///     fn into_cached(self) -> Self::IntoCachedFuture {
@@ -181,32 +262,47 @@ where
     /// Determine if this response should be cached and (optionally) extract
     /// response tags.
     ///
-    /// Applies predicates to determine cacheability and converts cacheable
-    /// responses to their cached representation with TTL metadata. A response
-    /// that a predicate cannot evaluate ([`PredicateFailed`]) is served and not
-    /// stored, as a non-cacheable one is. The
+    /// First checks whether the response is an upstream error with
+    /// [`check_error`]: an error gives [`ResponseCachePolicy::Error`] and the
+    /// response predicates do not run. Then applies the response predicates to
+    /// determine cacheability and converts cacheable responses to their cached
+    /// representation with TTL metadata. A response that a predicate cannot
+    /// evaluate ([`PredicateFailed`]) is served and not stored, as a non-cacheable
+    /// one is. The
     /// response tag extractor runs only when the response is cacheable
     /// **and** `tag_extractor` is `Some`. When it is `None`, no extractor
     /// future is constructed (used to skip extraction entirely via
     /// [`TagInvalidation::Skip`](crate::policy::TagInvalidation)); the
-    /// returned tag list is empty. Non-cacheable responses also yield an
-    /// empty tag list.
+    /// returned tag list is empty. Non-cacheable responses and errors also yield
+    /// an empty tag list.
     ///
     /// # Arguments
     ///
     /// * `predicates` - Predicates to evaluate whether the response is cacheable
+    /// * `error_predicates` - Predicates that detect an upstream error, in
+    ///   addition to [`is_error`](Self::is_error)
     /// * `tag_extractor` - Optional extractor for response-side cache tags;
     ///   `None` skips tag extraction
     /// * `config` - TTL configuration for the cached entry
-    fn cache_policy<P, TE>(
+    fn cache_policy<P, EP, TE>(
         self,
         predicates: P,
+        error_predicates: EP,
         tag_extractor: Option<TE>,
         config: &EntityPolicyConfig,
     ) -> impl Future<Output = (ResponseCachePolicy<Self>, Vec<crate::tag::CacheTag>)> + Send
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
+        EP: Predicate<Subject = Self::Subject> + Send + Sync,
         TE: crate::tag::TagExtractor<Subject = Self::Subject> + Send + Sync;
+
+    /// Whether this response reports an upstream error by itself, such as an
+    /// HTTP 5xx. `false` by default.
+    ///
+    /// The error predicates of a config add to this check (see [`check_error`]).
+    fn is_error(&self) -> bool {
+        false
+    }
 
     /// Convert this response to its cached representation.
     ///
@@ -246,17 +342,23 @@ macro_rules! impl_cacheable_response_for_scalar {
                 type IntoCachedFuture = std::future::Ready<CachePolicy<Self, Self>>;
                 type FromCachedFuture = std::future::Ready<Self>;
 
-                async fn cache_policy<P, TE>(
+                async fn cache_policy<P, EP, TE>(
                     self,
                     predicates: P,
+                    error_predicates: EP,
                     tag_extractor: Option<TE>,
                     config: &EntityPolicyConfig,
                 ) -> (ResponseCachePolicy<Self>, Vec<crate::tag::CacheTag>)
                 where
                     P: Predicate<Subject = Self::Subject> + Send + Sync,
+                    EP: Predicate<Subject = Self::Subject> + Send + Sync,
                     TE: crate::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
                 {
-                    match predicates.check(self).await {
+                    let data = match check_error(self, &error_predicates).await {
+                        Ok(data) => data,
+                        Err(data) => return (ResponseCachePolicy::Error(data), Vec::new()),
+                    };
+                    match predicates.check(data).await {
                         Ok(PredicateResult::Cacheable(data)) => {
                             let (data, tags) = match tag_extractor {
                                 Some(te) => match te.extract_tags(data).await {
@@ -265,21 +367,23 @@ macro_rules! impl_cacheable_response_for_scalar {
                                     // invalidated: serve it, do not store it
                                     Err(rejected) => {
                                         let (data, _rejection) = rejected.into_parts();
-                                        return (CachePolicy::NonCacheable(data), Vec::new());
+                                        return (ResponseCachePolicy::NonCacheable(data), Vec::new());
                                     }
                                 },
                                 None => (data, Vec::new()),
                             };
                             let cached = data.clone();
                             (
-                                CachePolicy::Cacheable(CacheValue::from_config(cached, config)),
+                                ResponseCachePolicy::Cacheable(CacheValue::from_config(cached, config)),
                                 tags,
                             )
                         }
                         Ok(PredicateResult::NonCacheable(data)) => {
-                            (CachePolicy::NonCacheable(data), Vec::new())
+                            (ResponseCachePolicy::NonCacheable(data), Vec::new())
                         }
-                        Err(failed) => (CachePolicy::NonCacheable(unstored(failed)), Vec::new()),
+                        Err(failed) => {
+                            (ResponseCachePolicy::NonCacheable(unstored(failed)), Vec::new())
+                        }
                     }
                 }
 
@@ -319,17 +423,23 @@ where
     type IntoCachedFuture = std::future::Ready<CachePolicy<Self, Self>>;
     type FromCachedFuture = std::future::Ready<Self>;
 
-    async fn cache_policy<P, TE>(
+    async fn cache_policy<P, EP, TE>(
         self,
         predicates: P,
+        error_predicates: EP,
         tag_extractor: Option<TE>,
         config: &EntityPolicyConfig,
     ) -> (ResponseCachePolicy<Self>, Vec<crate::tag::CacheTag>)
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
+        EP: Predicate<Subject = Self::Subject> + Send + Sync,
         TE: crate::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
-        match predicates.check(self).await {
+        let data = match check_error(self, &error_predicates).await {
+            Ok(data) => data,
+            Err(data) => return (ResponseCachePolicy::Error(data), Vec::new()),
+        };
+        match predicates.check(data).await {
             Ok(PredicateResult::Cacheable(data)) => {
                 let (data, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(data).await {
@@ -338,21 +448,24 @@ where
                         // serve it, do not store it
                         Err(rejected) => {
                             let (data, _rejection) = rejected.into_parts();
-                            return (CachePolicy::NonCacheable(data), Vec::new());
+                            return (ResponseCachePolicy::NonCacheable(data), Vec::new());
                         }
                     },
                     None => (data, Vec::new()),
                 };
                 let cached = data.clone();
                 (
-                    CachePolicy::Cacheable(CacheValue::from_config(cached, config)),
+                    ResponseCachePolicy::Cacheable(CacheValue::from_config(cached, config)),
                     tags,
                 )
             }
             Ok(PredicateResult::NonCacheable(data)) => {
-                (CachePolicy::NonCacheable(data), Vec::new())
+                (ResponseCachePolicy::NonCacheable(data), Vec::new())
             }
-            Err(failed) => (CachePolicy::NonCacheable(unstored(failed)), Vec::new()),
+            Err(failed) => (
+                ResponseCachePolicy::NonCacheable(unstored(failed)),
+                Vec::new(),
+            ),
         }
     }
 
@@ -437,47 +550,65 @@ where
     type IntoCachedFuture = ResultIntoCachedFuture<T, E>;
     type FromCachedFuture = ResultFromCachedFuture<T, E>;
 
-    async fn cache_policy<P, TE>(
+    async fn cache_policy<P, EP, TE>(
         self,
         predicates: P,
+        error_predicates: EP,
         tag_extractor: Option<TE>,
         config: &EntityPolicyConfig,
     ) -> (ResponseCachePolicy<Self>, Vec<crate::tag::CacheTag>)
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
+        EP: Predicate<Subject = Self::Subject> + Send + Sync,
         TE: crate::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
-        match self {
-            Ok(response) => match predicates.check(response).await {
-                Ok(PredicateResult::Cacheable(cacheable)) => {
-                    let (cacheable, tags) = match tag_extractor {
-                        Some(te) => match te.extract_tags(cacheable).await {
-                            Ok(tagged) => tagged,
-                            // Without its tags the entry could not be
-                            // invalidated: serve it, do not store it
-                            Err(rejected) => {
-                                let (res, _rejection) = rejected.into_parts();
-                                return (CachePolicy::NonCacheable(Ok(res)), Vec::new());
-                            }
-                        },
-                        None => (cacheable, Vec::new()),
-                    };
-                    match cacheable.into_cached().await {
-                        CachePolicy::Cacheable(res) => (
-                            CachePolicy::Cacheable(CacheValue::from_config(res, config)),
-                            tags,
-                        ),
-                        CachePolicy::NonCacheable(res) => {
-                            (CachePolicy::NonCacheable(Ok(res)), tags)
+        let response = match self {
+            Ok(response) => response,
+            Err(error) => return (ResponseCachePolicy::Error(Err(error)), Vec::new()),
+        };
+        let response = match check_error(response, &error_predicates).await {
+            Ok(response) => response,
+            Err(response) => return (ResponseCachePolicy::Error(Ok(response)), Vec::new()),
+        };
+        match predicates.check(response).await {
+            Ok(PredicateResult::Cacheable(cacheable)) => {
+                let (cacheable, tags) = match tag_extractor {
+                    Some(te) => match te.extract_tags(cacheable).await {
+                        Ok(tagged) => tagged,
+                        // Without its tags the entry could not be
+                        // invalidated: serve it, do not store it
+                        Err(rejected) => {
+                            let (res, _rejection) = rejected.into_parts();
+                            return (ResponseCachePolicy::NonCacheable(Ok(res)), Vec::new());
                         }
+                    },
+                    None => (cacheable, Vec::new()),
+                };
+                match cacheable.into_cached().await {
+                    CachePolicy::Cacheable(res) => (
+                        ResponseCachePolicy::Cacheable(CacheValue::from_config(res, config)),
+                        tags,
+                    ),
+                    CachePolicy::NonCacheable(res) => {
+                        (ResponseCachePolicy::NonCacheable(Ok(res)), tags)
                     }
                 }
-                Ok(PredicateResult::NonCacheable(res)) => {
-                    (CachePolicy::NonCacheable(Ok(res)), Vec::new())
-                }
-                Err(failed) => (CachePolicy::NonCacheable(Ok(unstored(failed))), Vec::new()),
-            },
-            Err(error) => (ResponseCachePolicy::NonCacheable(Err(error)), Vec::new()),
+            }
+            Ok(PredicateResult::NonCacheable(res)) => {
+                (ResponseCachePolicy::NonCacheable(Ok(res)), Vec::new())
+            }
+            Err(failed) => (
+                ResponseCachePolicy::NonCacheable(Ok(unstored(failed))),
+                Vec::new(),
+            ),
+        }
+    }
+
+    /// An `Err` is an upstream error; an `Ok` is one when its response reports one.
+    fn is_error(&self) -> bool {
+        match self {
+            Ok(response) => response.is_error(),
+            Err(_) => true,
         }
     }
 

@@ -22,7 +22,7 @@ use pin_project::pin_project;
 use tracing::{Level, Span, debug, span, trace, warn};
 
 use crate::{
-    CacheKey, CacheableRequest, Extractor, Predicate,
+    CacheKey, CacheableRequest, Extractor, Never, Predicate,
     backend::CacheBackend,
     concurrency::{ConcurrencyManager, NoopConcurrencyManager},
     fsm::states::{self, PollUpstream, State, StateProj},
@@ -33,7 +33,8 @@ const POLL_AFTER_READY_ERROR: &str = "CacheFuture can't be polled after finishin
 /// Future that executes the cache FSM and returns a response with cache context.
 ///
 /// Drives the state machine through: request predicate check → cache lookup →
-/// upstream call (on miss) → response predicate check → cache update → response.
+/// upstream call (on miss) → error and response predicate check → cache update →
+/// response.
 #[pin_project(project = CacheFutureProj)]
 pub struct CacheFuture<
     'offload,
@@ -48,6 +49,7 @@ pub struct CacheFuture<
     O = DisabledOffload,
     ReqTE = NeutralTagExtractor<Req>,
     ResTE = NeutralTagExtractor<<Res as CacheableResponse>::Subject>,
+    ErrP = Never<<Res as CacheableResponse>::Subject>,
 > where
     U: Upstream<Req, Response = Res>,
     B: CacheBackend,
@@ -62,12 +64,14 @@ pub struct CacheFuture<
     O: Offload<'offload>,
     ReqTE: TagExtractor<Subject = Req> + Send + Sync,
     ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync,
+    ErrP: Predicate<Subject = Res::Subject> + Send + Sync,
 {
     backend: Arc<B>,
     cache_key: Option<CacheKey>,
     #[pin]
     state: State<'offload, Res, Req, U, ReqP, E, ReqTE>,
     response_predicates: Option<ResP>,
+    error_predicates: Option<ErrP>,
     response_tag_extractors: Option<ResTE>,
     policy: Arc<crate::policy::PolicyConfig>,
     /// Offload for background revalidation (SWR).
@@ -166,6 +170,162 @@ where
     ReqTE: TagExtractor<Subject = Req> + Send + Sync,
     ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync,
 {
+    /// Creates a new cache future with explicit request and response tag extractors.
+    #[allow(clippy::too_many_arguments)]
+    pub fn new_with_tags(
+        backend: Arc<B>,
+        request: Req,
+        upstream: U,
+        request_predicates: ReqP,
+        response_predicates: ResP,
+        key_extractors: E,
+        request_tag_extractors: ReqTE,
+        response_tag_extractors: ResTE,
+        policy: Arc<crate::policy::PolicyConfig>,
+        offload: O,
+        concurrency_manager: C,
+    ) -> Self {
+        let parent_span = span!(Level::DEBUG, "hitbox.cache");
+        let initial_state = states::Initial::new(
+            request,
+            request_predicates,
+            key_extractors,
+            request_tag_extractors,
+            CacheContext::default().boxed(),
+            upstream,
+            &parent_span,
+        );
+        CacheFuture {
+            backend,
+            cache_key: None,
+            state: State::Initial(Some(initial_state)),
+            response_predicates: Some(response_predicates),
+            error_predicates: Some(Never::new()),
+            response_tag_extractors: Some(response_tag_extractors),
+            policy,
+            offload,
+            is_revalidation: false,
+            concurrency_manager,
+            start_time: Instant::now(),
+            span: parent_span,
+            key_scope: None,
+            _lifetime: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<'offload, B, Req, Res, U, ReqP, ResP, E, ResTE, ErrP>
+    CacheFuture<
+        'offload,
+        B,
+        Req,
+        Res,
+        U,
+        ReqP,
+        ResP,
+        E,
+        NoopConcurrencyManager,
+        hitbox_core::DisabledOffload,
+        NeutralTagExtractor<Req>,
+        ResTE,
+        ErrP,
+    >
+where
+    U: Upstream<Req, Response = Res>,
+    U::Future: Send + 'offload,
+    B: CacheBackend,
+    Res: CacheableResponse,
+    Res::Cached: Send,
+    Res: Send,
+    Req: CacheableRequest + Send,
+    ReqP: Predicate<Subject = Req> + Send + Sync,
+    ResP: Predicate<Subject = Res::Subject> + Send + Sync,
+    E: Extractor<Subject = Req> + Send + Sync,
+    ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync,
+    ErrP: Predicate<Subject = Res::Subject> + Send + Sync,
+{
+    /// Create a CacheFuture for background revalidation (Stale-While-Revalidate).
+    ///
+    /// This constructor initializes the FSM at `PollUpstream` state, skipping
+    /// the cache lookup phase. Use this when you want to refresh a stale cache
+    /// entry in the background.
+    ///
+    /// # Arguments
+    /// * `backend` - Cache backend for storing the refreshed value
+    /// * `cache_key` - Key to update in the cache
+    /// * `request` - Request to send to upstream
+    /// * `upstream` - Upstream service to call
+    /// * `response_predicates` - Predicates to check if response should be cached
+    /// * `error_predicates` - Predicates that detect an upstream error; an error
+    ///   is not written, so the stale entry stays
+    /// * `response_tag_extractors` - Response tag extractor; the refreshed entry
+    ///   is re-tagged with it, so response-tag invalidation keeps working
+    /// * `policy` - Cache policy configuration (TTL, stale TTL)
+    ///
+    /// Note: `request_predicates` and `key_extractors` are not needed for revalidation
+    /// since the FSM starts at `PollUpstream` state, skipping the initial request check.
+    pub fn revalidate(
+        backend: Arc<B>,
+        cache_key: CacheKey,
+        request: Req,
+        upstream: U,
+        response_predicates: ResP,
+        error_predicates: ErrP,
+        response_tag_extractors: ResTE,
+        policy: Arc<crate::policy::PolicyConfig>,
+    ) -> Self {
+        let upstream_future = upstream.call(request);
+        let parent_span = span!(Level::DEBUG, "hitbox.cache.revalidate");
+        let (state, instrumented_future) = PollUpstream::with_future(
+            None,
+            CacheContext::default().boxed(),
+            Some(cache_key.clone()),
+            upstream_future,
+            &parent_span,
+        );
+
+        CacheFuture {
+            backend,
+            cache_key: Some(cache_key),
+            state: State::PollUpstream {
+                upstream_future: instrumented_future,
+                state: Some(state),
+            },
+            response_predicates: Some(response_predicates),
+            error_predicates: Some(error_predicates),
+            response_tag_extractors: Some(response_tag_extractors),
+            policy,
+            // Revalidation tasks don't spawn further revalidation
+            offload: DisabledOffload,
+            is_revalidation: true,
+            // Revalidation tasks don't need concurrency control
+            concurrency_manager: NoopConcurrencyManager,
+            start_time: Instant::now(),
+            span: parent_span,
+            key_scope: None,
+            _lifetime: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<'offload, B, Req, Res, U, ReqP, ResP, E, C, O, ReqTE, ResTE, ErrP>
+    CacheFuture<'offload, B, Req, Res, U, ReqP, ResP, E, C, O, ReqTE, ResTE, ErrP>
+where
+    U: Upstream<Req, Response = Res>,
+    B: CacheBackend,
+    Res: CacheableResponse,
+    Res::Cached: Send,
+    Res: Send,
+    Req: CacheableRequest + Send,
+    ReqP: Predicate<Subject = Req> + Send + Sync,
+    ResP: Predicate<Subject = Res::Subject> + Send + Sync,
+    E: Extractor<Subject = Req> + Send + Sync,
+    C: ConcurrencyManager<Res>,
+    O: Offload<'offload>,
+    ReqTE: TagExtractor<Subject = Req> + Send + Sync,
+    ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync,
+    ErrP: Predicate<Subject = Res::Subject> + Send + Sync,
+{
     /// Scopes the cache key of this future to a config: its scope and version,
     /// such as [`KeyScope::name`] of
     /// [`CacheConfig::namespace`](hitbox_core::CacheConfig::namespace) and
@@ -205,132 +365,33 @@ where
         self
     }
 
-    /// Creates a new cache future with explicit request and response tag extractors.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new_with_tags(
-        backend: Arc<B>,
-        request: Req,
-        upstream: U,
-        request_predicates: ReqP,
-        response_predicates: ResP,
-        key_extractors: E,
-        request_tag_extractors: ReqTE,
-        response_tag_extractors: ResTE,
-        policy: Arc<crate::policy::PolicyConfig>,
-        offload: O,
-        concurrency_manager: C,
-    ) -> Self {
-        let parent_span = span!(Level::DEBUG, "hitbox.cache");
-        let initial_state = states::Initial::new(
-            request,
-            request_predicates,
-            key_extractors,
-            request_tag_extractors,
-            CacheContext::default().boxed(),
-            upstream,
-            &parent_span,
-        );
+    /// Sets the predicates that detect an upstream error in a response, the value
+    /// of [`CacheConfig::error_predicates`](hitbox_core::CacheConfig::error_predicates).
+    ///
+    /// They add to the response's own check
+    /// ([`CacheableResponse::is_error`], such as an HTTP 5xx). Without them, only
+    /// that check applies. An error is served and not stored.
+    pub fn with_error_predicates<NewErrP>(
+        self,
+        error_predicates: NewErrP,
+    ) -> CacheFuture<'offload, B, Req, Res, U, ReqP, ResP, E, C, O, ReqTE, ResTE, NewErrP>
+    where
+        NewErrP: Predicate<Subject = Res::Subject> + Send + Sync,
+    {
         CacheFuture {
-            backend,
-            cache_key: None,
-            state: State::Initial(Some(initial_state)),
-            response_predicates: Some(response_predicates),
-            response_tag_extractors: Some(response_tag_extractors),
-            policy,
-            offload,
-            is_revalidation: false,
-            concurrency_manager,
-            start_time: Instant::now(),
-            span: parent_span,
-            key_scope: None,
-            _lifetime: std::marker::PhantomData,
-        }
-    }
-}
-
-impl<'offload, B, Req, Res, U, ReqP, ResP, E, ResTE>
-    CacheFuture<
-        'offload,
-        B,
-        Req,
-        Res,
-        U,
-        ReqP,
-        ResP,
-        E,
-        NoopConcurrencyManager,
-        hitbox_core::DisabledOffload,
-        NeutralTagExtractor<Req>,
-        ResTE,
-    >
-where
-    U: Upstream<Req, Response = Res>,
-    U::Future: Send + 'offload,
-    B: CacheBackend,
-    Res: CacheableResponse,
-    Res::Cached: Send,
-    Res: Send,
-    Req: CacheableRequest + Send,
-    ReqP: Predicate<Subject = Req> + Send + Sync,
-    ResP: Predicate<Subject = Res::Subject> + Send + Sync,
-    E: Extractor<Subject = Req> + Send + Sync,
-    ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync,
-{
-    /// Create a CacheFuture for background revalidation (Stale-While-Revalidate).
-    ///
-    /// This constructor initializes the FSM at `PollUpstream` state, skipping
-    /// the cache lookup phase. Use this when you want to refresh a stale cache
-    /// entry in the background.
-    ///
-    /// # Arguments
-    /// * `backend` - Cache backend for storing the refreshed value
-    /// * `cache_key` - Key to update in the cache
-    /// * `request` - Request to send to upstream
-    /// * `upstream` - Upstream service to call
-    /// * `response_predicates` - Predicates to check if response should be cached
-    /// * `response_tag_extractors` - Response tag extractor; the refreshed entry
-    ///   is re-tagged with it, so response-tag invalidation keeps working
-    /// * `policy` - Cache policy configuration (TTL, stale TTL)
-    ///
-    /// Note: `request_predicates` and `key_extractors` are not needed for revalidation
-    /// since the FSM starts at `PollUpstream` state, skipping the initial request check.
-    pub fn revalidate(
-        backend: Arc<B>,
-        cache_key: CacheKey,
-        request: Req,
-        upstream: U,
-        response_predicates: ResP,
-        response_tag_extractors: ResTE,
-        policy: Arc<crate::policy::PolicyConfig>,
-    ) -> Self {
-        let upstream_future = upstream.call(request);
-        let parent_span = span!(Level::DEBUG, "hitbox.cache.revalidate");
-        let (state, instrumented_future) = PollUpstream::with_future(
-            None,
-            CacheContext::default().boxed(),
-            Some(cache_key.clone()),
-            upstream_future,
-            &parent_span,
-        );
-
-        CacheFuture {
-            backend,
-            cache_key: Some(cache_key),
-            state: State::PollUpstream {
-                upstream_future: instrumented_future,
-                state: Some(state),
-            },
-            response_predicates: Some(response_predicates),
-            response_tag_extractors: Some(response_tag_extractors),
-            policy,
-            // Revalidation tasks don't spawn further revalidation
-            offload: DisabledOffload,
-            is_revalidation: true,
-            // Revalidation tasks don't need concurrency control
-            concurrency_manager: NoopConcurrencyManager,
-            start_time: Instant::now(),
-            span: parent_span,
-            key_scope: None,
+            backend: self.backend,
+            cache_key: self.cache_key,
+            state: self.state,
+            response_predicates: self.response_predicates,
+            error_predicates: Some(error_predicates),
+            response_tag_extractors: self.response_tag_extractors,
+            policy: self.policy,
+            offload: self.offload,
+            is_revalidation: self.is_revalidation,
+            concurrency_manager: self.concurrency_manager,
+            start_time: self.start_time,
+            span: self.span,
+            key_scope: self.key_scope,
             _lifetime: std::marker::PhantomData,
         }
     }
@@ -403,6 +464,7 @@ where
                 state: Some(poll_cache_state),
             },
             response_predicates: Some(response_predicates),
+            error_predicates: Some(Never::new()),
             response_tag_extractors: Some(response_tag_extractor),
             policy,
             offload,
@@ -416,8 +478,8 @@ where
     }
 }
 
-impl<'offload, B, Req, Res, U, ReqP, ResP, E, C, O, ReqTE, ResTE> Future
-    for CacheFuture<'offload, B, Req, Res, U, ReqP, ResP, E, C, O, ReqTE, ResTE>
+impl<'offload, B, Req, Res, U, ReqP, ResP, E, C, O, ReqTE, ResTE, ErrP> Future
+    for CacheFuture<'offload, B, Req, Res, U, ReqP, ResP, E, C, O, ReqTE, ResTE, ErrP>
 where
     U: Upstream<Req, Response = Res> + Send + 'offload,
     U::Future: Send + 'offload,
@@ -432,6 +494,7 @@ where
     O: Offload<'offload>,
     ReqTE: TagExtractor<Subject = Req> + Send + Sync + 'offload,
     ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync + 'static,
+    ErrP: Predicate<Subject = Res::Subject> + Send + Sync + 'static,
 {
     type Output = (Res, CacheContext);
 
@@ -535,6 +598,7 @@ where
                     // so the response predicates and tag extractors move to the revalidation.
                     if let Some(offload_data) = result.offload_data
                         && let Some(response_predicates) = this.response_predicates.take()
+                        && let Some(error_predicates) = this.error_predicates.take()
                         && let Some(response_tag_extractors) = this.response_tag_extractors.take()
                     {
                         let backend = this.backend.clone();
@@ -545,16 +609,30 @@ where
 
                         // Create revalidation future using the existing FSM
                         // ReqP and E are phantom types in revalidation path
-                        let revalidate_future: CacheFuture<'_, _, _, _, _, ReqP, _, E, _, _, _, _> =
-                            CacheFuture::revalidate(
-                                backend,
-                                cache_key.clone(),
-                                request,
-                                upstream,
-                                response_predicates,
-                                response_tag_extractors,
-                                policy,
-                            );
+                        let revalidate_future: CacheFuture<
+                            '_,
+                            _,
+                            _,
+                            _,
+                            _,
+                            ReqP,
+                            _,
+                            E,
+                            _,
+                            _,
+                            _,
+                            _,
+                            _,
+                        > = CacheFuture::revalidate(
+                            backend,
+                            cache_key.clone(),
+                            request,
+                            upstream,
+                            response_predicates,
+                            error_predicates,
+                            response_tag_extractors,
+                            policy,
+                        );
 
                         // Use register with Keyed key for proper deduplication
                         // This ensures only one revalidation task runs per cache key
@@ -580,6 +658,10 @@ where
                         .response_predicates
                         .take()
                         .expect("Response predicates already taken");
+                    let error_predicates = this
+                        .error_predicates
+                        .take()
+                        .expect("Error predicates already taken");
                     let response_tag_extractor = this
                         .response_tag_extractors
                         .take()
@@ -589,6 +671,7 @@ where
                         .transition(
                             upstream_result,
                             predicates,
+                            error_predicates,
                             response_tag_extractor,
                             this.policy.as_ref(),
                         )

@@ -6,9 +6,11 @@ use std::io::{Error, ErrorKind};
 
 use bytes::Bytes;
 use futures::stream::{self, Iter};
-use hitbox::predicate::{Predicate, PredicateExt, PredicateFailed, PredicateResult};
+use hitbox::predicate::{Never, Predicate, PredicateExt, PredicateFailed, PredicateResult};
 use hitbox::tag::NeutralTagExtractor;
-use hitbox::{CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig};
+use hitbox::{
+    CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig, ResponseCachePolicy,
+};
 use hitbox::{NonCacheableReason, PredicateFailure};
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation, PlainOperation};
@@ -452,12 +454,13 @@ async fn response_that_a_predicate_fails_on_is_served_and_not_stored() {
     let (policy, tags) = CacheableHttpResponse::from_response(response)
         .cache_policy(
             predicate,
+            Never::new(),
             Some(NeutralTagExtractor::default()),
             &EntityPolicyConfig::default(),
         )
         .await;
 
-    let CachePolicy::NonCacheable(response) = policy else {
+    let ResponseCachePolicy::NonCacheable(response) = policy else {
         panic!("a response that a predicate fails on must not be stored");
     };
     assert!(tags.is_empty());

@@ -7,11 +7,11 @@ use std::marker::PhantomData;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::stream::{self, Iter};
-use hitbox::predicate::{Neutral, Not};
+use hitbox::predicate::{Neutral, Never, Not};
 use hitbox::tag::{CacheTag, ExtractorExt, NeutralTagExtractor, TagExtractor};
 use hitbox::{
     CacheKey, CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig, Extractor,
-    ExtractorRejected, ExtractorRejection, NonCacheableReason,
+    ExtractorRejected, ExtractorRejection, NonCacheableReason, ResponseCachePolicy,
 };
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::extractors::body::{BodyConfig, BodyExtractor};
@@ -390,12 +390,13 @@ async fn response_with_rejected_tags_is_not_stored() {
     let (policy, tags) = CacheableHttpResponse::from_response(response)
         .cache_policy(
             Neutral::new(),
+            Never::new(),
             Some(RejectingTags(PhantomData)),
             &EntityPolicyConfig::default(),
         )
         .await;
 
-    let CachePolicy::NonCacheable(response) = policy else {
+    let ResponseCachePolicy::NonCacheable(response) = policy else {
         panic!("a response with rejected tags must not be stored");
     };
     // The response is still served as it came

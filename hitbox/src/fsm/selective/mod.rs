@@ -38,6 +38,8 @@ type ReqPredOf<CC, Req, Res> =
     <ConfigOf<CC, Req, Res> as CacheConfig<Req, ResSubject<Res>>>::RequestPredicate;
 type ResPredOf<CC, Req, Res> =
     <ConfigOf<CC, Req, Res> as CacheConfig<Req, ResSubject<Res>>>::ResponsePredicate;
+type ErrPredOf<CC, Req, Res> =
+    <ConfigOf<CC, Req, Res> as CacheConfig<Req, ResSubject<Res>>>::ErrorPredicate;
 type ExtractorOf<CC, Req, Res> =
     <ConfigOf<CC, Req, Res> as CacheConfig<Req, ResSubject<Res>>>::Extractor;
 type ReqTagExtractorOf<CC, Req, Res> =
@@ -60,6 +62,7 @@ pub(crate) type InnerCacheFuture<'offload, B, Req, Res, CC, U, CM, O> = CacheFut
     O,
     ReqTagExtractorOf<CC, Req, Res>,
     ResTagExtractorOf<CC, Req, Res>,
+    ErrPredOf<CC, Req, Res>,
 >;
 
 /// Future that selectively applies caching based on multi-config predicate matching.

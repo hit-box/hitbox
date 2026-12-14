@@ -158,6 +158,7 @@ See the [memoization_derive](./examples/examples/memoization_derive.rs) example 
 
 ### Core Features
 - [Stale Cache](#stale-cache) Serve stale data within grace period while revalidating in background
+- [Upstream Errors](#upstream-errors) A 5xx or a response that your error predicates match is served and never stored
 - [Dogpile Prevention](#dogpile-prevention) Configurable concurrency limit with broadcast to prevent redundant upstream calls
 - [Tag Invalidation](#tag-invalidation) Expire every entry carrying a tag, with tags derived from requests or responses
 - [Pluggable Backends](#pluggable-backends) Choose Moka, Redis, FeOxDB, or implement the Backend trait for your own storage
@@ -212,6 +213,36 @@ let cache = Cache::builder()
     .backend(backend)
     .config(policy)
     .offload(manager)
+    .build();
+```
+
+## Upstream Errors
+
+An upstream error is served to the client and never stored, whatever the response predicates say. A refresh that gets an error, synchronous (`Revalidate`) or in the background (`OffloadRevalidate`), keeps the cached entry for the next requests.
+
+A response is an upstream error when:
+- it reports one itself (`CacheableResponse::is_error`): an HTTP 5xx, or the `Err` of a `Result`;
+- the error predicates of the config match it;
+- the error predicates cannot evaluate it, such as a jq check on an HTML error page.
+
+Error predicates add to the 5xx check; there are none by default.
+
+**Code example**
+
+```rust
+// A 429, or a JSON body with an `errors` field, is an upstream error too
+let config = Config::builder()
+    .request_predicate(request::predicate().method(http::Method::GET))
+    .response_predicate(response::predicate().status(StatusClass::Success))
+    .error_predicate(
+        response::predicate()
+            .status(http::StatusCode::TOO_MANY_REQUESTS)
+            .or(response::predicate().body(Operation::Jq {
+                filter: JqExpression::compile(".errors")?,
+                operation: JqOperation::Exist,
+            })),
+    )
+    .extractor(request::extractor().method(MethodConfig::new()))
     .build();
 ```
 

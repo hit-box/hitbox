@@ -158,6 +158,80 @@ Feature: Cache FSM Behavior
     And cache should be empty
 
   # =============================================================================
+  # Upstream Errors
+  # =============================================================================
+
+  # A response that the error predicates match (or a 5xx, or a Rust `Err`) is an
+  # upstream error: it is served and not stored
+  @fsm @upstream-error
+  Scenario: Upstream error is served and not stored
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And upstream response is an error
+    And cache is empty
+    And concurrency control is disabled
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+    And FSM states should be:
+      | Initial                                          |
+      | CheckRequestCachePolicy                          |
+      | PollCache {concurrency.decision = disabled}      |
+      | PollUpstream                                     |
+      | CheckResponseCachePolicy {upstream.error = true} |
+      | Response                                         |
+
+  # The response predicates do not run for an upstream error
+  @fsm @upstream-error
+  Scenario: Upstream error is not stored even when the response is cacheable
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And upstream response is an error
+    And cache is empty
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+
+  # An error predicate that cannot evaluate the response, such as a jq check on an
+  # HTML error page, counts as an upstream error
+  @fsm @upstream-error
+  Scenario: Failed error predicate counts as an upstream error
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And error predicate fails
+    And cache is empty
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+
+  @fsm @upstream-error @stale
+  Scenario: Revalidation that gets an upstream error keeps the stale entry
+    Given cache policy is "Enabled"
+    And stale policy is "Revalidate"
+    And request is cacheable
+    And upstream response is an error
+    And cache contains stale value 200
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 200
+
+  @fsm @stale
+  Scenario: Revalidation that gets a cacheable response replaces the stale entry
+    Given cache policy is "Enabled"
+    And stale policy is "Revalidate"
+    And request is cacheable
+    And cache contains stale value 200
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 100
+
+  # =============================================================================
   # Cache Miss - No Dogpile Prevention
   # =============================================================================
 

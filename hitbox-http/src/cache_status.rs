@@ -26,6 +26,11 @@ where
             CacheStatus::Hit => HeaderValue::from_static("HIT"),
             CacheStatus::Miss => HeaderValue::from_static("MISS"),
             CacheStatus::Stale => HeaderValue::from_static("STALE"),
+            // A status that this version does not know: its name in upper case
+            _ => match HeaderValue::from_str(&status.as_str().to_ascii_uppercase()) {
+                Ok(value) => value,
+                Err(_) => return,
+            },
         };
         self.parts.headers.insert(config.clone(), value);
     }

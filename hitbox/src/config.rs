@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 pub use hitbox_core::config::{CacheConfig, CacheConfigs};
-use hitbox_core::predicate::Predicate;
+use hitbox_core::predicate::{Never, Predicate};
 use hitbox_core::tag::{NeutralTagExtractor, TagExtractor};
 use hitbox_core::{Extractor, SmolStr};
 
@@ -59,11 +59,13 @@ pub type BoxTagExtractor<S> = Box<dyn TagExtractor<Subject = S> + Send + Sync>;
 /// #     FixedKeyExtractor,
 /// #     hitbox_core::tag::NeutralTagExtractor<String>,
 /// #     hitbox_core::tag::NeutralTagExtractor<String>,
+/// #     hitbox::predicate::Never<String>,
 /// # > = config;
 /// ```
-pub struct Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> {
+pub struct Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred> {
     request_predicate: Arc<ReqPred>,
     response_predicate: Arc<ResPred>,
+    error_predicate: Arc<ErrPred>,
     extractor: Arc<Ext>,
     request_tag_extractors: Arc<ReqTagExt>,
     response_tag_extractors: Arc<ResTagExt>,
@@ -72,13 +74,14 @@ pub struct Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> {
     version: u32,
 }
 
-impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> Clone
-    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
+impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred> Clone
+    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
 {
     fn clone(&self) -> Self {
         Self {
             request_predicate: Arc::clone(&self.request_predicate),
             response_predicate: Arc::clone(&self.response_predicate),
+            error_predicate: Arc::clone(&self.error_predicate),
             extractor: Arc::clone(&self.extractor),
             request_tag_extractors: Arc::clone(&self.request_tag_extractors),
             response_tag_extractors: Arc::clone(&self.response_tag_extractors),
@@ -89,13 +92,14 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> Clone
     }
 }
 
-impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> std::fmt::Debug
-    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
+impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred> std::fmt::Debug
+    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Config")
             .field("request_predicate", &"...")
             .field("response_predicate", &"...")
+            .field("error_predicate", &"...")
             .field("extractor", &"...")
             .field("request_tag_extractors", &"...")
             .field("response_tag_extractors", &"...")
@@ -106,19 +110,21 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> std::fmt::Debug
     }
 }
 
-impl<Req, Res, ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> CacheConfig<Req, Res>
-    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
+impl<Req, Res, ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred> CacheConfig<Req, Res>
+    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
 where
     Req: Send,
     Res: Send,
     ReqPred: Predicate<Subject = Req> + Send + Sync + 'static,
     ResPred: Predicate<Subject = Res> + Send + Sync + 'static,
+    ErrPred: Predicate<Subject = Res> + Send + Sync + 'static,
     Ext: Extractor<Subject = Req> + Send + Sync + 'static,
     ReqTagExt: TagExtractor<Subject = Req> + Send + Sync + 'static,
     ResTagExt: TagExtractor<Subject = Res> + Send + Sync + 'static,
 {
     type RequestPredicate = Arc<ReqPred>;
     type ResponsePredicate = Arc<ResPred>;
+    type ErrorPredicate = Arc<ErrPred>;
     type Extractor = Arc<Ext>;
     type RequestTagExtractor = Arc<ReqTagExt>;
     type ResponseTagExtractor = Arc<ResTagExt>;
@@ -129,6 +135,10 @@ where
 
     fn response_predicates(&self) -> Self::ResponsePredicate {
         Arc::clone(&self.response_predicate)
+    }
+
+    fn error_predicates(&self) -> Self::ErrorPredicate {
+        Arc::clone(&self.error_predicate)
     }
 
     fn extractors(&self) -> Self::Extractor {
@@ -156,13 +166,14 @@ where
     }
 }
 
-impl<Req, Res, ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> CacheConfigs<Req, Res>
-    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
+impl<Req, Res, ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred> CacheConfigs<Req, Res>
+    for Config<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
 where
     Req: Send,
     Res: Send,
     ReqPred: Predicate<Subject = Req> + Send + Sync + 'static,
     ResPred: Predicate<Subject = Res> + Send + Sync + 'static,
+    ErrPred: Predicate<Subject = Res> + Send + Sync + 'static,
     Ext: Extractor<Subject = Req> + Send + Sync + 'static,
     ReqTagExt: TagExtractor<Subject = Req> + Send + Sync + 'static,
     ResTagExt: TagExtractor<Subject = Res> + Send + Sync + 'static,
@@ -213,9 +224,10 @@ where
 /// Builder for [`Config`].
 ///
 /// Use [`Config::builder()`] to create a new builder.
-pub struct ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt> {
+pub struct ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred> {
     request_predicate: ReqPred,
     response_predicate: ResPred,
+    error_predicate: ErrPred,
     extractor: Ext,
     request_tag_extractors: ReqTagExt,
     response_tag_extractors: ResTagExt,
@@ -264,19 +276,52 @@ where
     }
 }
 
-impl Config<NotSet, NotSet, NotSet, NotSet, NotSet> {
+/// Trait for converting the builder's error predicate slot into a concrete
+/// predicate.
+///
+/// `NotSet` becomes [`Never`]: only the response's own error check applies.
+/// Real predicates pass through unchanged.
+pub trait MaybeErrorPredicate<Subject> {
+    /// The resolved error predicate type.
+    type Output: Predicate<Subject = Subject> + Send + Sync + 'static;
+    /// Convert the builder slot into the concrete predicate.
+    fn into_error_predicate(self) -> Self::Output;
+}
+
+impl<Subject> MaybeErrorPredicate<Subject> for NotSet
+where
+    Subject: Send + 'static,
+{
+    type Output = Never<Subject>;
+    fn into_error_predicate(self) -> Self::Output {
+        Never::new()
+    }
+}
+
+impl<T, Subject> MaybeErrorPredicate<Subject> for T
+where
+    T: Predicate<Subject = Subject> + Send + Sync + 'static,
+{
+    type Output = T;
+    fn into_error_predicate(self) -> Self::Output {
+        self
+    }
+}
+
+impl Config<NotSet, NotSet, NotSet, NotSet, NotSet, NotSet> {
     /// Creates a new [`ConfigBuilder`].
-    pub fn builder() -> ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet> {
+    pub fn builder() -> ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet, NotSet> {
         ConfigBuilder::new()
     }
 }
 
-impl ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet> {
+impl ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet, NotSet> {
     /// Creates a new builder with no fields set.
     pub fn new() -> Self {
         Self {
             request_predicate: NotSet,
             response_predicate: NotSet,
+            error_predicate: NotSet,
             extractor: NotSet,
             request_tag_extractors: NotSet,
             response_tag_extractors: NotSet,
@@ -287,26 +332,27 @@ impl ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet> {
     }
 }
 
-impl Default for ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet> {
+impl Default for ConfigBuilder<NotSet, NotSet, NotSet, NotSet, NotSet, NotSet> {
     fn default() -> Self {
         Self::new()
     }
 }
 
-impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
-    ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
+impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
+    ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
 {
     /// Sets the request predicate.
     pub fn request_predicate<NewReqPred>(
         self,
         predicate: NewReqPred,
-    ) -> ConfigBuilder<NewReqPred, ResPred, Ext, ReqTagExt, ResTagExt> {
+    ) -> ConfigBuilder<NewReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred> {
         ConfigBuilder {
             request_predicate: predicate,
             response_predicate: self.response_predicate,
             extractor: self.extractor,
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: self.response_tag_extractors,
+            error_predicate: self.error_predicate,
             policy: self.policy,
             namespace: self.namespace,
             version: self.version,
@@ -317,10 +363,34 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
     pub fn response_predicate<NewResPred>(
         self,
         predicate: NewResPred,
-    ) -> ConfigBuilder<ReqPred, NewResPred, Ext, ReqTagExt, ResTagExt> {
+    ) -> ConfigBuilder<ReqPred, NewResPred, Ext, ReqTagExt, ResTagExt, ErrPred> {
         ConfigBuilder {
             request_predicate: self.request_predicate,
             response_predicate: predicate,
+            extractor: self.extractor,
+            request_tag_extractors: self.request_tag_extractors,
+            response_tag_extractors: self.response_tag_extractors,
+            error_predicate: self.error_predicate,
+            policy: self.policy,
+            namespace: self.namespace,
+            version: self.version,
+        }
+    }
+
+    /// Sets the error predicate: it detects an upstream error in a response.
+    ///
+    /// A response that it matches, or cannot evaluate, is an upstream error, in
+    /// addition to a response that reports one itself, such as an HTTP 5xx. An
+    /// error is served and not stored. Without it, only the response's own check
+    /// applies ([`Never`]).
+    pub fn error_predicate<NewErrPred>(
+        self,
+        predicate: NewErrPred,
+    ) -> ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, NewErrPred> {
+        ConfigBuilder {
+            request_predicate: self.request_predicate,
+            response_predicate: self.response_predicate,
+            error_predicate: predicate,
             extractor: self.extractor,
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: self.response_tag_extractors,
@@ -334,13 +404,14 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
     pub fn extractor<NewExt>(
         self,
         extractor: NewExt,
-    ) -> ConfigBuilder<ReqPred, ResPred, NewExt, ReqTagExt, ResTagExt> {
+    ) -> ConfigBuilder<ReqPred, ResPred, NewExt, ReqTagExt, ResTagExt, ErrPred> {
         ConfigBuilder {
             request_predicate: self.request_predicate,
             response_predicate: self.response_predicate,
             extractor,
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: self.response_tag_extractors,
+            error_predicate: self.error_predicate,
             policy: self.policy,
             namespace: self.namespace,
             version: self.version,
@@ -351,13 +422,14 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
     pub fn request_tags<NewReqTagExt>(
         self,
         tag_extractor: NewReqTagExt,
-    ) -> ConfigBuilder<ReqPred, ResPred, Ext, NewReqTagExt, ResTagExt> {
+    ) -> ConfigBuilder<ReqPred, ResPred, Ext, NewReqTagExt, ResTagExt, ErrPred> {
         ConfigBuilder {
             request_predicate: self.request_predicate,
             response_predicate: self.response_predicate,
             extractor: self.extractor,
             request_tag_extractors: tag_extractor,
             response_tag_extractors: self.response_tag_extractors,
+            error_predicate: self.error_predicate,
             policy: self.policy,
             namespace: self.namespace,
             version: self.version,
@@ -368,13 +440,14 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
     pub fn response_tags<NewResTagExt>(
         self,
         tag_extractor: NewResTagExt,
-    ) -> ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, NewResTagExt> {
+    ) -> ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, NewResTagExt, ErrPred> {
         ConfigBuilder {
             request_predicate: self.request_predicate,
             response_predicate: self.response_predicate,
             extractor: self.extractor,
             request_tag_extractors: self.request_tag_extractors,
             response_tag_extractors: tag_extractor,
+            error_predicate: self.error_predicate,
             policy: self.policy,
             namespace: self.namespace,
             version: self.version,
@@ -411,25 +484,30 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
     }
 }
 
-impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
-    ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
+impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
+    ConfigBuilder<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
 where
     ReqPred: Predicate + Send + Sync + 'static,
     ResPred: Predicate + Send + Sync + 'static,
     Ext: Extractor + Send + Sync + 'static,
     ReqTagExt: MaybeTagExtractor<ReqPred::Subject>,
     ResTagExt: MaybeTagExtractor<ResPred::Subject>,
+    ErrPred: MaybeErrorPredicate<ResPred::Subject>,
     ReqPred::Subject: Send + 'static,
     ResPred::Subject: Send + 'static,
 {
     /// Builds the [`Config`].
     ///
     /// Required fields (`request_predicate`, `response_predicate`, `extractor`) must be set.
-    /// Tag extractors default to [`NeutralTagExtractor`] if not configured.
-    pub fn build(self) -> Config<ReqPred, ResPred, Ext, ReqTagExt::Output, ResTagExt::Output> {
+    /// Tag extractors default to [`NeutralTagExtractor`] and the error predicate to
+    /// [`Never`] if not configured.
+    pub fn build(
+        self,
+    ) -> Config<ReqPred, ResPred, Ext, ReqTagExt::Output, ResTagExt::Output, ErrPred::Output> {
         Config {
             request_predicate: Arc::new(self.request_predicate),
             response_predicate: Arc::new(self.response_predicate),
+            error_predicate: Arc::new(self.error_predicate.into_error_predicate()),
             extractor: Arc::new(self.extractor),
             request_tag_extractors: Arc::new(self.request_tag_extractors.into_tag_extractor()),
             response_tag_extractors: Arc::new(self.response_tag_extractors.into_tag_extractor()),

@@ -81,14 +81,16 @@ impl CacheableResponse for TestValue {
     type IntoCachedFuture = std::future::Ready<hitbox_core::CachePolicy<Self::Cached, Self>>;
     type FromCachedFuture = std::future::Ready<Self>;
 
-    async fn cache_policy<P, TE>(
+    async fn cache_policy<P, EP, TE>(
         self,
         _predicate: P,
+        _error_predicates: EP,
         _tag_extractor: Option<TE>,
         _config: &EntityPolicyConfig,
     ) -> (ResponseCachePolicy<Self>, Vec<CacheTag>)
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
+        EP: Predicate<Subject = Self::Subject> + Send + Sync,
         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
         unimplemented!()
