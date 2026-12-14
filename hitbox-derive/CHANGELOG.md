@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- The generated impls match `PredicateResult::Match` and `NoMatch`, the new names in hitbox-core; no API change ([#353](https://github.com/hit-box/hitbox/pull/353))
 - Generated `CacheableResponse::cache_policy` impls take the error predicates and give `ResponseCachePolicy::Error` for an upstream error ([#352](https://github.com/hit-box/hitbox/pull/352))
 - Generated `cache_policy` impls follow the `Result` of `Predicate::check`: a request whose predicate fails is not cached, a response is not stored ([#351](https://github.com/hit-box/hitbox/pull/351))
 - Generated `cache_policy` impls follow the `Result` of `TagExtractor::extract_tags`: a request whose tags are rejected is not cached, and a response whose tags are rejected is not stored ([#348](https://github.com/hit-box/hitbox/pull/348))
