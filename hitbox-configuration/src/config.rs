@@ -132,10 +132,13 @@ pub struct ConfigEndpoint {
     /// Optional identifier for this endpoint.
     ///
     /// Surfaced in `Debug` output and error messages produced by
-    /// [`ConfigEndpoints::into_endpoints`]. Also the namespace of the
+    /// [`ConfigEndpoints::into_endpoints`]. Also the scope of the
     /// endpoint's cache keys, so endpoints that share a backend keep their
     /// entries apart; an endpoint without a name gets its position in the
-    /// list. Renaming an endpoint makes its stored entries miss.
+    /// list, which never equals a name. Renaming an endpoint makes its stored
+    /// entries miss. Reordering endpoints without names can serve the stored
+    /// entries of one endpoint for another with the same key parts, until they
+    /// expire: name the endpoints, or raise their versions, before a reorder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
     /// Version of the endpoint's cache keys. Bumping it makes every stored

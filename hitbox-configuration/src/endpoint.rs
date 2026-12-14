@@ -35,9 +35,10 @@ where
     /// Optional identifier for this endpoint.
     ///
     /// Propagated from [`crate::ConfigEndpoint::name`] and surfaced in
-    /// `Debug` output and routing errors. Also the namespace of the
+    /// `Debug` output and routing errors. Also the scope of the
     /// endpoint's cache keys ([`CacheConfig::namespace`]); without a name,
-    /// the selective cache uses the endpoint's position.
+    /// the selective cache uses the endpoint's position, which moves with a
+    /// reorder.
     pub name: Option<String>,
     /// Version of the endpoint's cache keys ([`CacheConfig::version`]).
     pub version: u32,

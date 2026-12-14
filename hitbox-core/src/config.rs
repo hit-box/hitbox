@@ -39,13 +39,20 @@ pub trait CacheConfig<Req, Res> {
     /// Returns TTL and behavior policy for cached entries.
     fn policy(&self) -> Arc<PolicyConfig>;
 
-    /// Returns the namespace of this config's cache keys, stored as the key
-    /// prefix.
+    /// Returns the name of this config: the scope of its cache keys
+    /// ([`KeyScope::Name`](crate::KeyScope::Name)).
     ///
-    /// Configs that share a backend need different namespaces, or two of them
-    /// can build the same key for different requests. Empty by default; with
-    /// several configs, the selective state machine then uses the config's
-    /// position.
+    /// Configs that share a backend need different scopes, or two of them can
+    /// build the same key for different requests. The scope is a field of the key
+    /// of its own: the prefix and the version that a request sets stay.
+    ///
+    /// Empty by default: the selective state machine then scopes the keys by the
+    /// config's position ([`KeyScope::Position`](crate::KeyScope::Position)),
+    /// which never equals a name. A position belongs to the place in the list:
+    /// after a reorder, a config can read the entries that another config stored
+    /// at its place, for requests with the same key parts, until they expire.
+    /// Name the configs, or raise their versions, when unnamed configs change
+    /// order.
     fn namespace(&self) -> &str {
         ""
     }

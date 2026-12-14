@@ -386,13 +386,16 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt>
         Self { policy, ..self }
     }
 
-    /// Sets the namespace of this config's cache keys (the key prefix).
+    /// Sets the name of this config: the scope of its cache keys
+    /// ([`KeyScope::Name`](hitbox_core::KeyScope::Name)).
     ///
-    /// Give each config that shares a backend its own namespace: two configs
-    /// with the same extractors, such as `Path("/users/{id}")` and
+    /// Give each config that shares a backend its own name: two configs with the
+    /// same extractors, such as `Path("/users/{id}")` and
     /// `Path("/orders/{id}")`, otherwise build the same key for different
-    /// requests. In a list of configs, a config without a namespace uses its
-    /// position; separate cache layers on one backend need explicit names.
+    /// requests. In a list of configs, a config without a name uses its position,
+    /// which moves with a reorder (see
+    /// [`CacheConfig::namespace`]);
+    /// separate cache layers on one backend need explicit names.
     pub fn namespace(self, namespace: impl Into<SmolStr>) -> Self {
         Self {
             namespace: namespace.into(),

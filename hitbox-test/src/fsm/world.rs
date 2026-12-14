@@ -16,7 +16,7 @@ use hitbox_core::tag::{CacheTag, TagExtractor};
 use hitbox_core::{
     CacheKey, CachePolicy, CacheValue, CacheablePolicyData, CacheableRequest, CacheableResponse,
     EntityPolicyConfig, Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts,
-    NonCacheableRequest, Offload, Predicate, PredicateResult, RequestCachePolicy,
+    KeyScope, NonCacheableRequest, Offload, Predicate, PredicateResult, RequestCachePolicy,
     ResponseCachePolicy, SmolStr, Upstream,
 };
 use hitbox_moka::MokaBackend;
@@ -206,7 +206,7 @@ pub const FSM_NAMESPACE: &str = "fsm";
 
 /// The key that [`FixedKeyExtractor`] gives every request, in [`FSM_NAMESPACE`].
 pub fn fixed_cache_key() -> CacheKey {
-    CacheKey::from_str("fixed_key", "value").scoped(FSM_NAMESPACE, 0)
+    CacheKey::from_str("fixed_key", "value").scoped(KeyScope::name(FSM_NAMESPACE), 0)
 }
 
 #[async_trait::async_trait]
@@ -560,7 +560,7 @@ impl FsmWorld {
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
                                 )
-                                .with_key_scope(FSM_NAMESPACE, 0);
+                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0);
 
                                 cache_future.await
                             } else {
@@ -580,7 +580,7 @@ impl FsmWorld {
                                     hitbox_core::DisabledOffload, // No offload for tests
                                     concurrency_manager,
                                 )
-                                .with_key_scope(FSM_NAMESPACE, 0);
+                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0);
 
                                 cache_future.await
                             }

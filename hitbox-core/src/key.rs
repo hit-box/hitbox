@@ -3,19 +3,27 @@
 //! This module provides types for building and representing cache keys:
 //!
 //! - [`CacheKey`] - The complete cache key with prefix, version, and parts
+//! - [`KeyScope`] - The config that scopes a key
+//! - [`KeyKind`] - What a key addresses: a cached response or a tag timestamp
 //! - [`KeyPart`] - A single key-value component of a cache key
 //! - [`KeyValue`] - The bytes of a key part's value
 //! - [`KeyParts`] - Builder for accumulating key parts during extraction
 //!
 //! ## Key Structure
 //!
-//! Cache keys have three components:
+//! Cache keys have these components:
 //!
-//! 1. **Prefix** - The namespace of the config that built the key
-//! 2. **Version** - Numeric version for cache invalidation
+//! 1. **Prefix** and **version** - Set by the request that built the key (a
+//!    custom [`CacheableRequest`](crate::CacheableRequest) can use them, for
+//!    example for a tenant); empty and 0 for keys built from extractors
+//! 2. **Scope** and **scope version** - The config that built the key
+//!    ([`KeyScope`]), set by the state machine; configs that share a backend
+//!    keep their keys apart by it, without changing the prefix of the request
 //! 3. **Parts** - List of key-value pairs extracted from requests, in groups:
 //!    one group per extractor, so the key keeps the boundary between the
 //!    contributions of two extractors, empty ones included
+//! 4. **Kind** - What the key addresses ([`KeyKind`]): a cached response, or
+//!    the invalidation timestamp of a tag, so neither can overwrite the other
 //!
 //! A part's name is text; its value is bytes ([`KeyValue`]), so a value that is
 //! not UTF-8 is kept exactly.
@@ -23,10 +31,12 @@
 //! ## Format
 //!
 //! When serialized to string, keys follow this format:
-//! `{prefix}:v{version}:key1=value1&key2=value2|key3=value3`
+//! `{scope}@v{scope version}/{prefix}:v{version}:key1=value1&key2=value2|key3=value3`
 //!
+//! - The scope is a name or `#` and a position, omitted without a scope
 //! - Prefix is omitted if empty
-//! - Version is omitted if zero
+//! - Versions are omitted if zero
+//! - A tag key starts with `[tag] `
 //! - `|` separates groups, `&` the parts of one group
 //! - A value that is not UTF-8 is shown with escapes, such as `\xff`
 //!
@@ -72,6 +82,7 @@
 
 use bitcode::__private::{
     Buffer, Decoder, Encoder, Result, VariantDecoder, VariantEncoder, Vec, View,
+    invalid_enum_variant,
 };
 use bitcode::{Decode, Encode};
 use core::num::NonZeroUsize;
@@ -94,23 +105,101 @@ struct CacheKeyInner {
     groups: GroupLens,
     version: u32,
     prefix: SmolStr,
+    scope: KeyScope,
+    scope_version: u32,
+    kind: KeyKind,
     /// Precalculated size of heap-allocated content: strings over 23 bytes,
     /// values over 22 bytes and the group lengths of more than four groups.
     #[serde(skip)]
     content_size: usize,
 }
 
+/// What a key addresses in a backend.
+///
+/// A backend can store the invalidation timestamps of tags among its entries
+/// ([`CacheTag::to_cache_key`](crate::CacheTag::to_cache_key)). Their keys have
+/// the kind [`Tag`](KeyKind::Tag), and a key of one kind never equals a key of
+/// another, so no request can read or overwrite a timestamp, whatever the prefix
+/// and the parts of its key.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize)]
+#[non_exhaustive]
+pub enum KeyKind {
+    /// A cached response: every key that a request builds.
+    #[default]
+    Data,
+    /// The invalidation timestamp of a tag.
+    Tag,
+}
+
+/// The config that scopes a key.
+///
+/// Configs that share a backend keep their keys apart by their scope. The scope
+/// is a field of its own, next to the prefix and the version that the request
+/// set: a config scope keeps the request's prefix, so a custom request that puts a
+/// tenant in its prefix keeps its tenants apart under every config.
+///
+/// # Examples
+///
+/// ```
+/// use hitbox_core::{CacheKey, KeyScope};
+///
+/// let key = CacheKey::from_str("id", "1");
+/// // A name never equals a position
+/// assert_ne!(
+///     key.clone().scoped(KeyScope::name("1"), 0),
+///     key.clone().scoped(KeyScope::Position(1), 0),
+/// );
+/// // The scope keeps the prefix and version of the request
+/// let tenant = CacheKey::new("tenant-a", 2, vec![]).scoped(KeyScope::name("users"), 1);
+/// assert_eq!((tenant.prefix(), tenant.version()), ("tenant-a", 2));
+/// assert_eq!(tenant.to_string(), "users@v1/tenant-a:v2:");
+/// ```
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize)]
+#[non_exhaustive]
+pub enum KeyScope {
+    /// No config scope: the key as the request built it.
+    #[default]
+    None,
+    /// An unnamed config, by its position in a list of configs.
+    ///
+    /// The position belongs to the place in the list, not to the config: after a
+    /// reorder, a config can read the entries that another config stored there,
+    /// for requests whose key parts are the same. Name the configs, or raise
+    /// their versions, when a list of unnamed configs changes order.
+    Position(u32),
+    /// A named config. A name never equals a position: `Name("1")` and
+    /// `Position(1)` are different scopes.
+    Name(SmolStr),
+}
+
+impl KeyScope {
+    /// Returns the scope of a named config.
+    pub fn name(name: impl Into<SmolStr>) -> Self {
+        KeyScope::Name(name.into())
+    }
+
+    /// The bytes of the scope on the heap: a name over 23 bytes.
+    fn heap_size(&self) -> usize {
+        match self {
+            KeyScope::Name(name) => name.len().saturating_sub(23),
+            KeyScope::None | KeyScope::Position(_) => 0,
+        }
+    }
+}
+
 /// A cache key identifying a cached entry.
 ///
 /// Cache keys are composed of:
-/// - A **prefix**: the namespace of the config that built the key (e.g.
-///   "users"), so configs that share a backend do not share keys
-/// - A **version** number for cache invalidation
+/// - A **prefix** and a **version** that the request set (e.g. a tenant); a
+///   key from extractors has an empty prefix and version 0
+/// - A **scope** and a **scope version**: the config that built the key
+///   ([`KeyScope`]), so configs that share a backend do not share keys
 /// - A list of **parts** (key-value pairs) extracted from requests, in one
 ///   group per extractor
+/// - A **kind** ([`KeyKind`]): a cached response, or a tag timestamp
 ///
-/// Two keys are equal when their prefix, version, parts and group lengths are
-/// equal: `[a, b] + []` and `[a] + [b]` are different keys.
+/// Two keys are equal when all of these are equal, the group lengths included:
+/// `[a, b] + []` and `[a] + [b]` are different keys.
 ///
 /// # Cheap Cloning
 ///
@@ -185,6 +274,9 @@ impl PartialEq for CacheKeyInner {
             && self.groups == other.groups
             && self.version == other.version
             && self.prefix == other.prefix
+            && self.scope == other.scope
+            && self.scope_version == other.scope_version
+            && self.kind == other.kind
     }
 }
 
@@ -196,6 +288,9 @@ impl Hash for CacheKeyInner {
         self.groups.hash(state);
         self.version.hash(state);
         self.prefix.hash(state);
+        self.scope.hash(state);
+        self.scope_version.hash(state);
+        self.kind.hash(state);
     }
 }
 
@@ -206,12 +301,16 @@ impl Clone for CacheKeyInner {
             groups: self.groups.clone(),
             version: self.version,
             prefix: self.prefix.clone(),
+            scope: self.scope.clone(),
+            scope_version: self.scope_version,
+            kind: self.kind,
             content_size: self.content_size,
         }
     }
 }
 
 impl CacheKeyInner {
+    /// A data key without a config scope.
     fn new(prefix: SmolStr, version: u32, parts: Vec<KeyPart>, groups: GroupLens) -> Self {
         debug_assert_eq!(
             groups.iter().map(|&len| len as usize).sum::<usize>(),
@@ -224,11 +323,14 @@ impl CacheKeyInner {
             groups,
             version,
             prefix,
+            scope: KeyScope::None,
+            scope_version: 0,
+            kind: KeyKind::Data,
             content_size,
         }
     }
 
-    /// Calculate the size of heap-allocated content.
+    /// Calculate the size of heap-allocated content, apart from the scope.
     ///
     /// SmolStr stores strings ≤23 bytes inline, [`KeyValue`] stores values
     /// ≤22 bytes inline and up to four group lengths are inline (already
@@ -262,7 +364,28 @@ impl CacheKeyInner {
 
 impl fmt::Display for CacheKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // Compact format: prefix:v{version}:key=value&key2=value2|key3=value3
+        // Compact format:
+        // [tag] scope@v{scope_version}/prefix:v{version}:key=value&key2=value2|key3=value3
+        if self.inner.kind == KeyKind::Tag {
+            f.write_str("[tag] ")?;
+        }
+        let scoped = match &self.inner.scope {
+            KeyScope::None => false,
+            KeyScope::Position(index) => {
+                write!(f, "#{index}")?;
+                true
+            }
+            KeyScope::Name(name) => {
+                f.write_str(name)?;
+                true
+            }
+        };
+        if self.inner.scope_version > 0 {
+            write!(f, "@v{}", self.inner.scope_version)?;
+        }
+        if scoped || self.inner.scope_version > 0 {
+            f.write_str("/")?;
+        }
         if !self.inner.prefix.is_empty() {
             write!(f, "{}:", self.inner.prefix)?;
         }
@@ -299,14 +422,40 @@ pub struct CacheKeyEncoder {
     groups: <[u32] as Encode>::Encoder,
     version: <u32 as Encode>::Encoder,
     prefix: <str as Encode>::Encoder,
+    // The scope as a variant (0 = none, 1 = position, 2 = name) and its value
+    scope: VariantEncoder<3>,
+    scope_position: <u32 as Encode>::Encoder,
+    scope_name: <str as Encode>::Encoder,
+    scope_version: <u32 as Encode>::Encoder,
+    // 0 = data, 1 = tag
+    kind: VariantEncoder<2>,
 }
 
 impl Encoder<CacheKey> for CacheKeyEncoder {
     fn encode(&mut self, value: &CacheKey) {
-        self.parts.encode(&value.inner.parts);
-        self.groups.encode(&value.inner.groups[..]);
-        self.version.encode(&value.inner.version);
-        self.prefix.encode(value.inner.prefix.as_str());
+        let inner = &value.inner;
+        self.parts.encode(&inner.parts);
+        self.groups.encode(&inner.groups[..]);
+        self.version.encode(&inner.version);
+        self.prefix.encode(inner.prefix.as_str());
+        match &inner.scope {
+            KeyScope::None => self.scope.encode(&0),
+            KeyScope::Position(index) => {
+                self.scope.encode(&1);
+                self.scope_position.reserve(NonZeroUsize::MIN);
+                self.scope_position.encode(index);
+            }
+            KeyScope::Name(name) => {
+                self.scope.encode(&2);
+                self.scope_name.reserve(NonZeroUsize::MIN);
+                self.scope_name.encode(name.as_str());
+            }
+        }
+        self.scope_version.encode(&inner.scope_version);
+        self.kind.encode(&match inner.kind {
+            KeyKind::Data => 0,
+            KeyKind::Tag => 1,
+        });
     }
 }
 
@@ -316,6 +465,11 @@ impl Buffer for CacheKeyEncoder {
         self.groups.collect_into(out);
         self.version.collect_into(out);
         self.prefix.collect_into(out);
+        self.scope.collect_into(out);
+        self.scope_position.collect_into(out);
+        self.scope_name.collect_into(out);
+        self.scope_version.collect_into(out);
+        self.kind.collect_into(out);
     }
 
     fn reserve(&mut self, additional: NonZeroUsize) {
@@ -323,6 +477,10 @@ impl Buffer for CacheKeyEncoder {
         self.groups.reserve(additional);
         self.version.reserve(additional);
         self.prefix.reserve(additional);
+        self.scope.reserve(additional);
+        // The scope value is reserved per key: only a position or a name has one
+        self.scope_version.reserve(additional);
+        self.kind.reserve(additional);
     }
 }
 
@@ -333,6 +491,56 @@ pub struct CacheKeyDecoder<'de> {
     groups: <Vec<u32> as Decode<'de>>::Decoder,
     version: <u32 as Decode<'de>>::Decoder,
     prefix: <&'de str as Decode<'de>>::Decoder,
+    scope: VariantDecoder<'de, 3, false>,
+    scope_position: <u32 as Decode<'de>>::Decoder,
+    scope_name: <&'de str as Decode<'de>>::Decoder,
+    scope_version: <u32 as Decode<'de>>::Decoder,
+    kind: VariantDecoder<'de, 2, false>,
+    /// The keys, decoded and checked while populating, in reverse order.
+    decoded: Vec<CacheKey>,
+}
+
+impl<'de> CacheKeyDecoder<'de> {
+    /// Decodes the next key, or `None` when its group lengths do not add up to
+    /// its parts: damaged data, which must not become a key.
+    fn decode_checked(&mut self) -> Option<CacheKey> {
+        let parts: Vec<KeyPart> = self.parts.decode();
+        let groups: Vec<u32> = self.groups.decode();
+        let version = self.version.decode();
+        let prefix: &str = self.prefix.decode();
+        let scope = match self.scope.decode() {
+            0 => KeyScope::None,
+            1 => KeyScope::Position(self.scope_position.decode()),
+            _ => {
+                let name: &str = self.scope_name.decode();
+                KeyScope::name(name)
+            }
+        };
+        let scope_version = self.scope_version.decode();
+        let kind = match self.kind.decode() {
+            0 => KeyKind::Data,
+            _ => KeyKind::Tag,
+        };
+        let total = groups
+            .iter()
+            .try_fold(0usize, |sum, &len| sum.checked_add(len as usize))?;
+        if total != parts.len() {
+            return None;
+        }
+        let mut inner = CacheKeyInner::new(
+            SmolStr::new(prefix),
+            version,
+            parts,
+            GroupLens::from_slice(&groups),
+        );
+        inner.content_size += scope.heap_size();
+        inner.scope = scope;
+        inner.scope_version = scope_version;
+        inner.kind = kind;
+        Some(CacheKey {
+            inner: Arc::new(inner),
+        })
+    }
 }
 
 impl<'de> View<'de> for CacheKeyDecoder<'de> {
@@ -341,32 +549,31 @@ impl<'de> View<'de> for CacheKeyDecoder<'de> {
         self.groups.populate(input, length)?;
         self.version.populate(input, length)?;
         self.prefix.populate(input, length)?;
+        self.scope.populate(input, length)?;
+        self.scope_position.populate(input, self.scope.length(1))?;
+        self.scope_name.populate(input, self.scope.length(2))?;
+        self.scope_version.populate(input, length)?;
+        self.kind.populate(input, length)?;
+        // Every key is decoded now, so that group lengths that do not add up fail
+        // the decoding; `decode` cannot fail
+        let mut decoded = Vec::with_capacity(length);
+        for _ in 0..length {
+            match self.decode_checked() {
+                Some(key) => decoded.push(key),
+                None => return invalid_enum_variant(),
+            }
+        }
+        decoded.reverse();
+        self.decoded = decoded;
         Ok(())
     }
 }
 
 impl<'de> Decoder<'de, CacheKey> for CacheKeyDecoder<'de> {
     fn decode(&mut self) -> CacheKey {
-        let parts: Vec<KeyPart> = self.parts.decode();
-        let groups: Vec<u32> = self.groups.decode();
-        let version = self.version.decode();
-        let prefix_str: &str = self.prefix.decode();
-        // Lengths that do not add up can only come from damaged data. The key
-        // keeps its parts in one group: it matches no stored key, which is a miss
-        let consistent = groups.iter().map(|&len| len as usize).sum::<usize>() == parts.len();
-        let groups = if consistent {
-            GroupLens::from_slice(&groups)
-        } else {
-            single_group(parts.len())
-        };
-        CacheKey {
-            inner: Arc::new(CacheKeyInner::new(
-                SmolStr::new(prefix_str),
-                version,
-                parts,
-                groups,
-            )),
-        }
+        self.decoded
+            .pop()
+            .expect("populate decodes one key per decode call")
     }
 }
 
@@ -403,14 +610,29 @@ impl CacheKey {
         self.inner.groups()
     }
 
-    /// Returns the cache key version number.
+    /// Returns the version that the request set: 0 for a key from extractors.
     pub fn version(&self) -> u32 {
         self.inner.version
     }
 
-    /// Returns the cache key prefix: the namespace of the config that built it.
+    /// Returns the prefix that the request set: empty for a key from extractors.
     pub fn prefix(&self) -> &str {
         &self.inner.prefix
+    }
+
+    /// Returns the config that scopes this key.
+    pub fn scope(&self) -> &KeyScope {
+        &self.inner.scope
+    }
+
+    /// Returns the version of the config that scopes this key.
+    pub fn scope_version(&self) -> u32 {
+        self.inner.scope_version
+    }
+
+    /// Returns what this key addresses: a cached response or a tag timestamp.
+    pub fn kind(&self) -> KeyKind {
+        self.inner.kind
     }
 
     /// Returns the estimated memory usage of this cache key in bytes.
@@ -466,24 +688,33 @@ impl CacheKey {
         }
     }
 
-    /// Returns this key with the prefix and the version replaced.
+    /// Returns this key in the scope and version of a config, in place of its
+    /// config scope. The prefix and the version that the request set stay.
     ///
-    /// The state machine scopes each key to the namespace and version of the
-    /// config that built it, so configs that share a backend do not share keys.
-    pub fn scoped(self, prefix: impl Into<SmolStr>, version: u32) -> Self {
-        let prefix = prefix.into();
-        if self.inner.prefix == prefix && self.inner.version == version {
+    /// The state machine scopes each key to the config that built it, so configs
+    /// that share a backend do not share keys. A key that is not shared is
+    /// changed in place, without a new allocation.
+    pub fn scoped(mut self, scope: KeyScope, version: u32) -> Self {
+        if self.inner.scope == scope && self.inner.scope_version == version {
             return self;
         }
-        let inner = CacheKeyInner::from(self);
-        CacheKey {
-            inner: Arc::new(CacheKeyInner::new(
-                prefix,
-                version,
-                inner.parts,
-                inner.groups,
-            )),
+        let inner = Arc::make_mut(&mut self.inner);
+        inner.content_size = inner.content_size - inner.scope.heap_size() + scope.heap_size();
+        inner.scope = scope;
+        inner.scope_version = version;
+        self
+    }
+
+    /// Returns this key with another kind.
+    ///
+    /// Keys from requests are [`KeyKind::Data`]; backends get tag keys from
+    /// [`CacheTag::to_cache_key`](crate::CacheTag::to_cache_key). This method is
+    /// for code that decodes stored keys.
+    pub fn with_kind(mut self, kind: KeyKind) -> Self {
+        if self.inner.kind != kind {
+            Arc::make_mut(&mut self.inner).kind = kind;
         }
+        self
     }
 
     /// Creates a simple cache key with a single key-value part.
@@ -970,8 +1201,8 @@ impl<T> KeyParts<T> {
 
     /// Consumes the builder and returns the subject with its cache key.
     ///
-    /// The returned cache key has an empty prefix and version 0; the state
-    /// machine scopes it to its config with [`CacheKey::scoped`].
+    /// The returned cache key has an empty prefix, version 0 and no scope; the
+    /// state machine scopes it to its config with [`CacheKey::scoped`].
     pub fn into_cache_key(self) -> (T, CacheKey) {
         (
             self.subject,
@@ -1036,16 +1267,76 @@ mod tests {
     }
 
     #[test]
-    fn scoped_replaces_prefix_and_version() {
+    fn scoped_sets_the_config_scope_and_keeps_the_request_prefix() {
         let key = CacheKey::from_groups("", 0, [vec![part("id", "5")]]);
-        let users = key.clone().scoped("users", 2);
-        let orders = key.clone().scoped("orders", 2);
+        let users = key.clone().scoped(KeyScope::name("users"), 2);
+        let orders = key.clone().scoped(KeyScope::name("orders"), 2);
         assert_ne!(users, orders);
-        assert_ne!(users, key.clone().scoped("users", 3));
-        assert_eq!(users.prefix(), "users");
-        assert_eq!(users.version(), 2);
-        assert_eq!(users.to_string(), "users:v2:id=5");
+        assert_ne!(users, key.clone().scoped(KeyScope::name("users"), 3));
+        assert_eq!(users.scope(), &KeyScope::name("users"));
+        assert_eq!(users.scope_version(), 2);
+        assert_eq!((users.prefix(), users.version()), ("", 0));
+        assert_eq!(users.to_string(), "users@v2/id=5");
         assert_eq!(users.groups().count(), 1);
+
+        // A tenant in the prefix of the request stays apart under one scope
+        let tenant = |prefix| {
+            CacheKey::new(prefix, 2, vec![part("id", "1")]).scoped(KeyScope::name("users"), 0)
+        };
+        assert_ne!(tenant("aa"), tenant("bb"));
+        assert_eq!(tenant("aa").to_string(), "users/aa:v2:id=1");
+    }
+
+    #[test]
+    fn a_name_a_position_and_no_scope_are_different_keys() {
+        let key = CacheKey::from_str("id", "1");
+        let none = key.clone().scoped(KeyScope::None, 0);
+        let position = key.clone().scoped(KeyScope::Position(1), 0);
+        let name = key.clone().scoped(KeyScope::name("1"), 0);
+        assert_eq!(none, key);
+        assert_ne!(position, name);
+        assert_ne!(position, none);
+        assert_eq!(position.to_string(), "#1/id=1");
+        assert_eq!(name.to_string(), "1/id=1");
+        // A version without a scope also counts
+        assert_ne!(key.clone().scoped(KeyScope::None, 1), key);
+        assert_eq!(
+            key.clone().scoped(KeyScope::None, 1).to_string(),
+            "@v1/id=1"
+        );
+    }
+
+    #[test]
+    fn scoping_an_unshared_key_does_not_allocate_a_new_one() {
+        let key = CacheKey::from_str("id", "1");
+        let before = Arc::as_ptr(&key.inner);
+        let scoped = key.scoped(KeyScope::Position(0), 0);
+        assert_eq!(Arc::as_ptr(&scoped.inner), before);
+
+        // A shared key is copied, and the copy keeps its own scope
+        let shared = scoped.clone();
+        let rescoped = scoped.scoped(KeyScope::name("users"), 0);
+        assert_eq!(shared.scope(), &KeyScope::Position(0));
+        assert_eq!(rescoped.scope(), &KeyScope::name("users"));
+    }
+
+    #[test]
+    fn a_long_scope_name_counts_as_heap() {
+        let key = CacheKey::from_str("id", "1");
+        let name = "a config name longer than 23 bytes";
+        let scoped = key.clone().scoped(KeyScope::name(name), 0);
+        assert_eq!(scoped.memory_size() - key.memory_size(), name.len() - 23);
+        let back = scoped.scoped(KeyScope::None, 0);
+        assert_eq!(back.memory_size(), key.memory_size());
+    }
+
+    #[test]
+    fn a_tag_key_never_equals_a_data_key() {
+        let data = CacheKey::new("__hitbox_tag", 0, vec![part("tag", "product")]);
+        let tag = data.clone().with_kind(KeyKind::Tag);
+        assert_ne!(data, tag);
+        assert_eq!(tag.kind(), KeyKind::Tag);
+        assert_eq!(tag.to_string(), "[tag] __hitbox_tag:tag=product");
     }
 
     #[test]
@@ -1077,23 +1368,90 @@ mod tests {
 
     #[test]
     fn bitcode_round_trip_keeps_groups_bytes_and_scope() {
-        let key = CacheKey::from_groups(
-            "users",
-            3,
-            [
-                vec![part("method", "GET")],
-                vec![],
-                vec![
-                    KeyPart::new("q", Some(&b"\xff\x00"[..])),
-                    KeyPart::new("flag", None::<&str>),
+        let key = |scope| {
+            CacheKey::from_groups(
+                "users",
+                3,
+                [
+                    vec![part("method", "GET")],
+                    vec![],
+                    vec![
+                        KeyPart::new("q", Some(&b"\xff\x00"[..])),
+                        KeyPart::new("flag", None::<&str>),
+                    ],
+                    vec![part("long", "a value longer than twenty-two bytes")],
                 ],
-                vec![part("long", "a value longer than twenty-two bytes")],
-            ],
+            )
+            .scoped(scope, 4)
+        };
+        let keys = [
+            key(KeyScope::None),
+            key(KeyScope::Position(7)),
+            key(KeyScope::name("a config name longer than 23 bytes")),
+            key(KeyScope::None).with_kind(KeyKind::Tag),
+        ];
+        for key in &keys {
+            let bytes = bitcode::encode(key);
+            let decoded: CacheKey = bitcode::decode(&bytes).unwrap();
+            assert_eq!(&decoded, key);
+            assert_eq!(decoded.memory_size(), key.memory_size());
+        }
+        // Several keys in one buffer, with a scope value for some of them only
+        let bytes = bitcode::encode(&keys.to_vec());
+        let decoded: Vec<CacheKey> = bitcode::decode(&bytes).unwrap();
+        assert_eq!(decoded, keys);
+    }
+
+    /// The layout of a key as the encoder writes it, with any group lengths.
+    #[derive(bitcode::Encode)]
+    struct RawKey {
+        parts: Vec<KeyPart>,
+        groups: Vec<u32>,
+        version: u32,
+        prefix: String,
+        scope: RawScope,
+        scope_version: u32,
+        kind: RawKind,
+    }
+
+    #[derive(bitcode::Encode)]
+    #[allow(dead_code)]
+    enum RawScope {
+        None,
+        Position(u32),
+        Name(String),
+    }
+
+    #[derive(bitcode::Encode)]
+    #[allow(dead_code)]
+    enum RawKind {
+        Data,
+        Tag,
+    }
+
+    #[test]
+    fn bitcode_rejects_group_lengths_that_do_not_add_up() {
+        let raw = |groups: Vec<u32>| RawKey {
+            parts: vec![part("k", "v")],
+            groups,
+            version: 0,
+            prefix: String::new(),
+            scope: RawScope::None,
+            scope_version: 0,
+            kind: RawKind::Data,
+        };
+        let valid = bitcode::encode(&raw(vec![1]));
+        assert_eq!(
+            bitcode::decode::<CacheKey>(&valid).unwrap(),
+            CacheKey::from_str("k", "v")
         );
-        let bytes = bitcode::encode(&key);
-        let decoded: CacheKey = bitcode::decode(&bytes).unwrap();
-        assert_eq!(decoded, key);
-        assert_eq!(decoded.memory_size(), key.memory_size());
+        for groups in [vec![0], vec![2, 3], vec![u32::MAX, 2], vec![]] {
+            let bytes = bitcode::encode(&raw(groups.clone()));
+            assert!(
+                bitcode::decode::<CacheKey>(&bytes).is_err(),
+                "groups {groups:?}"
+            );
+        }
     }
 
     #[test]

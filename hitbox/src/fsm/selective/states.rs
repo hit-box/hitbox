@@ -12,8 +12,8 @@ use std::time::Instant;
 use futures::future::BoxFuture;
 use hitbox_core::tag::{CacheTag, TagExtractor as _};
 use hitbox_core::{
-    CacheConfigs, CacheKey, Cacheable, Extractor as _, NonCacheableRequest, Offload,
-    Predicate as _, PredicateResult, SmolStr, Upstream,
+    CacheConfigs, CacheKey, Cacheable, Extractor as _, KeyScope, NonCacheableRequest, Offload,
+    Predicate as _, PredicateResult, Upstream,
 };
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, field, span, trace};
@@ -131,12 +131,14 @@ impl CheckPredicate {
                     .policy()
                     .tag_invalidation_enabled()
                     .then(|| config.request_tag_extractors());
-                // The key carries the config's namespace (its position when it
-                // has none) and version, so configs that share a backend do not
-                // share keys
-                let namespace = match config.namespace() {
-                    "" => SmolStr::new(self.config_index.to_string()),
-                    namespace => SmolStr::new(namespace),
+                // The key carries the config's scope (its name, or its position
+                // when it has none) and version, so configs that share a backend
+                // do not share keys; a name never equals a position
+                let scope = match config.namespace() {
+                    "" => KeyScope::Position(
+                        u32::try_from(self.config_index).expect("fewer than 2^32 configs"),
+                    ),
+                    namespace => KeyScope::name(namespace),
                 };
                 let version = config.version();
                 let extract_future = Box::pin(async move {
@@ -145,7 +147,8 @@ impl CheckPredicate {
                         .await
                         .map_err(NonCacheableRequest::key_rejected)?
                         .into_cache_key();
-                    let cache_key = cache_key.scoped(namespace, version);
+                    // The key is new, so it is scoped in place
+                    let cache_key = cache_key.scoped(scope, version);
                     let (request, request_tags) = match tag_ext {
                         Some(tag_ext) => tag_ext
                             .extract_tags(request)

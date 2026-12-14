@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop the unused `bytesize` dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
 
 ### Added
-- The endpoint name is the namespace of its cache keys, and `version` (YAML, `EndpointBuilder::version()`) bumps them ([#349](https://github.com/hit-box/hitbox/pull/349))
+- The endpoint name is the scope of its cache keys (an endpoint without a name keys by its position, which moves with a reorder), and `version` (YAML, `EndpointBuilder::version()`) bumps them ([#349](https://github.com/hit-box/hitbox/pull/349))
 - `Path: {regex: '...'}` extractor form (also as a request tag): each named capture group of the regex becomes a key part; `ConfigError::InvalidPathRegex` reports a regex without a named group ([#343](https://github.com/hit-box/hitbox/pull/343))
 - `Path: {regex: ...}` request predicate matches the path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 - `Postcard` value format ([#311](https://github.com/hit-box/hitbox/pull/311))

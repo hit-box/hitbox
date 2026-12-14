@@ -36,7 +36,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use smol_str::SmolStr;
 
-use crate::key::{CacheKey, KeyPart};
+use crate::key::{CacheKey, KeyKind, KeyPart};
 use crate::{Extractor, ExtractorRejected, ExtractorRejection};
 
 /// A cache tag for group invalidation.
@@ -76,11 +76,11 @@ impl CacheTag {
     /// Converts this tag into a [`CacheKey`] for storing invalidation timestamps.
     ///
     /// Uses the given prefix as the key namespace. The tag value is stored
-    /// as a key part.
-    /// Converts this tag into a [`CacheKey`] for storing
-    /// invalidation timestamps.
+    /// as a key part. The key has the kind [`KeyKind::Tag`], so it never equals
+    /// the key of a cached response, whatever the prefix and the parts of that key.
     pub fn to_cache_key(&self, prefix: &str) -> CacheKey {
         CacheKey::new(prefix, 0, vec![KeyPart::new("tag", Some(self.as_str()))])
+            .with_kind(KeyKind::Tag)
     }
 }
 

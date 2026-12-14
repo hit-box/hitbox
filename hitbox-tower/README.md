@@ -78,10 +78,11 @@ let service = ServiceBuilder::new()
 
 ## Several Layers on One Backend
 
-A cache key holds the parts the extractors give and the namespace of the
-config. Each layer keys under namespace `0` unless its config sets one, so
-per-route layers that share a backend need their own names: with only
-`method` keyed, `GET /` and `GET /health` would share an entry.
+A cache key holds the parts the extractors give and the scope of the config:
+its name, or its position. Each layer keys under position `0` unless its
+config sets a name, so per-route layers that share a backend need their own
+names: with only `method` keyed, `GET /` and `GET /health` would share an
+entry.
 
 ```rust,ignore
 let users = Config::builder()
