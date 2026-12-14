@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CacheValue` carries its creation time and optional tags: `with_created()`, `created()`, `with_creation_time()`, `with_tags()`, `with_optional_tags()`, `tags()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
-- `CacheableRequest::cache_policy` documents the order of its checks: the predicates first, then the extractors, only for a request that the predicates accept ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `CacheableRequest::cache_policy` documents the order of its checks: the predicates first, then the extractors, only for a request that the predicates accept ([#350](https://github.com/hit-box/hitbox/pull/350))
 - **Breaking:** key part values are bytes: `KeyPart::new` takes `impl Into<KeyValue>`, `KeyPart::value()` returns `Option<&[u8]>` (`value_str()` for text) ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** a key keeps one group per extractor (`KeyParts::push` or `extend`), and equality and hashing include the groups; `KeyParts::append` is removed, and a Bitcode key whose group lengths do not add up fails to decode ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** `CacheTag::try_from(&KeyPart)` replaces `From` and rejects a value that is not UTF-8 ([#349](https://github.com/hit-box/hitbox/pull/349))
