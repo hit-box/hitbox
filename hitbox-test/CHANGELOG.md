@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- FSM scenarios and a metrics check for failed request and response predicates, with predicates that fail on demand ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- FSM scenarios and a metrics check for failed request and response predicates, with predicates that fail on demand ([#351](https://github.com/hit-box/hitbox/pull/351))
 - FSM scenarios for rejected request and response tags, with tag extractors that reject on demand ([#348](https://github.com/hit-box/hitbox/pull/348))
 - jq step and benches use `JqExpression`; direct jaq dependencies dropped ([#294](https://github.com/hit-box/hitbox/pull/294))
 - Drop the unused `reqwest`, `assert-json-diff` and `serial_test` dependencies; `tempfile` and `testcontainers-modules` move to dev-dependencies ([#315](https://github.com/hit-box/hitbox/pull/315))

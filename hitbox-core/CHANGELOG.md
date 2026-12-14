@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- `PredicateFailed` and `PredicateFailure`, the error of `Predicate::check`; `NonCacheableReason::PredicateFailed` and `NonCacheableRequest::predicate_failed` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `PredicateFailed` and `PredicateFailure`, the error of `Predicate::check`; `NonCacheableReason::PredicateFailed` and `NonCacheableRequest::predicate_failed` ([#351](https://github.com/hit-box/hitbox/pull/351))
 - `KeyValue`, the byte value of a key part; `KeyParts::extend()`, `CacheKey::from_groups()` and `CacheKey::groups()` ([#349](https://github.com/hit-box/hitbox/pull/349))
 - `KeyScope` and `KeyKind`: a key holds the scope of its config (a name or a position, never equal) and its version apart from the prefix and version of the request, and a tag key never equals a data key; `CacheKey::scoped()`, `scope()`, `scope_version()`, `kind()` and `with_kind()` ([#349](https://github.com/hit-box/hitbox/pull/349))
 - `CacheConfig::namespace()` and `CacheConfig::version()`, with defaults, scope the keys of a config; unnamed configs key by position, which moves with a reorder ([#349](https://github.com/hit-box/hitbox/pull/349))
@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CacheValue` carries its creation time and optional tags: `with_created()`, `created()`, `with_creation_time()`, `with_tags()`, `with_optional_tags()`, `tags()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
-- **Breaking:** `Predicate::check` returns `Result<PredicateResult<Subject>, PredicateFailed<Subject>>`: a predicate that cannot evaluate its input fails, the request bypasses the cache and a response is not stored; `Not`, `And` and `Or` pass a failure on, so `Not` cannot turn it into cacheable; `PredicateResult::and_then` returns the `Result` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** `Predicate::check` returns `Result<PredicateResult<Subject>, PredicateFailed<Subject>>`: a predicate that cannot evaluate its input fails, the request bypasses the cache and a response is not stored; `Not`, `And` and `Or` pass a failure on, so `Not` cannot turn it into cacheable; `PredicateResult::and_then` returns the `Result` ([#351](https://github.com/hit-box/hitbox/pull/351))
 - `CacheableRequest::cache_policy` documents the order of its checks: the predicates first, then the extractors, only for a request that the predicates accept ([#350](https://github.com/hit-box/hitbox/pull/350))
 - **Breaking:** key part values are bytes: `KeyPart::new` takes `impl Into<KeyValue>`, `KeyPart::value()` returns `Option<&[u8]>` (`value_str()` for text) ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** a key keeps one group per extractor (`KeyParts::push` or `extend`), and equality and hashing include the groups; `KeyParts::append` is removed, and a Bitcode key whose group lengths do not add up fails to decode ([#349](https://github.com/hit-box/hitbox/pull/349))
