@@ -1,5 +1,6 @@
 //! Predicate that never matches.
 
+use std::fmt::{self, Debug, Formatter};
 use std::marker::PhantomData;
 
 use async_trait::async_trait;
@@ -17,8 +18,8 @@ pub struct Never<S> {
     _phantom: PhantomData<fn(S) -> S>,
 }
 
-impl<S> std::fmt::Debug for Never<S> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl<S> Debug for Never<S> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         f.debug_struct("Never").finish()
     }
 }

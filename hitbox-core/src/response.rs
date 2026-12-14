@@ -35,7 +35,7 @@
 //! upstream error ([`ResponseCachePolicy::Error`]). It is served and not stored,
 //! so a refresh that gets an error keeps the entry that the key already has.
 
-use std::fmt::Debug;
+use std::fmt::{self, Debug, Formatter};
 use std::future::Future;
 
 const POLL_AFTER_READY_ERROR: &str = "ResultIntoCachedFuture can't be polled after finishing";
@@ -74,7 +74,7 @@ where
     R: CacheableResponse + Debug,
     R::Cached: Debug,
 {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
         match self {
             Self::Cacheable(value) => f.debug_tuple("Cacheable").field(value).finish(),
             Self::NonCacheable(response) => f.debug_tuple("NonCacheable").field(response).finish(),

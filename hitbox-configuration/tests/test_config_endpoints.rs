@@ -1,11 +1,16 @@
 use std::error::Error as _;
+use std::sync::Arc;
 
 use bytes::Bytes;
 use hitbox::config::CacheConfig;
-use hitbox::predicate::PredicateResult;
+use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::tag::NeutralTagExtractor;
+use hitbox::{CacheableResponse, EntityPolicyConfig, ResponseCachePolicy};
 use hitbox_configuration::{ConfigEndpoint, ConfigEndpoints, ConfigError, Endpoint};
-use hitbox_http::{BufferedBody, CacheableHttpRequest};
-use http::Request as HttpRequest;
+use hitbox_http::predicates::NeutralResponsePredicate;
+use hitbox_http::predicates::response::StatusCodePredicate;
+use hitbox_http::{BufferedBody, CacheableHttpRequest, CacheableHttpResponse};
+use http::{Request as HttpRequest, Response as HttpResponse, StatusCode};
 use http_body_util::Empty;
 
 type ReqBody = Empty<Bytes>;
@@ -342,4 +347,64 @@ fn test_endpoint_version_zero_is_not_serialized() {
     let yaml = serde_saphyr::to_string(&endpoint).unwrap();
     let parsed: ConfigEndpoint = serde_saphyr::from_str(&yaml).unwrap();
     assert_eq!(parsed.version, 4);
+}
+
+fn response(status: StatusCode) -> CacheableHttpResponse<ResBody> {
+    CacheableHttpResponse::from_response(
+        HttpResponse::builder()
+            .status(status)
+            .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+            .unwrap(),
+    )
+}
+
+/// Without an error predicate only a 5xx is an upstream error, for a built
+/// endpoint and for one read from YAML.
+#[tokio::test]
+async fn test_endpoint_error_predicates_default_to_never() {
+    let built: Endpoint<ReqBody, ResBody> = Endpoint::builder().build();
+    let config: ConfigEndpoint = serde_saphyr::from_str("policy: Disabled").unwrap();
+    let parsed = config.into_endpoint::<ReqBody, ResBody>().unwrap();
+    for endpoint in [built, parsed] {
+        let result = endpoint
+            .error_predicates()
+            .check(response(StatusCode::TOO_MANY_REQUESTS))
+            .await
+            .unwrap();
+        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(format!("{:?}", endpoint.clone()).contains("error_predicates"));
+    }
+}
+
+/// A response that the error predicate of an endpoint matches is an upstream
+/// error: it is served and not stored.
+#[tokio::test]
+async fn test_endpoint_builder_sets_error_predicate() {
+    let endpoint: Arc<Endpoint<ReqBody, ResBody>> = Arc::new(
+        Endpoint::builder()
+            .error_predicate(NeutralResponsePredicate::new().status(StatusCode::TOO_MANY_REQUESTS))
+            .build(),
+    );
+    let policy = |status| {
+        let endpoint = Arc::clone(&endpoint);
+        async move {
+            let (policy, _tags) = response(status)
+                .cache_policy(
+                    endpoint.response_predicates(),
+                    endpoint.error_predicates(),
+                    Some(NeutralTagExtractor::default()),
+                    &EntityPolicyConfig::default(),
+                )
+                .await;
+            policy
+        }
+    };
+    assert!(matches!(
+        policy(StatusCode::TOO_MANY_REQUESTS).await,
+        ResponseCachePolicy::Error(_)
+    ));
+    assert!(matches!(
+        policy(StatusCode::OK).await,
+        ResponseCachePolicy::Cacheable(_)
+    ));
 }

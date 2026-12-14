@@ -382,3 +382,21 @@ async fn test_error_predicates_cannot_turn_a_reported_error_into_a_success() {
     let response = check_error(TestResponse::new(), &Never::new()).await;
     assert!(response.is_ok());
 }
+
+#[tokio::test]
+async fn test_never_matches_no_response() {
+    let result = Never::default().check(TestResponse::new()).await;
+    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+    assert_eq!(format!("{:?}", Never::<TestResponse>::new()), "Never");
+}
+
+#[test]
+fn test_response_cache_policy_debug_names_the_variant() {
+    let cacheable: ResponseCachePolicy<Vec<u32>> =
+        ResponseCachePolicy::Cacheable(CacheValue::new(vec![1], None, None));
+    assert!(format!("{cacheable:?}").starts_with("Cacheable(CacheValue"));
+    let non_cacheable: ResponseCachePolicy<Vec<u32>> = ResponseCachePolicy::NonCacheable(vec![2]);
+    assert_eq!(format!("{non_cacheable:?}"), "NonCacheable([2])");
+    let error: ResponseCachePolicy<Vec<u32>> = ResponseCachePolicy::Error(vec![3]);
+    assert_eq!(format!("{error:?}"), "Error([3])");
+}
