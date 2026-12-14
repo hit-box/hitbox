@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- A 5xx response is never stored, whatever the response predicates say; `Endpoint` gains `error_predicates` (`Never`, no YAML field yet) and `EndpointBuilder::error_predicate()` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- A 5xx response is never stored, whatever the response predicates say; `Endpoint` gains `error_predicates` (`Never`, no YAML field yet) and `EndpointBuilder::error_predicate()` ([#352](https://github.com/hit-box/hitbox/pull/352))
 - A `Path` extractor whose pattern or regex does not match the request path bypasses the cache instead of giving every such path one key; request predicates run before the extractors ([#350](https://github.com/hit-box/hitbox/pull/350))
 - Query and body regexes match bytes ([#349](https://github.com/hit-box/hitbox/pull/349))
 - A header extractor `regex` matches the bytes of the value, and a query or header value that its `regex` does not match bypasses the cache instead of sharing a key ([#345](https://github.com/hit-box/hitbox/pull/345))

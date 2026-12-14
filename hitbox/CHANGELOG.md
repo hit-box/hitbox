@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- `ConfigBuilder::error_predicate()` (`Never` by default) and `CacheFuture::with_error_predicates()`: an upstream error is served and not written, so a refresh that gets one keeps the stale entry; visible as the `upstream.error` span field and a debug event ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `ConfigBuilder::error_predicate()` (`Never` by default) and `CacheFuture::with_error_predicates()`: an upstream error is served and not written, so a refresh that gets one keeps the stale entry; visible as the `upstream.error` span field and a debug event ([#352](https://github.com/hit-box/hitbox/pull/352))
 - A request whose predicate fails goes to the upstream like a request with a rejected key, visible as the `cache.predicate_failed` span field, a debug event and the `hitbox_predicate_failed_total` counter; `SelectiveCacheFuture` does not try the next config ([#351](https://github.com/hit-box/hitbox/pull/351))
 - `ConfigBuilder::namespace()` and `version()`, and `CacheFuture::with_key_scope(KeyScope, version)`: configs that share a backend keep their keys apart, the prefix and version that a request set stay, and a version bump makes old entries miss ([#349](https://github.com/hit-box/hitbox/pull/349))
 - A request whose request tags a tag extractor rejects goes to the upstream like a request with a rejected key, in `CacheFuture` and in `SelectiveCacheFuture`, and is visible as the `cache.tag_rejected` span field, a debug event and the `hitbox_tag_rejected_total` counter with a `source` label; a response whose tags are rejected is served but not stored ([#348](https://github.com/hit-box/hitbox/pull/348))
@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hitbox::tag` module re-exporting the tag primitives, and `TagInvalidation` in `hitbox::policy` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
-- **Breaking:** `Config` and `ConfigBuilder` gain a type parameter for the error predicate, and `CacheFuture` a defaulted one; `CacheFuture::revalidate` takes the error predicates ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** `Config` and `ConfigBuilder` gain a type parameter for the error predicate, and `CacheFuture` a defaulted one; `CacheFuture::revalidate` takes the error predicates ([#352](https://github.com/hit-box/hitbox/pull/352))
 - **Breaking:** re-exports the new `Predicate::check` signature of hitbox-core, with `PredicateFailed` and `PredicateFailure` ([#351](https://github.com/hit-box/hitbox/pull/351))
 - `SelectiveCacheFuture` scopes each key to its config; a config without a name uses its position (never equal to a name), so tower and reqwest layers key under position `0` by default ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** re-exports the new `Extractor::get` signature and `RequestCachePolicy` of hitbox-core, with `ExtractorRejected`, `ExtractorRejection`, `NonCacheableRequest` and `NonCacheableReason` ([#344](https://github.com/hit-box/hitbox/pull/344))
