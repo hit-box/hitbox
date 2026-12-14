@@ -6,12 +6,13 @@
 use hitbox::predicate::{PredicateFailed, PredicateFailure, PredicateResult};
 use http::Extensions;
 use hyper::body::Body as HttpBody;
+use jaq_json::Val;
 use serde_json::Value;
 
 use super::read_failed;
 use crate::BufferedBody;
-use crate::jq::ParsedBody;
 pub use crate::jq::{JqExpression, JqExpressionError};
+use crate::jq::{NotExactJson, ParsedBody, outputs_to_exact_json};
 
 /// Operations for matching jq query results.
 ///
@@ -51,6 +52,13 @@ impl JqOperation {
     ///
     /// Returns [`PredicateFailed`], with the body, when the body fails to read, when
     /// a body that is not empty is not JSON, or when the filter fails at run time.
+    /// [`Eq`](Self::Eq) and [`In`](Self::In) also fail when the selected value
+    /// holds a string that is not UTF-8 or a number that JSON cannot hold, such
+    /// as one out of range: compared as a lossy copy, it could equal a different
+    /// value. [`Exist`](Self::Exist) answers for any value.
+    ///
+    /// The failure names the expression but not the values that it failed on,
+    /// because failures are logged and the values come from the body.
     ///
     /// # Caveats
     ///
@@ -73,14 +81,14 @@ impl JqOperation {
         let (body_bytes, body_trailers) = (collected.data, collected.trailers);
 
         // Most GET requests have no body: that is no value, not broken input
-        let found_value = if body_bytes.trim_ascii().is_empty() {
-            Ok(None)
+        let outputs = if body_bytes.trim_ascii().is_empty() {
+            Ok(Vec::new())
         } else {
             match ParsedBody::get_or_parse(extensions, &body_bytes) {
-                Some(input) => filter.try_apply_val(input).map_err(|reason| {
+                Some(input) => filter.try_outputs(input).map_err(|reason| {
                     PredicateFailure::new(
                         "body",
-                        format!("the jq expression `{}` failed: {reason}", filter.as_str()),
+                        format!("the jq expression `{}` {reason}", filter.as_str()),
                     )
                 }),
                 None => Err(PredicateFailure::new("body", "the body is not JSON")),
@@ -91,20 +99,33 @@ impl JqOperation {
             data: Some(body_bytes),
             trailers: body_trailers,
         };
-        let found_value = match found_value {
-            Ok(found_value) => found_value,
+        let outputs = match outputs {
+            Ok(outputs) => outputs,
             Err(failure) => return Err(PredicateFailed::new(result_body, failure)),
         };
 
         let matches = match self {
-            JqOperation::Eq(expected) => found_value.as_ref() == Some(expected),
-            JqOperation::Exist => found_value.is_some(),
-            JqOperation::In(values) => found_value.as_ref().is_some_and(|v| values.contains(v)),
+            JqOperation::Exist => Ok(!matches!(outputs.as_slice(), [] | [Val::Null])),
+            JqOperation::Eq(expected) => {
+                outputs_to_exact_json(&outputs).map(|found| found.as_ref() == Some(expected))
+            }
+            JqOperation::In(values) => outputs_to_exact_json(&outputs)
+                .map(|found| found.is_some_and(|found| values.contains(&found))),
         };
-        Ok(if matches {
-            PredicateResult::Cacheable(result_body)
-        } else {
-            PredicateResult::NonCacheable(result_body)
-        })
+        match matches {
+            Ok(true) => Ok(PredicateResult::Cacheable(result_body)),
+            Ok(false) => Ok(PredicateResult::NonCacheable(result_body)),
+            Err(NotExactJson) => Err(PredicateFailed::new(
+                result_body,
+                PredicateFailure::new(
+                    "body",
+                    format!(
+                        "the jq expression `{}` selected text that is not UTF-8 or a number \
+                         that JSON cannot hold, so it cannot be compared",
+                        filter.as_str()
+                    ),
+                ),
+            )),
+        }
     }
 }

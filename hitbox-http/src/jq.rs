@@ -5,7 +5,7 @@
 //! extractor on the same request or response shares a single parse of the body.
 
 use std::fmt::{self, Debug};
-use std::str::FromStr;
+use std::str::{self, FromStr};
 use std::sync::Arc;
 
 use http::Extensions;
@@ -111,23 +111,16 @@ impl JqExpression {
 
     /// [`apply`](Self::apply) on an already parsed jq value.
     pub(crate) fn apply_val(&self, input: Val) -> Option<Value> {
-        self.try_apply_val(input).ok().flatten()
+        outputs_to_json(&self.try_outputs(input).ok()?)
     }
 
-    /// [`apply_val`](Self::apply_val) that tells an error from no output.
+    /// Every value the filter outputs for `input`, or how it stopped at run time.
     ///
-    /// Returns `Ok(None)` if the filter produces `null` or no output, and the
-    /// reason as `Err` if the filter fails at run time.
-    pub(crate) fn try_apply_val(&self, input: Val) -> Result<Option<Value>, String> {
-        let values: Vec<Val> = self
-            .run(input)
+    /// The reason is a fixed phrase: see [`run_error_reason`].
+    pub(crate) fn try_outputs(&self, input: Val) -> Result<Vec<Val>, &'static str> {
+        self.run(input)
             .collect::<Result<_, _>>()
-            .map_err(run_error_reason)?;
-        Ok(match values.as_slice() {
-            [] | [Val::Null] => None,
-            [value] => Some(val_to_json(value)),
-            values => Some(Value::Array(values.iter().map(val_to_json).collect())),
-        })
+            .map_err(run_error_reason)
     }
 
     /// Every value the filter outputs for `input`, skipping errors.
@@ -190,14 +183,19 @@ impl fmt::Display for JqExpressionError {
 
 impl std::error::Error for JqExpressionError {}
 
-/// Says why a filter stopped at run time: an error, such as indexing a string, or
-/// a call to `halt`.
-fn run_error_reason(exn: Exn<'_, Val>) -> String {
+/// Says how a filter stopped at run time, without the values involved.
+///
+/// jaq's error messages quote the values that a filter failed on, such as
+/// `cannot index "…" with 0`, and those values come from the request or
+/// response body. The reason goes into predicate failures, which are logged, so
+/// it names the kind of stop only. The same goes for the exit code of `halt`
+/// and the value given to `error`.
+fn run_error_reason(exn: Exn<'_, Val>) -> &'static str {
     match exn.get_err() {
-        Ok(error) => error.to_string(),
+        Ok(_) => "failed at run time",
         Err(exn) => match exn.get_halt() {
-            Ok(code) => format!("it halted with exit code {code}"),
-            Err(_) => "it stopped at run time".to_owned(),
+            Ok(_) => "halted",
+            Err(_) => "stopped at run time",
         },
     }
 }
@@ -400,6 +398,68 @@ impl ParsedBody {
     }
 }
 
+/// The outputs of a filter as one JSON value: `None` for no output or a single
+/// `null`, one value as it is, and several values as an array.
+///
+/// Strings that are not UTF-8 get replacement characters, and numbers without
+/// a JSON form become `null`, as in [`val_to_json`].
+fn outputs_to_json(values: &[Val]) -> Option<Value> {
+    outputs_with(values, |val| Some(val_to_json(val))).flatten()
+}
+
+/// Outputs that hold a value that JSON cannot hold exactly: see
+/// [`outputs_to_exact_json`].
+#[derive(Debug)]
+pub(crate) struct NotExactJson;
+
+/// [`outputs_to_json`] that converts only what JSON holds exactly.
+///
+/// Returns [`NotExactJson`] if any output holds a string or an object key that
+/// is not UTF-8, or a number that has no JSON form, such as `nan`, an infinity
+/// or a literal out of range. A lossy copy of such a value could equal a
+/// different value.
+pub(crate) fn outputs_to_exact_json(values: &[Val]) -> Result<Option<Value>, NotExactJson> {
+    outputs_with(values, val_to_exact_json).ok_or(NotExactJson)
+}
+
+/// The shape of [`outputs_to_json`] with `convert` for each value; `None` when
+/// `convert` fails for any value.
+fn outputs_with(values: &[Val], convert: impl Fn(&Val) -> Option<Value>) -> Option<Option<Value>> {
+    Some(match values {
+        [] | [Val::Null] => None,
+        [value] => Some(convert(value)?),
+        values => Some(Value::Array(
+            values.iter().map(convert).collect::<Option<_>>()?,
+        )),
+    })
+}
+
+/// Converts a jq value to JSON only when JSON holds it exactly; `None`
+/// otherwise (see [`outputs_to_exact_json`]).
+fn val_to_exact_json(val: &Val) -> Option<Value> {
+    Some(match val {
+        Val::Null => Value::Null,
+        Val::Bool(b) => Value::Bool(*b),
+        Val::Num(num) => Value::Number(num_to_number(num)?),
+        Val::TStr(s) | Val::BStr(s) => Value::String(str::from_utf8(s).ok()?.to_owned()),
+        Val::Arr(items) => {
+            Value::Array(items.iter().map(val_to_exact_json).collect::<Option<_>>()?)
+        }
+        Val::Obj(map) => Value::Object(
+            map.iter()
+                .map(|(key, value)| Some((exact_key(key)?, val_to_exact_json(value)?)))
+                .collect::<Option<_>>()?,
+        ),
+    })
+}
+
+fn exact_key(key: &Val) -> Option<String> {
+    match key {
+        Val::TStr(s) | Val::BStr(s) => Some(str::from_utf8(s).ok()?.to_owned()),
+        other => Some(val_to_exact_json(other)?.to_string()),
+    }
+}
+
 /// Converts a jq value to JSON for [`JqExpression::apply`], the way jaq-json 1
 /// did: numbers that do not fit an `isize` go through `serde_json`, so their
 /// form depends on how `serde_json` is built. Keys do not use this; they read
@@ -420,13 +480,16 @@ fn val_to_json(val: &Val) -> Value {
 }
 
 fn num_to_json(num: &Num) -> Value {
-    let number = match num {
+    num_to_number(num).map_or(Value::Null, Value::Number)
+}
+
+fn num_to_number(num: &Num) -> Option<Number> {
+    match num {
         Num::Int(i) => Some(Number::from(*i)),
         Num::Float(f) => Number::from_f64(*f),
         Num::BigInt(i) => Number::from_str(&i.to_string()).ok(),
         Num::Dec(literal) => Number::from_str(literal).ok(),
-    };
-    number.map_or(Value::Null, Value::Number)
+    }
 }
 
 fn key_to_string(key: &Val) -> String {

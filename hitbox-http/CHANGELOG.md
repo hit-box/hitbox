@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking:** body predicates fail (`PredicateFailed`) on a body that fails to read, a body that is not JSON for jq, or a jq run-time error, where they said no and `.not()` made the request cacheable; an empty body under jq is a no ([#351](https://github.com/hit-box/hitbox/pull/351))
+- **Breaking:** jq `Eq` and `In` fail on a selected value that JSON cannot hold exactly (text that is not UTF-8, a number out of range), where a lossy copy could equal another value; `Exist` still answers. A jq failure names the expression, not the body values it failed on, because failures are logged ([#351](https://github.com/hit-box/hitbox/pull/351))
 - **Breaking:** `body::Operation::check`, `PlainOperation::check` and `JqOperation::check` return the `Result` of `Predicate::check` ([#351](https://github.com/hit-box/hitbox/pull/351))
 - The body predicate reads the body only after the inner predicates accept the subject; a declined request goes on with its body unread ([#351](https://github.com/hit-box/hitbox/pull/351))
 - **Breaking:** request predicates run before the key extractors in `CacheableHttpRequest::cache_policy`, as in the multi-config state machine and hitbox-fn; a request that a predicate turns away is not keyed, so an extractor that would reject it is not reported ([#350](https://github.com/hit-box/hitbox/pull/350))

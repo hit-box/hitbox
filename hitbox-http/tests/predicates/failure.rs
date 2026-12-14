@@ -39,11 +39,15 @@ fn request_with_failing_body(first: &'static [u8]) -> CacheableHttpRequest<Faili
 }
 
 fn request(body: &'static str) -> CacheableHttpRequest<Full<Bytes>> {
+    request_bytes(body.as_bytes())
+}
+
+fn request_bytes(body: &'static [u8]) -> CacheableHttpRequest<Full<Bytes>> {
     let request = Request::builder()
         .method("POST")
         .uri("/search")
         .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
-            body.as_bytes(),
+            body,
         ))))
         .unwrap();
     CacheableHttpRequest::from_request(request)
@@ -103,11 +107,136 @@ async fn jq_that_fails_at_run_time_fails() {
         .await
         .unwrap_err();
 
-    let message = failed.failure().message();
-    assert!(
-        message.starts_with("the jq expression `.items[0]` failed: "),
-        "{message}"
+    assert_eq!(
+        failed.failure().message(),
+        "the jq expression `.items[0]` failed at run time"
     );
+}
+
+#[tokio::test]
+async fn jq_failure_does_not_copy_body_values() {
+    // jaq's own message would be `cannot index "PAYLOAD-MARKER" with 0`, and a
+    // failure is logged
+    let cases = [
+        (".items[0]", r#"{"items": "PAYLOAD-MARKER"}"#),
+        (".items | error", r#"{"items": "PAYLOAD-MARKER"}"#),
+        (".items + 1", r#"{"items": "PAYLOAD-MARKER"}"#),
+        ("error(.items)", r#"{"items": "PAYLOAD-MARKER"}"#),
+    ];
+    for (expression, body) in cases {
+        let predicate = NeutralRequestPredicate::new().body(jq(expression, JqOperation::Exist));
+
+        let failed = predicate.check(request(body)).await.unwrap_err();
+
+        let failure = failed.failure();
+        assert!(!failure.message().contains("PAYLOAD"), "{failure}");
+        assert!(!failed.to_string().contains("PAYLOAD"), "{failed}");
+        assert!(failure.message().contains(expression), "{failure}");
+    }
+}
+
+// jq values that JSON cannot hold exactly
+
+#[tokio::test]
+async fn jq_eq_on_text_that_is_not_utf8_fails() {
+    // A lossy copy of either byte is U+FFFD, so both would equal it
+    for body in [&b"{\"items\": \"\xFF\"}"[..], &b"{\"items\": \"\xFE\"}"[..]] {
+        for operation in [
+            JqOperation::Eq(json!("\u{FFFD}")),
+            JqOperation::In(vec![json!("\u{FFFD}")]),
+        ] {
+            let predicate = NeutralRequestPredicate::new().body(jq(".items", operation));
+
+            let failed = predicate.check(request_bytes(body)).await.unwrap_err();
+
+            assert_eq!(
+                failed.failure().message(),
+                "the jq expression `.items` selected text that is not UTF-8 or a number \
+                 that JSON cannot hold, so it cannot be compared"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn jq_eq_on_nested_text_that_is_not_utf8_fails() {
+    for (expression, body) in [
+        (".", &b"{\"items\": [\"\xFF\"]}"[..]),
+        (".", &b"{\"\xFF\": 1}"[..]),
+    ] {
+        let predicate =
+            NeutralRequestPredicate::new().body(jq(expression, JqOperation::Eq(json!({}))));
+
+        let result = predicate.check(request_bytes(body)).await;
+
+        assert!(result.is_err(), "{:?}", String::from_utf8_lossy(body));
+    }
+}
+
+#[tokio::test]
+async fn jq_eq_on_the_replacement_character_itself_matches() {
+    let predicate =
+        NeutralRequestPredicate::new().body(jq(".items", JqOperation::Eq(json!("\u{FFFD}"))));
+
+    let result = predicate.check(request(r#"{"items": "\ufffd"}"#)).await;
+
+    assert!(matches!(result, Ok(PredicateResult::Cacheable(_))));
+}
+
+#[tokio::test]
+async fn not_jq_eq_on_text_that_is_not_utf8_fails() {
+    let predicate = NeutralRequestPredicate::new()
+        .body(jq(".items", JqOperation::Eq(json!("private"))))
+        .not();
+
+    let result = predicate
+        .check(request_bytes(b"{\"items\": \"\xFF\"}"))
+        .await;
+
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn jq_exist_on_text_that_is_not_utf8_is_a_yes() {
+    // Whether a value exists does not depend on its text
+    let predicate = NeutralRequestPredicate::new().body(jq(".items", JqOperation::Exist));
+
+    let result = predicate
+        .check(request_bytes(b"{\"items\": \"\xFF\"}"))
+        .await;
+
+    assert!(matches!(result, Ok(PredicateResult::Cacheable(_))));
+}
+
+#[tokio::test]
+async fn jq_eq_on_a_number_that_json_cannot_hold_fails() {
+    // A lossy copy of NaN or an infinity is `null`
+    for expression in ["nan", "infinite", "-infinite", "[1, nan]"] {
+        let predicate = NeutralRequestPredicate::new().body(jq(
+            expression,
+            JqOperation::In(vec![json!(null), json!([1, null])]),
+        ));
+
+        let result = predicate.check(request("{}")).await;
+
+        assert!(result.is_err(), "{expression}");
+    }
+}
+
+#[tokio::test]
+async fn jq_eq_on_a_number_out_of_range_is_never_null() {
+    // serde_json holds 1e400 exactly with its `arbitrary_precision` feature (on in
+    // this workspace's tests) and cannot hold it without: then the predicate fails
+    for body in [r#"{"n": 1e400}"#, r#"{"n": -1e400}"#] {
+        let predicate = NeutralRequestPredicate::new().body(jq(".n", JqOperation::Eq(json!(null))));
+
+        let result = predicate.check(request(body)).await;
+
+        assert!(
+            !matches!(result, Ok(PredicateResult::Cacheable(_))),
+            "{body}"
+        );
+    }
 }
 
 #[tokio::test]
