@@ -266,6 +266,30 @@ where
 
     /// Set the error predicates: they detect an upstream error in a response, in
     /// addition to a 5xx. An error is served and not stored.
+    ///
+    /// Error predicates run before the response predicates, so a body size limit
+    /// among the response predicates does not bound them: a jq check here reads
+    /// the whole body, and waits on a stream that stays open. Put a size limit
+    /// first in the error chain. Over the limit it says no, which means "not an
+    /// error", and the jq check does not read the body:
+    ///
+    /// ```
+    /// use bytes::Bytes;
+    /// use hitbox_configuration::Endpoint;
+    /// use hitbox_http::predicates::NeutralResponsePredicate;
+    /// use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation};
+    /// use hitbox_http::predicates::response::BodyPredicate;
+    /// use http_body_util::Full;
+    ///
+    /// let errors = NeutralResponsePredicate::new()
+    ///     .body(Operation::limit(64 * 1024))
+    ///     .body(Operation::Jq {
+    ///         filter: JqExpression::compile(".errors").unwrap(),
+    ///         operation: JqOperation::Exist,
+    ///     });
+    /// let endpoint: Endpoint<Full<Bytes>, Full<Bytes>> =
+    ///     Endpoint::builder().error_predicate(errors).build();
+    /// ```
     pub fn error_predicate<P>(self, predicate: P) -> Self
     where
         P: Predicate<Subject = CacheableHttpResponse<ResBody>> + Send + Sync + 'static,

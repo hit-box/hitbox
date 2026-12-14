@@ -1,7 +1,13 @@
 //! An upstream error is served and not stored: a 5xx by itself, or a response
 //! that the error predicates match or cannot evaluate.
 
+use std::io::{self, ErrorKind};
+use std::time::Duration;
+use std::vec;
+
 use bytes::Bytes;
+use futures::StreamExt;
+use futures::stream::{self, Chain, Iter, Pending};
 use hitbox::predicate::{Neutral, Never, Predicate};
 use hitbox::tag::NeutralTagExtractor;
 use hitbox::{CacheableResponse, EntityPolicyConfig, ResponseCachePolicy};
@@ -11,7 +17,9 @@ use hitbox_http::predicates::response::status::Operation as StatusOp;
 use hitbox_http::predicates::response::{BodyPredicate, StatusCodePredicate};
 use hitbox_http::{BufferedBody, CacheableHttpResponse};
 use http::{Response, StatusCode};
-use http_body_util::Full;
+use http_body::Frame;
+use http_body_util::{BodyExt, Full, StreamBody};
+use tokio::time::timeout;
 
 type TestResponse = CacheableHttpResponse<Full<Bytes>>;
 
@@ -124,4 +132,121 @@ async fn response_that_error_predicates_cannot_evaluate_is_an_error() {
         panic!("a response that the error predicates cannot evaluate must not be stored");
     };
     assert_eq!(body_of(response).await, "<html>error</html>");
+}
+
+// A body that fails to read
+
+type FailingBody = StreamBody<Iter<vec::IntoIter<Result<Frame<Bytes>, io::Error>>>>;
+
+/// A status-200 response whose body gives `first` and then fails.
+fn failing_response() -> CacheableHttpResponse<FailingBody> {
+    let frames = vec![
+        Ok(Frame::data(Bytes::from_static(b"first"))),
+        Err(io::Error::new(ErrorKind::ConnectionReset, "reset")),
+    ];
+    let response = Response::builder()
+        .status(200)
+        .body(BufferedBody::Passthrough(StreamBody::new(stream::iter(
+            frames,
+        ))))
+        .unwrap();
+    CacheableHttpResponse::from_response(response)
+}
+
+/// What the client gets from the failing response under a two-byte response
+/// limit: the data before the first error, and whether the error came.
+async fn served_failing_body<EP>(error_predicates: EP) -> (Vec<u8>, bool)
+where
+    EP: Predicate<Subject = CacheableHttpResponse<FailingBody>> + Send + Sync,
+{
+    let (policy, _tags) = failing_response()
+        .cache_policy(
+            NeutralResponsePredicate::new().body(Operation::limit(2)),
+            error_predicates,
+            Some(NeutralTagExtractor::default()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    let response = match policy {
+        ResponseCachePolicy::NonCacheable(response) | ResponseCachePolicy::Error(response) => {
+            response
+        }
+        ResponseCachePolicy::Cacheable(_) => panic!("a body that fails must not be stored"),
+    };
+    let mut body = response.into_response().into_body();
+    let mut data = Vec::new();
+    while let Some(frame) = body.frame().await {
+        match frame {
+            Ok(frame) => {
+                if let Ok(chunk) = frame.into_data() {
+                    data.extend_from_slice(&chunk);
+                }
+            }
+            Err(_) => return (data, true),
+        }
+    }
+    (data, false)
+}
+
+#[tokio::test]
+async fn body_that_fails_to_read_reaches_the_client_whole() {
+    // The jq error predicate reads the body before the response limit: the bytes
+    // it read before the error still reach the client, then the error
+    let expected = (b"first".to_vec(), true);
+    assert_eq!(served_failing_body(Never::new()).await, expected);
+    assert_eq!(
+        served_failing_body(
+            NeutralResponsePredicate::new().body(jq(".errors", JqOperation::Exist))
+        )
+        .await,
+        expected
+    );
+}
+
+// A size guard in the error chain
+
+type OpenBody = StreamBody<
+    Chain<
+        Iter<vec::IntoIter<Result<Frame<Bytes>, io::Error>>>,
+        Pending<Result<Frame<Bytes>, io::Error>>,
+    >,
+>;
+
+/// A status-200 response whose body gives `first` and then stays open.
+fn open_response() -> CacheableHttpResponse<OpenBody> {
+    let frames =
+        stream::iter(vec![Ok(Frame::data(Bytes::from_static(b"first")))]).chain(stream::pending());
+    let response = Response::builder()
+        .status(200)
+        .body(BufferedBody::Passthrough(StreamBody::new(frames)))
+        .unwrap();
+    CacheableHttpResponse::from_response(response)
+}
+
+#[tokio::test]
+async fn size_guard_bounds_a_jq_error_predicate_on_an_open_stream() {
+    // The response limit runs after the error predicates, so the error chain
+    // starts with its own: over it, the chain says "not an error" and jq does not
+    // wait for the end of the body
+    let errors = NeutralResponsePredicate::new()
+        .body(Operation::limit(2))
+        .body(jq(".errors", JqOperation::Exist));
+
+    let decided = timeout(
+        Duration::from_secs(5),
+        open_response().cache_policy(
+            NeutralResponsePredicate::new().body(Operation::limit(2)),
+            errors,
+            Some(NeutralTagExtractor::default()),
+            &EntityPolicyConfig::default(),
+        ),
+    )
+    .await;
+
+    let Ok((ResponseCachePolicy::NonCacheable(response), _tags)) = decided else {
+        panic!("a body over the limit must be served and not stored, without waiting");
+    };
+    let mut body = response.into_response().into_body();
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(first, "first");
 }

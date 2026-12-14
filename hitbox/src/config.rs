@@ -383,6 +383,11 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
     /// addition to a response that reports one itself, such as an HTTP 5xx. An
     /// error is served and not stored. Without it, only the response's own check
     /// applies ([`Never`]).
+    ///
+    /// It runs before the response predicate, so a body size limit in the
+    /// response predicate does not bound it. An error predicate that reads the
+    /// body, such as a jq check in hitbox-http, reads all of it: start the error
+    /// predicate with its own size limit.
     pub fn error_predicate<NewErrPred>(
         self,
         predicate: NewErrPred,

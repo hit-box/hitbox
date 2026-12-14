@@ -320,8 +320,11 @@ async fn jq_on_a_body_that_fails_to_read_fails() {
     let (request, failure) = failed.into_parts();
     assert_eq!(failure.source(), "body");
     assert_eq!(failure.message(), "the body failed to read");
-    // The upstream gets the body in its error state, as a rejected key leaves it
+    // The upstream gets the body as the stream gave it, as a rejected key leaves
+    // it: the bytes read, then the error
     let mut body = request.into_request().into_body();
+    let read = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(read, Bytes::from_static(b"{\"scope\""));
     assert!(body.frame().await.unwrap().is_err());
 }
 

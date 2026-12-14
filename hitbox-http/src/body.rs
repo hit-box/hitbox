@@ -49,7 +49,8 @@ use http::HeaderMap;
 use http_body::{Body as HttpBody, Frame};
 use pin_project::pin_project;
 use std::fmt;
-use std::pin::Pin;
+use std::future::poll_fn;
+use std::pin::{Pin, pin};
 use std::task::{Context, Poll};
 
 /// The result of fully collecting a body: data bytes plus optional HTTP/2 trailers.
@@ -521,8 +522,9 @@ where
     /// # Errors
     ///
     /// Returns `Err(BufferedBody::Partial(...))` if the underlying stream
-    /// yields an error. The error is preserved in the returned body so it
-    /// can be forwarded to upstream services.
+    /// yields an error: every byte read before the error, then the error. The
+    /// returned body gives the receiver what the stream gave, so it can still be
+    /// forwarded upstream or to the client.
     ///
     /// # Performance
     ///
@@ -541,8 +543,6 @@ where
     where
         B::Data: Send,
     {
-        use http_body_util::BodyExt;
-
         match self {
             // Already complete, extract bytes and trailers
             BufferedBody::Complete { data, trailers } => Ok(CollectedBody {
@@ -551,41 +551,13 @@ where
             }),
 
             // Passthrough - need to collect from stream
-            BufferedBody::Passthrough(body) => match body.collect().await {
-                Ok(collected) => {
-                    let trailers = collected.trailers().cloned();
-                    Ok(CollectedBody {
-                        data: collected.to_bytes(),
-                        trailers,
-                    })
-                }
-                Err(err) => Err(BufferedBody::Partial(PartialBufferedBody::new(
-                    None,
-                    Remaining::Error(Some(err)),
-                ))),
-            },
+            BufferedBody::Passthrough(body) => collect_after(None, body).await,
 
             // Partial - collect prefix + remaining stream
             BufferedBody::Partial(partial) => {
                 let (prefix, remaining) = partial.into_parts();
                 match remaining {
-                    Remaining::Body(body) => match body.collect().await {
-                        Ok(collected) => {
-                            let trailers = collected.trailers().cloned();
-                            let data = if let Some(prefix_bytes) = prefix {
-                                let mut combined = BytesMut::from(prefix_bytes.as_ref());
-                                combined.extend_from_slice(&collected.to_bytes());
-                                combined.freeze()
-                            } else {
-                                collected.to_bytes()
-                            };
-                            Ok(CollectedBody { data, trailers })
-                        }
-                        Err(err) => Err(BufferedBody::Partial(PartialBufferedBody::new(
-                            prefix,
-                            Remaining::Error(Some(err)),
-                        ))),
-                    },
+                    Remaining::Body(body) => collect_after(prefix, body).await,
                     Remaining::Error(err) => Err(BufferedBody::Partial(PartialBufferedBody::new(
                         prefix,
                         Remaining::Error(err),
@@ -742,6 +714,66 @@ where
             BufferedBody::Passthrough(stream) => {
                 collect_exact_from_stream(stream, limit_bytes).await
             }
+        }
+    }
+}
+
+/// Reads `body` to its end after `prefix`, for [`BufferedBody::collect`].
+///
+/// On a stream error, returns a [`BufferedBody::Partial`] with every byte read
+/// before the error, the prefix included, and then the error.
+/// `http_body_util`'s `collect` drops the bytes it read when the stream fails,
+/// so a predicate that reads the body would cut them off the response.
+async fn collect_after<B>(prefix: Option<Bytes>, body: B) -> Result<CollectedBody, BufferedBody<B>>
+where
+    B: HttpBody,
+{
+    let mut body = pin!(body);
+    let mut chunks: Vec<Bytes> = prefix.into_iter().filter(|p| !p.is_empty()).collect();
+    let mut trailers: Option<HeaderMap> = None;
+    while let Some(frame) = poll_fn(|cx| body.as_mut().poll_frame(cx)).await {
+        match frame {
+            Ok(frame) => match frame.into_data() {
+                Ok(mut data) => {
+                    if data.has_remaining() {
+                        chunks.push(data.copy_to_bytes(data.remaining()));
+                    }
+                }
+                Err(frame) => {
+                    if let Ok(map) = frame.into_trailers() {
+                        match &mut trailers {
+                            Some(trailers) => trailers.extend(map),
+                            None => trailers = Some(map),
+                        }
+                    }
+                }
+            },
+            Err(error) => {
+                return Err(BufferedBody::Partial(PartialBufferedBody::new(
+                    join_chunks(chunks),
+                    Remaining::Error(Some(error)),
+                )));
+            }
+        }
+    }
+    Ok(CollectedBody {
+        data: join_chunks(chunks).unwrap_or_default(),
+        trailers,
+    })
+}
+
+/// The chunks as one buffer: `None` for no bytes, a single chunk as it is
+/// (no copy), and several chunks copied once into a buffer of their total size.
+fn join_chunks(chunks: Vec<Bytes>) -> Option<Bytes> {
+    match chunks.len() {
+        0 => None,
+        1 => chunks.into_iter().next(),
+        _ => {
+            let mut joined = BytesMut::with_capacity(chunks.iter().map(Bytes::len).sum());
+            for chunk in &chunks {
+                joined.extend_from_slice(chunk);
+            }
+            Some(joined.freeze())
         }
     }
 }

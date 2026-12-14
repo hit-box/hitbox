@@ -62,12 +62,14 @@ async fn body_that_fails_to_read_rejects_the_key() {
     );
     assert!(rejection.message().contains("connection reset"));
 
-    // The request comes back for the upstream: its head, and the body in its error
-    // state
+    // The request comes back for the upstream: its head, and the body as the stream
+    // gave it, the bytes read and then the error
     let request = request.into_request();
     assert_eq!(request.method(), "POST");
     assert_eq!(request.uri().path(), "/upload");
     let mut body = request.into_body();
+    let read = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(read, Bytes::from_static(b"partial"));
     assert!(body.frame().await.unwrap().is_err());
 }
 
