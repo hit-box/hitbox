@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MessagePackFormat`: self-describing MessagePack with named fields through rmp-serde, so `flatten`, `untagged`, tagged enums, `skip_serializing_if` and `serde_json::Value` work, called directly through `FormatSerializer::MessagePack` and `FormatDeserializer::MessagePack`; rejects input with bytes left after the value ([#322](https://github.com/hit-box/hitbox/pull/322))
 
 ### Changed
-- **Breaking:** both key formats store group lengths and byte values; `UrlEncoded` writes a part without a value as `name`, and `serde_urlencoded` is replaced by `percent-encoding` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** both key formats store group lengths and byte values; `UrlEncoded` writes a part without a value as `name`, and `serde_urlencoded` is replaced by `percent-encoding` ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** `FormatSerializer`, `FormatDeserializer` and `FormatTypeId` gain a `Postcard` variant ([#311](https://github.com/hit-box/hitbox/pull/311))
 - **Breaking:** `FormatSerializer`, `FormatDeserializer` and `FormatTypeId` gain a `MessagePack` variant ([#322](https://github.com/hit-box/hitbox/pull/322))
 - `BincodeFormat` inlines its buffer writes, so a moka write of a 1 KB response is about 18% faster ([#311](https://github.com/hit-box/hitbox/pull/311))

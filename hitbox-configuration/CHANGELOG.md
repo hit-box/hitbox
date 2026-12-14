@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- Query and body regexes match bytes ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- Query and body regexes match bytes ([#349](https://github.com/hit-box/hitbox/pull/349))
 - A header extractor `regex` matches the bytes of the value, and a query or header value that its `regex` does not match bypasses the cache instead of sharing a key ([#345](https://github.com/hit-box/hitbox/pull/345))
 - A request whose configured request tags cannot be extracted (for example a `Body` tag on a body that fails to read) is not cached, and a response whose response tags cannot be extracted is not stored; they were tagged with nothing ([#348](https://github.com/hit-box/hitbox/pull/348))
 - **Breaking:** a jq expression that does not parse or compile is `ConfigError::InvalidJq`, which wraps the `JqExpressionError` of hitbox-http and names the expression; `ConfigError::InvalidPredicate` is removed ([#346](https://github.com/hit-box/hitbox/pull/346))
@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop the unused `bytesize` dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
 
 ### Added
-- The endpoint name is the namespace of its cache keys, and `version` (YAML, `EndpointBuilder::version()`) bumps them ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- The endpoint name is the namespace of its cache keys, and `version` (YAML, `EndpointBuilder::version()`) bumps them ([#349](https://github.com/hit-box/hitbox/pull/349))
 - `Path: {regex: '...'}` extractor form (also as a request tag): each named capture group of the regex becomes a key part; `ConfigError::InvalidPathRegex` reports a regex without a named group ([#343](https://github.com/hit-box/hitbox/pull/343))
 - `Path: {regex: ...}` request predicate matches the path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 - `Postcard` value format ([#311](https://github.com/hit-box/hitbox/pull/311))

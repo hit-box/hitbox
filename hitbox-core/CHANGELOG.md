@@ -6,8 +6,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
-- `KeyValue`, the byte value of a key part; `KeyParts::extend()`, `CacheKey::from_groups()`, `CacheKey::groups()` and `CacheKey::scoped()` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
-- `CacheConfig::namespace()` and `CacheConfig::version()`, with defaults, scope the keys of a config ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `KeyValue`, the byte value of a key part; `KeyParts::extend()`, `CacheKey::from_groups()`, `CacheKey::groups()` and `CacheKey::scoped()` ([#349](https://github.com/hit-box/hitbox/pull/349))
+- `CacheConfig::namespace()` and `CacheConfig::version()`, with defaults, scope the keys of a config ([#349](https://github.com/hit-box/hitbox/pull/349))
 - `ExtractorRejected` and `ExtractorRejection`, the error of `Extractor::get` and `TagExtractor::extract_tags` ([#344](https://github.com/hit-box/hitbox/pull/344), [#348](https://github.com/hit-box/hitbox/pull/348))
 - Tag-based cache invalidation primitives: `CacheTag`, `CacheTags`, the `TagExtractor` trait, `ChainTagExtractor`, `NeutralTagExtractor`, and `TagAdapter` / `ExtractorExt::into_tag_extractor()` to reuse any key `Extractor` as a tag extractor ([#280](https://github.com/hit-box/hitbox/pull/280))
 - `StaticExtractor` for fixed key parts or tags ([#280](https://github.com/hit-box/hitbox/pull/280))
@@ -15,9 +15,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CacheValue` carries its creation time and optional tags: `with_created()`, `created()`, `with_creation_time()`, `with_tags()`, `with_optional_tags()`, `tags()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
-- **Breaking:** key part values are bytes: `KeyPart::new` takes `impl Into<KeyValue>`, `KeyPart::value()` returns `Option<&[u8]>` (`value_str()` for text) ([#PR](https://github.com/hit-box/hitbox/pull/PR))
-- **Breaking:** a key keeps one group per extractor (`KeyParts::push` or `extend`), and equality and hashing include the groups; `KeyParts::append` is removed ([#PR](https://github.com/hit-box/hitbox/pull/PR))
-- **Breaking:** `CacheTag::try_from(&KeyPart)` replaces `From` and rejects a value that is not UTF-8 ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** key part values are bytes: `KeyPart::new` takes `impl Into<KeyValue>`, `KeyPart::value()` returns `Option<&[u8]>` (`value_str()` for text) ([#349](https://github.com/hit-box/hitbox/pull/349))
+- **Breaking:** a key keeps one group per extractor (`KeyParts::push` or `extend`), and equality and hashing include the groups; `KeyParts::append` is removed ([#349](https://github.com/hit-box/hitbox/pull/349))
+- **Breaking:** `CacheTag::try_from(&KeyPart)` replaces `From` and rejects a value that is not UTF-8 ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** `TagExtractor::extract_tags` returns `Result<(Subject, Vec<CacheTag>), ExtractorRejected<Subject>>`: `TagAdapter` passes the rejection of its extractor on and `ChainTagExtractor` stops at the first one; a request whose tags are rejected is not cached, and a response whose tags are rejected is not stored, where an empty tag list let an invalidated entry be served or a stored entry escape invalidation ([#348](https://github.com/hit-box/hitbox/pull/348))
 - **Breaking:** `RequestCachePolicy::NonCacheable` holds `NonCacheableRequest` (`#[non_exhaustive]`: the request and a `NonCacheableReason`, `Predicate`, `KeyRejected` or `TagRejected`) instead of the bare request, so an implementation of `CacheableRequest::cache_policy` builds it with `NonCacheableRequest::by_predicate`, `key_rejected` or `tag_rejected` ([#344](https://github.com/hit-box/hitbox/pull/344), [#348](https://github.com/hit-box/hitbox/pull/348))
 - **Breaking:** `Extractor::get` returns `Result<KeyParts<Subject>, ExtractorRejected<Subject>>`: an extractor that cannot build a correct key rejects it, with the subject handed back, and the request is not cached; an extractor that never rejects wraps its result in `Ok`, and one that wraps another passes the error on with `?` ([#344](https://github.com/hit-box/hitbox/pull/344))

@@ -13,9 +13,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
-- **Breaking:** extractors key values as bytes: a query value that is not UTF-8 is keyed (a name still rejects), header values and jq strings keep their bytes, and the query, header and body regexes are `regex::bytes::Regex` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
-- **Breaking:** `Transform::apply` takes and returns `KeyValue`; a value that is not UTF-8 is changed by bytes ([#PR](https://github.com/hit-box/hitbox/pull/PR))
-- Each extractor adds its parts as one group of the key; a response header tag that is not UTF-8 rejects the tags ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** extractors key values as bytes: a query value that is not UTF-8 is keyed (a name still rejects), header values and jq strings keep their bytes, and the query, header and body regexes are `regex::bytes::Regex` ([#349](https://github.com/hit-box/hitbox/pull/349))
+- **Breaking:** `Transform::apply` takes and returns `KeyValue`; a value that is not UTF-8 is changed by bytes ([#349](https://github.com/hit-box/hitbox/pull/349))
+- Each extractor adds its parts as one group of the key; a response header tag that is not UTF-8 rejects the tags ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** `ResponseHeaderTagExtractor` returns the `Result` of `TagExtractor::extract_tags`; a request whose tags are rejected is not cached, and a response whose tags are rejected is not stored ([#348](https://github.com/hit-box/hitbox/pull/348))
 - **Breaking:** `JqExpression::compile`, `body::Operation::jq` and `BodyConfig::jq` return `JqExpressionError` instead of a `String`; it names the expression and tells a syntax error from an unsupported module `include`, as `PathPatternError` names a path pattern ([#346](https://github.com/hit-box/hitbox/pull/346))
 - **Breaking:** `Transform::apply` replaces the free functions `apply_hash`, `apply_single_transform` and `apply_transform_chain` of `extractors::transform` ([#346](https://github.com/hit-box/hitbox/pull/346))
