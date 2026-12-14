@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
+- A `Path` extractor whose pattern or regex does not match the request path bypasses the cache instead of giving every such path one key; request predicates run before the extractors ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - Query and body regexes match bytes ([#349](https://github.com/hit-box/hitbox/pull/349))
 - A header extractor `regex` matches the bytes of the value, and a query or header value that its `regex` does not match bypasses the cache instead of sharing a key ([#345](https://github.com/hit-box/hitbox/pull/345))
 - A request whose configured request tags cannot be extracted (for example a `Body` tag on a body that fails to read) is not cached, and a response whose response tags cannot be extracted is not stored; they were tagged with nothing ([#348](https://github.com/hit-box/hitbox/pull/348))

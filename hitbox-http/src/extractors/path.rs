@@ -1,7 +1,7 @@
 use std::fmt;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, ExtractorRejected, KeyPart, KeyParts};
+use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
 use regex::Regex;
 
 use crate::CacheableHttpRequest;
@@ -10,7 +10,13 @@ use crate::path::{PathPattern, PathPatternError};
 /// Extracts path parameters as cache key parts.
 ///
 /// Uses a [path pattern](crate::path) or a regular expression to match the request
-/// path and extract named parts of it. A path that does not match adds no key parts.
+/// path and extract named parts of it.
+///
+/// A path that does not match rejects the key, and the request bypasses the cache:
+/// without its parts, the key of `/orders/5` would be the key of `/orders/6`.
+/// Request predicates run before the extractors, so a path predicate that turns a
+/// request away keeps it from being reported as a rejected key. Give a path
+/// extractor a path predicate when the config also serves other paths.
 ///
 /// # Type Parameters
 ///
@@ -83,23 +89,38 @@ pub(crate) enum PathSource {
 }
 
 impl PathSource {
-    fn key_parts(&self, path: &str) -> Vec<KeyPart> {
+    /// The key parts of a path, or a rejection when the path does not match.
+    fn key_parts(&self, path: &str) -> Result<Vec<KeyPart>, ExtractorRejection> {
         match self {
             PathSource::Pattern(pattern) => pattern
                 .captures(path)
-                .unwrap_or_default()
-                .into_iter()
-                .map(|(key, value)| KeyPart::new(key, Some(value)))
-                .collect(),
+                .map(|captures| {
+                    captures
+                        .into_iter()
+                        .map(|(key, value)| KeyPart::new(key, Some(value)))
+                        .collect()
+                })
+                .ok_or_else(|| {
+                    ExtractorRejection::new(
+                        "path",
+                        format!("the request path does not match the path pattern `{pattern}`"),
+                    )
+                }),
             PathSource::Regex(regex) => match regex.captures(path) {
                 // A group that took no part in the match keeps its key part, without
                 // a value, so the key has the same parts for each path that matches
-                Some(captures) => regex
+                Some(captures) => Ok(regex
                     .capture_names()
                     .flatten()
                     .map(|name| KeyPart::new(name, captures.name(name).map(|m| m.as_str())))
-                    .collect(),
-                None => Vec::new(),
+                    .collect()),
+                None => Err(ExtractorRejection::new(
+                    "path",
+                    format!(
+                        "the request path does not match the path regex `{}`",
+                        regex.as_str()
+                    ),
+                )),
             },
         }
     }
@@ -318,7 +339,12 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let matched_parts = self.source.key_parts(subject.parts().uri.path());
+        // A path that does not match rejects before the inner extractors run, so
+        // none of them reads the body for a request that bypasses the cache
+        let matched_parts = match self.source.key_parts(subject.parts().uri.path()) {
+            Ok(parts) => parts,
+            Err(rejection) => return Err(ExtractorRejected::new(subject, rejection)),
+        };
         let mut parts = self.inner.get(subject).await?;
         parts.extend(matched_parts);
         Ok(parts)

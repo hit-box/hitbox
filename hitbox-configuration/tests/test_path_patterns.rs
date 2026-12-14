@@ -60,6 +60,17 @@ async fn key(endpoint: &Endpoint<Body, Body>, uri: &str) -> Vec<(String, Option<
         .collect()
 }
 
+/// The source of the rejection when the extractors reject the key of `uri`.
+async fn rejection_source(endpoint: &Endpoint<Body, Body>, uri: &str) -> &'static str {
+    endpoint
+        .extractors
+        .get(request("GET", uri))
+        .await
+        .expect_err("the key must be rejected")
+        .rejection()
+        .source()
+}
+
 fn assert_invalid_pattern(result: Result<Endpoint<Body, Body>, ConfigError>, pattern: &str) {
     match result {
         Err(ConfigError::InvalidPathPattern(error)) => assert_eq!(error.pattern(), pattern),
@@ -278,8 +289,9 @@ policy:
             ("path".to_owned(), Some("docs/report.pdf".to_owned())),
         ]
     );
-    // A path that does not match the pattern adds nothing to the key
-    assert_eq!(key(&endpoint, "/orders/7").await, vec![]);
+    // A path that does not match the pattern rejects the key: without its parts,
+    // every such path would share one key
+    assert_eq!(rejection_source(&endpoint, "/orders/7").await, "path");
 }
 
 #[tokio::test]
@@ -323,8 +335,9 @@ policy:
             ("file".to_owned(), None),
         ]
     );
-    // The constraint of the segment applies: this path does not match
-    assert_eq!(key(&endpoint, "/users/alice").await, vec![]);
+    // The constraint of the segment applies: this path does not match, which
+    // rejects the key
+    assert_eq!(rejection_source(&endpoint, "/users/alice").await, "path");
 }
 
 #[test]

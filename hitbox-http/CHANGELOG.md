@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
+- **Breaking:** request predicates run before the key extractors in `CacheableHttpRequest::cache_policy`, as in the multi-config state machine and hitbox-fn; a request that a predicate turns away is not keyed, so an extractor that would reject it is not reported ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** the path extractor rejects a path that does not match its pattern or regex, and the request bypasses the cache; such paths added no key parts and shared one key. To key every path, root included, use `{*path}`: `/{*path}` does not match `/` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - **Breaking:** extractors key values as bytes: a query value that is not UTF-8 is keyed (a name still rejects), header values and jq strings keep their bytes, and the query, header and body regexes are `regex::bytes::Regex` ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** `Transform::apply` takes and returns `KeyValue`; a value that is not UTF-8 is changed by bytes ([#349](https://github.com/hit-box/hitbox/pull/349))
 - Each extractor adds its parts as one group of the key; a response header tag that is not UTF-8 rejects the tags ([#349](https://github.com/hit-box/hitbox/pull/349))

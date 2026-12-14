@@ -16,6 +16,7 @@ use hitbox::{
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::extractors::body::{BodyConfig, BodyExtractor};
 use hitbox_http::extractors::header::HeaderExtractor;
+use hitbox_http::extractors::path::PathExtractor;
 use hitbox_http::extractors::query::{NameSelector, QueryConfig, QueryExtractor};
 use hitbox_http::{
     BufferedBody, CacheableHttpRequest, CacheableHttpResponse, PartialBufferedBody, Remaining,
@@ -266,11 +267,69 @@ async fn request_that_a_predicate_declines_is_not_cacheable() {
     let CachePolicy::NonCacheable(non_cacheable) = policy else {
         panic!("a request that a predicate declines must not be cacheable");
     };
-    // The key was built: the reason is the predicate, not a rejected key
     assert_eq!(non_cacheable.reason, NonCacheableReason::Predicate);
     // The request comes back unchanged for the upstream
     assert_eq!(non_cacheable.request.into_request().uri(), "/search?q=rust");
     assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn predicate_that_declines_runs_before_an_extractor_that_rejects() {
+    // The path does not match the extractor's pattern, which would reject the key
+    let extractor = NeutralExtractor::new().path("/orders/{id}");
+    let declines = Not::new(Neutral::<CacheableHttpRequest<Empty<Bytes>>>::new());
+
+    let (policy, _tags) = request_with_uri("/health")
+        .cache_policy(declines, extractor, None::<NeutralTagExtractor<_>>)
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("a request that a predicate declines must not be cacheable");
+    };
+    // The predicate turned it away, so it is not reported as a rejected key
+    assert_eq!(non_cacheable.reason, NonCacheableReason::Predicate);
+}
+
+#[tokio::test]
+async fn predicate_that_declines_leaves_the_body_unread() {
+    let extractor = NeutralExtractor::new().body(BodyConfig::new().hash());
+    let declines = Not::new(Neutral::<CacheableHttpRequest<FailingBody>>::new());
+
+    let (policy, _tags) = request_with_failing_body()
+        .cache_policy(declines, extractor, None::<NeutralTagExtractor<_>>)
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("a request that a predicate declines must not be cacheable");
+    };
+    assert_eq!(non_cacheable.reason, NonCacheableReason::Predicate);
+    // The body extractor did not run: the upstream gets the body from its start
+    let mut body = non_cacheable.request.into_request().into_body();
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(first, Bytes::from_static(b"partial"));
+}
+
+#[tokio::test]
+async fn path_that_does_not_match_rejects_the_key() {
+    let extractor = NeutralExtractor::new().path("/orders/{id}");
+
+    let (policy, tags) = request_with_uri("/orders")
+        .cache_policy(Neutral::new(), extractor, None::<NeutralTagExtractor<_>>)
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("a path that does not match must not be cacheable");
+    };
+    let NonCacheableReason::KeyRejected(rejection) = non_cacheable.reason else {
+        panic!("the reason must be the rejected key");
+    };
+    assert_eq!(rejection.source(), "path");
+    assert_eq!(
+        rejection.message(),
+        "the request path does not match the path pattern `/orders/{id}`"
+    );
+    assert!(tags.is_empty());
+    assert_eq!(non_cacheable.request.into_request().uri(), "/orders");
 }
 
 #[tokio::test]
