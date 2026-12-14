@@ -5,7 +5,8 @@ use chrono::Utc;
 use hitbox_core::tag::{CacheTag, NeutralTagExtractor, TagExtractor};
 use hitbox_core::{
     CachePolicy, CacheValue, CacheableResponse, EntityPolicyConfig, ExtractorRejected,
-    ExtractorRejection, Neutral, Predicate, PredicateResult, ResponseCachePolicy,
+    ExtractorRejection, Neutral, Predicate, PredicateFailed, PredicateFailure, PredicateResult,
+    ResponseCachePolicy,
 };
 
 #[derive(Clone, Debug)]
@@ -42,7 +43,7 @@ impl CacheableResponse for TestResponse {
         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
         match predicates.check(self).await {
-            PredicateResult::Cacheable(cacheable) => {
+            Ok(PredicateResult::Cacheable(cacheable)) => {
                 let (cacheable, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(cacheable).await {
                         Ok(tagged) => tagged,
@@ -65,7 +66,8 @@ impl CacheableResponse for TestResponse {
                     CachePolicy::NonCacheable(res) => (CachePolicy::NonCacheable(res), tags),
                 }
             }
-            PredicateResult::NonCacheable(res) => (CachePolicy::NonCacheable(res), Vec::new()),
+            Ok(PredicateResult::NonCacheable(res)) => (CachePolicy::NonCacheable(res), Vec::new()),
+            Err(failed) => (CachePolicy::NonCacheable(failed.into_parts().0), Vec::new()),
         }
     }
 
@@ -91,8 +93,11 @@ impl NeuralPredicate {
 impl Predicate for NeuralPredicate {
     type Subject = TestResponse;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        PredicateResult::Cacheable(subject)
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(PredicateResult::Cacheable(subject))
     }
 }
 
@@ -193,5 +198,69 @@ async fn test_response_with_rejected_tags_is_not_stored() {
         )
         .await;
     assert!(matches!(policy, CachePolicy::NonCacheable(_)));
+    assert!(tags.is_empty());
+}
+
+/// Fails on each subject: it stands for a response predicate that cannot read the
+/// response, such as a jq predicate on an HTML error page.
+struct Failing<S>(PhantomData<fn() -> S>);
+
+impl<S> Failing<S> {
+    fn new() -> Self {
+        Self(PhantomData)
+    }
+}
+
+#[async_trait]
+impl<S: Send> Predicate for Failing<S> {
+    type Subject = S;
+
+    async fn check(&self, subject: S) -> Result<PredicateResult<S>, PredicateFailed<S>> {
+        Err(PredicateFailed::new(
+            subject,
+            PredicateFailure::new("test", "bad input"),
+        ))
+    }
+}
+
+// A response that a predicate cannot evaluate is served and not stored
+
+#[tokio::test]
+async fn test_scalar_with_failed_predicate_is_not_stored() {
+    let (policy, tags) = 42u32
+        .cache_policy(
+            Failing::new(),
+            Some(NeutralTagExtractor::default()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    assert!(matches!(policy, CachePolicy::NonCacheable(42)));
+    assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn test_vec_with_failed_predicate_is_not_stored() {
+    let (policy, tags) = vec![1u32, 2]
+        .cache_policy(
+            Failing::new(),
+            Some(NeutralTagExtractor::default()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    assert!(matches!(policy, CachePolicy::NonCacheable(ref values) if values == &[1, 2]));
+    assert!(tags.is_empty());
+}
+
+#[tokio::test]
+async fn test_result_with_failed_predicate_is_not_stored() {
+    let response: Result<u32, ()> = Ok(7);
+    let (policy, tags) = response
+        .cache_policy(
+            Failing::new(),
+            Some(NeutralTagExtractor::default()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+    assert!(matches!(policy, CachePolicy::NonCacheable(Ok(7))));
     assert!(tags.is_empty());
 }

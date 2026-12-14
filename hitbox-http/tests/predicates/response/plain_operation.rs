@@ -38,7 +38,7 @@ mod eq_tests {
             Bytes::copy_from_slice(b"hello world"),
         )));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -54,7 +54,7 @@ mod eq_tests {
             Bytes::copy_from_slice(b"goodbye world"),
         )));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 
@@ -70,7 +70,7 @@ mod eq_tests {
             Bytes::copy_from_slice(b"hello world"),
         )));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -85,7 +85,7 @@ mod eq_tests {
         let predicate = NeutralResponsePredicate::new()
             .body(Operation::Plain(PlainOperation::Eq(Bytes::new())));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 }
@@ -112,7 +112,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -128,7 +128,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"goodbye")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 
@@ -144,7 +144,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"hello")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -160,7 +160,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -175,7 +175,7 @@ mod contains_tests {
         let predicate = NeutralResponsePredicate::new()
             .body(Operation::Plain(PlainOperation::Contains(Bytes::new())));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         // Empty pattern should always match
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
@@ -194,7 +194,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"lo wo")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -212,7 +212,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -229,7 +229,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -246,7 +246,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"hello")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -263,7 +263,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"llo")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -282,7 +282,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -301,7 +301,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -320,7 +320,7 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -344,14 +344,15 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
-        // Pattern found in prefix, but should be NonCacheable due to error
+        let result = predicate.check(response).await.unwrap();
+        // The pattern is in the bytes read before the error: that is an answer
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
-    // EDGE CASE: Partial body with error, pattern not in prefix
+    // EDGE CASE: Partial body with error, pattern not in prefix: the rest of the
+    // body is unknown, so the predicate has no answer
     #[tokio::test]
-    async fn test_contains_with_partial_body_error_pattern_not_found() {
+    async fn test_contains_with_partial_body_error_pattern_not_found_fails() {
         use std::io;
         let prefix = Some(Bytes::from("hello"));
         let error = io::Error::new(io::ErrorKind::ConnectionReset, "test error");
@@ -369,8 +370,15 @@ mod contains_tests {
             PlainOperation::Contains(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        let failed = predicate.check(response).await.unwrap_err();
+        assert_eq!(failed.failure().source(), "body");
+        assert_eq!(failed.failure().message(), "the body failed to read");
+        // The response goes on with its read error
+        let (response, _failure) = failed.into_parts();
+        let BufferedBody::Partial(partial) = response.into_response().into_body() else {
+            panic!("expected the body with its read error");
+        };
+        assert!(matches!(partial.into_parts().1, Remaining::Error(Some(_))));
     }
 }
 
@@ -396,7 +404,7 @@ mod starts_with_tests {
             PlainOperation::Starts(Bytes::copy_from_slice(b"hello")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -412,7 +420,7 @@ mod starts_with_tests {
             PlainOperation::Starts(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 
@@ -428,7 +436,7 @@ mod starts_with_tests {
             PlainOperation::Starts(Bytes::copy_from_slice(b"hello")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -443,7 +451,7 @@ mod starts_with_tests {
         let predicate = NeutralResponsePredicate::new()
             .body(Operation::Plain(PlainOperation::Starts(Bytes::new())));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -459,7 +467,7 @@ mod starts_with_tests {
             PlainOperation::Starts(Bytes::copy_from_slice(b"hello")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 }
@@ -486,7 +494,7 @@ mod ends_with_tests {
             PlainOperation::Ends(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -502,7 +510,7 @@ mod ends_with_tests {
             PlainOperation::Ends(Bytes::copy_from_slice(b"hello")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 
@@ -518,7 +526,7 @@ mod ends_with_tests {
             PlainOperation::Ends(Bytes::copy_from_slice(b"world")),
         ));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -533,7 +541,7 @@ mod ends_with_tests {
         let predicate = NeutralResponsePredicate::new()
             .body(Operation::Plain(PlainOperation::Ends(Bytes::new())));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 }
@@ -560,7 +568,7 @@ mod regexp_tests {
         let predicate =
             NeutralResponsePredicate::new().body(Operation::Plain(PlainOperation::RegExp(regex)));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 
@@ -576,7 +584,7 @@ mod regexp_tests {
         let predicate =
             NeutralResponsePredicate::new().body(Operation::Plain(PlainOperation::RegExp(regex)));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 
@@ -592,7 +600,7 @@ mod regexp_tests {
         let predicate =
             NeutralResponsePredicate::new().body(Operation::Plain(PlainOperation::RegExp(regex)));
 
-        let result = predicate.check(response).await;
+        let result = predicate.check(response).await.unwrap();
         assert!(matches!(result, PredicateResult::Cacheable(_)));
     }
 }

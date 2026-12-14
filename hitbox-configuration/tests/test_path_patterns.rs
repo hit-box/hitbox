@@ -43,7 +43,11 @@ fn request(method: &str, uri: &str) -> CacheableHttpRequest<Body> {
 
 async fn is_cacheable(endpoint: &Endpoint<Body, Body>, uri: &str) -> bool {
     matches!(
-        endpoint.request_predicates.check(request("GET", uri)).await,
+        endpoint
+            .request_predicates
+            .check(request("GET", uri))
+            .await
+            .unwrap(),
         PredicateResult::Cacheable(_)
     )
 }

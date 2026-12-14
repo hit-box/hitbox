@@ -140,7 +140,7 @@ macro_rules! impl_cacheable_request_for_args {
             {
                 Box::pin(async move {
                     match predicates.check(self).await {
-                        PredicateResult::Cacheable(subject) => {
+                        Ok(PredicateResult::Cacheable(subject)) => {
                             let (subject, key) = match extractors.get(subject).await {
                                 Ok(parts) => parts.into_cache_key(),
                                 Err(rejected) => {
@@ -171,8 +171,12 @@ macro_rules! impl_cacheable_request_for_args {
                                 tags,
                             )
                         }
-                        PredicateResult::NonCacheable(subject) => (
+                        Ok(PredicateResult::NonCacheable(subject)) => (
                             CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(subject)),
+                            Vec::new(),
+                        ),
+                        Err(failed) => (
+                            CachePolicy::NonCacheable(NonCacheableRequest::predicate_failed(failed)),
                             Vec::new(),
                         ),
                     }
@@ -204,7 +208,7 @@ macro_rules! impl_cacheable_request_for_args {
             {
                 Box::pin(async move {
                     match predicates.check(self).await {
-                        PredicateResult::Cacheable(subject) => {
+                        Ok(PredicateResult::Cacheable(subject)) => {
                             let (subject, key) = match extractors.get(subject).await {
                                 Ok(parts) => parts.into_cache_key(),
                                 Err(rejected) => {
@@ -235,8 +239,12 @@ macro_rules! impl_cacheable_request_for_args {
                                 tags,
                             )
                         }
-                        PredicateResult::NonCacheable(subject) => (
+                        Ok(PredicateResult::NonCacheable(subject)) => (
                             CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(subject)),
+                            Vec::new(),
+                        ),
+                        Err(failed) => (
+                            CachePolicy::NonCacheable(NonCacheableRequest::predicate_failed(failed)),
                             Vec::new(),
                         ),
                     }

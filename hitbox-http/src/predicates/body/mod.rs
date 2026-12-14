@@ -38,7 +38,22 @@ mod operation;
 mod plain;
 mod predicate;
 
+use hitbox::predicate::{PredicateFailed, PredicateFailure};
+use hyper::body::Body as HttpBody;
+
+use crate::BufferedBody;
+
 pub use jq::{JqExpression, JqExpressionError, JqOperation};
 pub use operation::Operation;
 pub use plain::PlainOperation;
 pub use predicate::{Body, BodyPredicate};
+
+/// The failure of a body predicate on a body that failed to read.
+///
+/// The body keeps the read error, so the upstream or the client still gets it.
+pub(crate) fn read_failed<B: HttpBody>(body: BufferedBody<B>) -> PredicateFailed<BufferedBody<B>> {
+    PredicateFailed::new(
+        body,
+        PredicateFailure::new("body", "the body failed to read"),
+    )
+}

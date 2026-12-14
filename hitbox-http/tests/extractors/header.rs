@@ -181,7 +181,7 @@ async fn test_request_header_regex_matches_the_bytes_the_predicate_matches() {
                 .unwrap();
             CacheableHttpRequest::from_request(request)
         };
-        let prediction = predicate().check(request()).await;
+        let prediction = predicate().check(request()).await.unwrap();
         assert!(
             matches!(prediction, PredicateResult::Cacheable(_)),
             "{value}"

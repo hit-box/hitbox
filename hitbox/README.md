@@ -84,7 +84,9 @@ The easiest way to explain predicates is through HTTP examples:
 - Have a body smaller than a certain size
 
 Predicates implement the [`Predicate`] trait, which takes a request or response and returns
-`Cacheable` or `NonCacheable`. They can be combined using AND (chaining), OR, and NOT logic.
+`Cacheable` or `NonCacheable`, or `PredicateFailed` when it cannot evaluate the input: the
+request then bypasses the cache, and a response is not stored. They can be combined using
+AND (chaining), OR, and NOT logic; NOT keeps a failure a failure.
 
 #### Extractor
 

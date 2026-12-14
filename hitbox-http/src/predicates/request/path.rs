@@ -6,7 +6,7 @@
 use crate::CacheableHttpRequest;
 use crate::path::{PathPattern, PathPatternError};
 use async_trait::async_trait;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateFailed, PredicateResult};
 use regex::Regex;
 
 /// Matching operations for request paths.
@@ -192,8 +192,11 @@ where
 {
     type Subject = P::Subject;
 
-    async fn check(&self, request: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.inner.check(request).await {
+    async fn check(
+        &self,
+        request: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(match self.inner.check(request).await? {
             PredicateResult::Cacheable(request) => {
                 if self.operation.is_match(request.parts().uri.path()) {
                     PredicateResult::Cacheable(request)
@@ -202,6 +205,6 @@ where
                 }
             }
             PredicateResult::NonCacheable(request) => PredicateResult::NonCacheable(request),
-        }
+        })
     }
 }

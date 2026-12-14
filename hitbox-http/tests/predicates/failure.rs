@@ -1,0 +1,306 @@
+//! A predicate that cannot evaluate its input fails: the request bypasses the
+//! cache, and a response is served and not stored. A failure is not a "no", so
+//! `Not` does not turn it into "cacheable".
+
+use std::io::{Error, ErrorKind};
+
+use bytes::Bytes;
+use futures::stream::{self, Iter};
+use hitbox::predicate::{Predicate, PredicateExt, PredicateFailed, PredicateResult};
+use hitbox::tag::NeutralTagExtractor;
+use hitbox::{CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig};
+use hitbox::{NonCacheableReason, PredicateFailure};
+use hitbox_http::extractors::NeutralExtractor;
+use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation, PlainOperation};
+use hitbox_http::predicates::request::{BodyPredicate, PathPredicate, path};
+use hitbox_http::predicates::{NeutralRequestPredicate, NeutralResponsePredicate};
+use hitbox_http::{BufferedBody, CacheableHttpRequest, CacheableHttpResponse};
+use http::{Request, Response};
+use http_body::Frame;
+use http_body_util::{BodyExt, Full, StreamBody};
+use serde_json::json;
+
+type FailingBody = StreamBody<Iter<std::vec::IntoIter<Result<Frame<Bytes>, Error>>>>;
+
+/// A request whose body gives `first` and then fails.
+fn request_with_failing_body(first: &'static [u8]) -> CacheableHttpRequest<FailingBody> {
+    let frames = vec![
+        Ok(Frame::data(Bytes::from_static(first))),
+        Err(Error::new(ErrorKind::ConnectionReset, "connection reset")),
+    ];
+    let request = Request::builder()
+        .method("POST")
+        .uri("/upload")
+        .body(BufferedBody::Passthrough(StreamBody::new(stream::iter(
+            frames,
+        ))))
+        .unwrap();
+    CacheableHttpRequest::from_request(request)
+}
+
+fn request(body: &'static str) -> CacheableHttpRequest<Full<Bytes>> {
+    let request = Request::builder()
+        .method("POST")
+        .uri("/search")
+        .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
+            body.as_bytes(),
+        ))))
+        .unwrap();
+    CacheableHttpRequest::from_request(request)
+}
+
+fn jq(expression: &str, operation: JqOperation) -> Operation {
+    Operation::Jq {
+        filter: JqExpression::compile(expression).unwrap(),
+        operation,
+    }
+}
+
+/// The failure of `failed`, and the bytes of its request body.
+async fn failure_and_body(
+    failed: PredicateFailed<CacheableHttpRequest<Full<Bytes>>>,
+) -> (PredicateFailure, Bytes) {
+    let (request, failure) = failed.into_parts();
+    let Ok(body) = request.into_request().into_body().collect().await else {
+        panic!("the body must read");
+    };
+    (failure, body.data)
+}
+
+// jq
+
+#[tokio::test]
+async fn jq_on_a_body_that_is_not_json_fails() {
+    let predicate = NeutralRequestPredicate::new().body(jq(".scope", JqOperation::Exist));
+
+    let failed = predicate.check(request("not json")).await.unwrap_err();
+
+    let (failure, body) = failure_and_body(failed).await;
+    assert_eq!(failure.source(), "body");
+    assert_eq!(failure.message(), "the body is not JSON");
+    // The request comes back with its body for the upstream
+    assert_eq!(body, Bytes::from_static(b"not json"));
+}
+
+#[tokio::test]
+async fn not_jq_on_a_body_that_is_not_json_fails() {
+    // With a "no" for the body, `Not` would make the request cacheable
+    let predicate = NeutralRequestPredicate::new()
+        .body(jq(".scope", JqOperation::Eq(json!("private"))))
+        .not();
+
+    let failed = predicate.check(request("<html>")).await.unwrap_err();
+
+    assert_eq!(failed.failure().message(), "the body is not JSON");
+}
+
+#[tokio::test]
+async fn jq_that_fails_at_run_time_fails() {
+    let predicate = NeutralRequestPredicate::new().body(jq(".items[0]", JqOperation::Exist));
+
+    let failed = predicate
+        .check(request(r#"{"items": "not an array"}"#))
+        .await
+        .unwrap_err();
+
+    let message = failed.failure().message();
+    assert!(
+        message.starts_with("the jq expression `.items[0]` failed: "),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn jq_without_output_is_a_no() {
+    // No value is a valid answer, not a failure
+    let predicate = NeutralRequestPredicate::new().body(jq(".missing", JqOperation::Exist));
+
+    let result = predicate.check(request(r#"{"field": 1}"#)).await;
+
+    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+}
+
+#[tokio::test]
+async fn jq_on_an_empty_body_is_a_no() {
+    for body in ["", " \n\t"] {
+        let exists = NeutralRequestPredicate::new().body(jq(".scope", JqOperation::Exist));
+        let result = exists.check(request(body)).await;
+        assert!(
+            matches!(result, Ok(PredicateResult::NonCacheable(_))),
+            "{body:?}"
+        );
+
+        let equals = NeutralRequestPredicate::new()
+            .body(jq(".scope", JqOperation::Eq(json!("private"))))
+            .not();
+        let result = equals.check(request(body)).await;
+        assert!(
+            matches!(result, Ok(PredicateResult::Cacheable(_))),
+            "{body:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn jq_on_a_body_that_fails_to_read_fails() {
+    let predicate = NeutralRequestPredicate::new().body(jq(".scope", JqOperation::Exist));
+
+    let failed = predicate
+        .check(request_with_failing_body(b"{\"scope\""))
+        .await
+        .unwrap_err();
+
+    let (request, failure) = failed.into_parts();
+    assert_eq!(failure.source(), "body");
+    assert_eq!(failure.message(), "the body failed to read");
+    // The upstream gets the body in its error state, as a rejected key leaves it
+    let mut body = request.into_request().into_body();
+    assert!(body.frame().await.unwrap().is_err());
+}
+
+// Plain operations and the size limit
+
+#[tokio::test]
+async fn plain_eq_on_a_body_that_fails_to_read_fails() {
+    let predicate = NeutralRequestPredicate::new().body(Operation::Plain(PlainOperation::Eq(
+        Bytes::from_static(b"partial"),
+    )));
+
+    let failed = predicate
+        .check(request_with_failing_body(b"partial"))
+        .await
+        .unwrap_err();
+
+    assert_eq!(failed.failure().message(), "the body failed to read");
+}
+
+#[tokio::test]
+async fn not_contains_on_a_body_that_fails_to_read_fails() {
+    let predicate = NeutralRequestPredicate::new()
+        .body(Operation::Plain(PlainOperation::Contains(
+            Bytes::from_static(b"secret"),
+        )))
+        .not();
+
+    let result = predicate.check(request_with_failing_body(b"partial")).await;
+
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn starts_with_a_prefix_that_already_differs_is_a_no() {
+    // The bytes read before the error do not start the prefix: the rest cannot
+    // change that
+    let predicate = NeutralRequestPredicate::new().body(Operation::Plain(PlainOperation::Starts(
+        Bytes::from_static(b"{\"long prefix\""),
+    )));
+
+    let result = predicate.check(request_with_failing_body(b"partial")).await;
+
+    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+}
+
+#[tokio::test]
+async fn starts_with_a_prefix_cut_off_by_the_error_fails() {
+    let predicate = NeutralRequestPredicate::new().body(Operation::Plain(PlainOperation::Starts(
+        Bytes::from_static(b"partial and more"),
+    )));
+
+    let result = predicate.check(request_with_failing_body(b"partial")).await;
+
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn limit_on_a_body_that_fails_to_read_fails() {
+    let predicate = NeutralRequestPredicate::new().body(Operation::limit(1024));
+
+    let result = predicate.check(request_with_failing_body(b"partial")).await;
+
+    assert!(result.is_err());
+}
+
+#[tokio::test]
+async fn body_over_the_limit_is_a_no_before_the_read_error() {
+    let predicate = NeutralRequestPredicate::new().body(Operation::limit(3));
+
+    let result = predicate.check(request_with_failing_body(b"partial")).await;
+
+    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+}
+
+// The body is read only after the inner predicates accept the subject
+
+#[tokio::test]
+async fn body_predicate_after_a_no_leaves_the_body_unread() {
+    // The path does not match, so the failing body is not read and cannot fail
+    let predicate = NeutralRequestPredicate::new()
+        .path(path::Operation::pattern("/search"))
+        .body(jq(".scope", JqOperation::Exist));
+
+    let result = predicate.check(request_with_failing_body(b"partial")).await;
+
+    let Ok(PredicateResult::NonCacheable(request)) = result else {
+        panic!("a request for another path must be declined, not failed");
+    };
+    let mut body = request.into_request().into_body();
+    let first = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(first, Bytes::from_static(b"partial"));
+}
+
+// Cache policy
+
+#[tokio::test]
+async fn request_that_a_predicate_fails_on_is_not_cacheable() {
+    let predicate = NeutralRequestPredicate::new().body(jq(".scope", JqOperation::Exist));
+
+    let (policy, tags) = request("not json")
+        .cache_policy(
+            predicate,
+            NeutralExtractor::new(),
+            None::<NeutralTagExtractor<_>>,
+        )
+        .await;
+
+    let CachePolicy::NonCacheable(non_cacheable) = policy else {
+        panic!("a request that a predicate fails on must not be cacheable");
+    };
+    let NonCacheableReason::PredicateFailed(failure) = non_cacheable.reason else {
+        panic!("the reason must be the failed predicate");
+    };
+    assert_eq!(failure.source(), "body");
+    assert!(tags.is_empty());
+    assert_eq!(non_cacheable.request.into_request().uri(), "/search");
+}
+
+#[tokio::test]
+async fn response_that_a_predicate_fails_on_is_served_and_not_stored() {
+    // An HTML error page under a jq response predicate
+    let response = Response::builder()
+        .status(200)
+        .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
+            b"<html>error</html>",
+        ))))
+        .unwrap();
+    let predicate = NeutralResponsePredicate::new().body(jq(".items", JqOperation::Exist));
+
+    let (policy, tags) = CacheableHttpResponse::from_response(response)
+        .cache_policy(
+            predicate,
+            Some(NeutralTagExtractor::default()),
+            &EntityPolicyConfig::default(),
+        )
+        .await;
+
+    let CachePolicy::NonCacheable(response) = policy else {
+        panic!("a response that a predicate fails on must not be stored");
+    };
+    assert!(tags.is_empty());
+    // The response is still served as it came
+    let response = response.into_response();
+    assert_eq!(response.status(), 200);
+    let Ok(body) = response.into_body().collect().await else {
+        panic!("the body must read");
+    };
+    assert_eq!(body.data, Bytes::from_static(b"<html>error</html>"));
+}

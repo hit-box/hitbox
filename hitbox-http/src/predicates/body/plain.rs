@@ -4,24 +4,48 @@
 //! prefix/suffix checks, substring search, and regular expressions.
 
 use bytes::{Buf, Bytes, BytesMut};
-use hitbox::predicate::PredicateResult;
+use hitbox::predicate::{PredicateFailed, PredicateResult};
 use http::HeaderMap;
 use http_body_util::BodyExt;
 use hyper::body::Body as HttpBody;
 
+use super::read_failed;
 use crate::{BufferedBody, PartialBufferedBody, Remaining};
+
+/// What a streaming search found.
+enum Search {
+    Found,
+    NotFound,
+    /// The body failed to read before the pattern was found: the rest is unknown.
+    ReadFailed,
+}
+
+impl Search {
+    fn from_hit(hit: bool) -> Self {
+        if hit { Search::Found } else { Search::NotFound }
+    }
+
+    /// The pattern in the bytes read before an error, or no answer.
+    fn before_error(hit: bool) -> Self {
+        if hit {
+            Search::Found
+        } else {
+            Search::ReadFailed
+        }
+    }
+}
 
 /// Searches for a pattern in a body stream without collecting the entire body.
 ///
 /// Optimizes the search by stopping early when the pattern is found and handling
 /// patterns that span chunk boundaries.
-async fn streaming_search<B>(body: BufferedBody<B>, pattern: &[u8]) -> (bool, BufferedBody<B>)
+async fn streaming_search<B>(body: BufferedBody<B>, pattern: &[u8]) -> (Search, BufferedBody<B>)
 where
     B: HttpBody + Unpin,
     B::Data: Send,
 {
     if pattern.is_empty() {
-        return (true, body);
+        return (Search::Found, body);
     }
 
     match body {
@@ -32,7 +56,7 @@ where
         } => {
             let found = bytes.windows(pattern.len()).any(|w| w == pattern);
             (
-                found,
+                Search::from_hit(found),
                 BufferedBody::Complete {
                     data: Some(bytes),
                     trailers,
@@ -43,7 +67,7 @@ where
             data: None,
             trailers,
         } => (
-            false,
+            Search::NotFound,
             BufferedBody::Complete {
                 data: None,
                 trailers,
@@ -62,7 +86,7 @@ where
                         .map(|b| b.windows(pattern.len()).any(|w| w == pattern))
                         .unwrap_or(false);
                     (
-                        found,
+                        Search::before_error(found),
                         BufferedBody::Partial(PartialBufferedBody::new(
                             prefix,
                             Remaining::Error(error),
@@ -83,7 +107,7 @@ async fn streaming_search_body<B>(
     initial_prefix: Option<Bytes>,
     mut body: B,
     pattern: &[u8],
-) -> (bool, BufferedBody<B>)
+) -> (Search, BufferedBody<B>)
 where
     B: HttpBody + Unpin,
     B::Data: Send,
@@ -115,7 +139,7 @@ where
                         {
                             // Found mid-stream — return Partial to preserve remaining body
                             return (
-                                true,
+                                Search::Found,
                                 BufferedBody::Partial(PartialBufferedBody::new(
                                     Some(buffer.freeze()),
                                     Remaining::Body(body),
@@ -150,7 +174,7 @@ where
                     buffered,
                     Remaining::Error(Some(error)),
                 ));
-                return (found, result_body);
+                return (Search::before_error(found), result_body);
             }
             None => {
                 // End of stream
@@ -166,7 +190,7 @@ where
                     .unwrap_or(false);
 
                 return (
-                    found,
+                    Search::from_hit(found),
                     BufferedBody::Complete {
                         data: combined,
                         trailers,
@@ -189,7 +213,7 @@ where
         .unwrap_or(false);
 
     (
-        found,
+        Search::from_hit(found),
         BufferedBody::Complete {
             data: combined,
             trailers,
@@ -201,7 +225,8 @@ where
 ///
 /// Each operation checks the body content against a pattern and returns
 /// [`Cacheable`](PredicateResult::Cacheable) on match or
-/// [`NonCacheable`](PredicateResult::NonCacheable) otherwise.
+/// [`NonCacheable`](PredicateResult::NonCacheable) otherwise, or
+/// [`PredicateFailed`] when the body fails to read before the answer is known.
 ///
 /// # Performance
 ///
@@ -250,16 +275,25 @@ impl PlainOperation {
     ///
     /// The returned body is always in a buffered state suitable for further
     /// processing or caching.
-    pub async fn check<B>(&self, body: BufferedBody<B>) -> PredicateResult<BufferedBody<B>>
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PredicateFailed`], with the body, when the body fails to read
+    /// before the answer is known. A prefix that differs or a pattern found in the
+    /// bytes read before the error is still an answer.
+    pub async fn check<B>(
+        &self,
+        body: BufferedBody<B>,
+    ) -> Result<PredicateResult<BufferedBody<B>>, PredicateFailed<BufferedBody<B>>>
     where
         B: HttpBody + Unpin,
         B::Data: Send,
     {
-        match self {
+        let (matches, result_body) = match self {
             PlainOperation::Starts(prefix) => {
                 // Empty prefix always matches
                 if prefix.is_empty() {
-                    return PredicateResult::Cacheable(body);
+                    return Ok(PredicateResult::Cacheable(body));
                 }
 
                 // Use collect_exact to read exactly prefix.len() bytes
@@ -267,81 +301,74 @@ impl PlainOperation {
 
                 let result = body.collect_exact(prefix.len()).await;
 
-                // Check if body starts with prefix
+                // `None`: the body failed to read while the bytes read so far
+                // still match the prefix
                 let matches = match &result {
-                    CollectExactResult::AtLeast { buffered, .. } => buffered.starts_with(prefix),
-                    CollectExactResult::Incomplete { .. } => false, // Not enough bytes
+                    CollectExactResult::AtLeast { buffered, .. } => {
+                        Some(buffered.starts_with(prefix))
+                    }
+                    CollectExactResult::Incomplete { error: None, .. } => Some(false),
+                    CollectExactResult::Incomplete {
+                        buffered,
+                        error: Some(_),
+                        ..
+                    } => {
+                        let read = buffered.as_deref().unwrap_or_default();
+                        (!prefix.starts_with(read)).then_some(false)
+                    }
                 };
-
-                // Reconstruct body
                 let result_body = result.into_buffered_body();
-
-                if matches {
-                    PredicateResult::Cacheable(result_body)
-                } else {
-                    PredicateResult::NonCacheable(result_body)
+                match matches {
+                    Some(matches) => (matches, result_body),
+                    None => return Err(read_failed(result_body)),
                 }
             }
 
-            PlainOperation::Eq(expected) => body
-                .collect()
-                .await
-                .map(|collected| {
-                    let matches = collected.data.as_ref() == expected.as_ref();
-                    let result_body = BufferedBody::Complete {
+            PlainOperation::Eq(expected) => match body.collect().await {
+                Ok(collected) => (
+                    collected.data.as_ref() == expected.as_ref(),
+                    BufferedBody::Complete {
                         data: Some(collected.data),
                         trailers: collected.trailers,
-                    };
-                    if matches {
-                        PredicateResult::Cacheable(result_body)
-                    } else {
-                        PredicateResult::NonCacheable(result_body)
-                    }
-                })
-                .unwrap_or_else(PredicateResult::NonCacheable),
+                    },
+                ),
+                Err(error_body) => return Err(read_failed(error_body)),
+            },
 
             PlainOperation::Contains(sequence) => {
-                let (found, result_body) = streaming_search(body, sequence.as_ref()).await;
-                if found {
-                    PredicateResult::Cacheable(result_body)
-                } else {
-                    PredicateResult::NonCacheable(result_body)
+                match streaming_search(body, sequence.as_ref()).await {
+                    (Search::Found, result_body) => (true, result_body),
+                    (Search::NotFound, result_body) => (false, result_body),
+                    (Search::ReadFailed, result_body) => return Err(read_failed(result_body)),
                 }
             }
 
-            PlainOperation::Ends(suffix) => body
-                .collect()
-                .await
-                .map(|collected| {
-                    let matches = collected.data.ends_with(suffix);
-                    let result_body = BufferedBody::Complete {
+            PlainOperation::Ends(suffix) => match body.collect().await {
+                Ok(collected) => (
+                    collected.data.ends_with(suffix),
+                    BufferedBody::Complete {
                         data: Some(collected.data),
                         trailers: collected.trailers,
-                    };
-                    if matches {
-                        PredicateResult::Cacheable(result_body)
-                    } else {
-                        PredicateResult::NonCacheable(result_body)
-                    }
-                })
-                .unwrap_or_else(PredicateResult::NonCacheable),
+                    },
+                ),
+                Err(error_body) => return Err(read_failed(error_body)),
+            },
 
-            PlainOperation::RegExp(regex) => body
-                .collect()
-                .await
-                .map(|collected| {
-                    let matches = regex.is_match(collected.data.as_ref());
-                    let result_body = BufferedBody::Complete {
+            PlainOperation::RegExp(regex) => match body.collect().await {
+                Ok(collected) => (
+                    regex.is_match(collected.data.as_ref()),
+                    BufferedBody::Complete {
                         data: Some(collected.data),
                         trailers: collected.trailers,
-                    };
-                    if matches {
-                        PredicateResult::Cacheable(result_body)
-                    } else {
-                        PredicateResult::NonCacheable(result_body)
-                    }
-                })
-                .unwrap_or_else(PredicateResult::NonCacheable),
-        }
+                    },
+                ),
+                Err(error_body) => return Err(read_failed(error_body)),
+            },
+        };
+        Ok(if matches {
+            PredicateResult::Cacheable(result_body)
+        } else {
+            PredicateResult::NonCacheable(result_body)
+        })
     }
 }

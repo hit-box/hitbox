@@ -22,6 +22,7 @@ smol_str = { workspace = true }
 smallbox = { workspace = true }
 smallvec = { workspace = true }
 pin-project = { workspace = true }
+tracing = { workspace = true }
 
 # Optional rkyv support
 rkyv = { workspace = true, optional = true }

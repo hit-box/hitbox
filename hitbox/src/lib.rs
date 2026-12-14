@@ -46,12 +46,17 @@ pub use hitbox_core::{
     CacheablePolicyData, CacheableRequest, CacheableResponse, DisabledOffload, EntityPolicyConfig,
     Extractor, ExtractorRejected, ExtractorRejection, KeyKind, KeyPart, KeyParts, KeyScope,
     KeyValue, Neutral, NonCacheableReason, NonCacheableRequest, Not, Offload, OffloadKey, Or,
-    Predicate, PredicateExt, Raw, RequestCachePolicy, ResponseCachePolicy, Upstream,
+    Predicate, PredicateExt, PredicateFailed, PredicateFailure, Raw, RequestCachePolicy,
+    ResponseCachePolicy, Upstream,
 };
 
 /// Hidden re-export of serde for derive macro generated code.
 #[doc(hidden)]
 pub use hitbox_core::serde;
+
+/// Hidden re-export of tracing for derive macro generated code.
+#[doc(hidden)]
+pub use tracing;
 
 /// Cache configuration types.
 ///
@@ -95,7 +100,8 @@ pub mod policy;
 /// - [`Neutral`] — a predicate that always returns `Cacheable`
 pub mod predicate {
     pub use hitbox_core::predicate::{
-        And, Neutral, Not, Or, Predicate, PredicateExt, PredicateResult, combinators, neutral,
+        And, Neutral, Not, Or, Predicate, PredicateExt, PredicateFailed, PredicateFailure,
+        PredicateResult, combinators, neutral,
     };
 }
 

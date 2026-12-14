@@ -270,9 +270,9 @@ where
                     let Some(rejected_at) = rejected_at else {
                         return Poll::Ready((response, hitbox_core::finalize_context(ctx)));
                     };
-                    // A request with a rejected key or rejected tags matched a
-                    // config: it is a miss that the upstream answered, with the
-                    // metrics of one
+                    // A request with a failed predicate, a rejected key or rejected
+                    // tags bypassed the cache of a config: it is a miss that the
+                    // upstream answered, with the metrics of one
                     ctx.set_source(ResponseSource::Upstream);
                     let ctx = hitbox_core::finalize_context(ctx);
                     let duration = rejected_at.elapsed();

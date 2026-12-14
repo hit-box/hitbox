@@ -288,9 +288,17 @@ async fn test_into_endpoints_keeps_per_endpoint_predicates() {
         )
     };
 
-    let users = endpoints[0].request_predicates.check(order_request()).await;
+    let users = endpoints[0]
+        .request_predicates
+        .check(order_request())
+        .await
+        .unwrap();
     assert!(matches!(users, PredicateResult::NonCacheable(_)));
-    let orders = endpoints[1].request_predicates.check(order_request()).await;
+    let orders = endpoints[1]
+        .request_predicates
+        .check(order_request())
+        .await
+        .unwrap();
     assert!(matches!(orders, PredicateResult::Cacheable(_)));
 }
 

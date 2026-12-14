@@ -55,7 +55,9 @@ impl<'a> CacheableResponseImpl<'a> {
                     __TE: hitbox::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
                 {
                     match predicates.check(self).await {
-                        hitbox::predicate::PredicateResult::Cacheable(data) => {
+                        ::std::result::Result::Ok(
+                            hitbox::predicate::PredicateResult::Cacheable(data),
+                        ) => {
                             let (data, tags) = match tag_extractor {
                                 ::std::option::Option::Some(__te) => {
                                     match __te.extract_tags(data).await {
@@ -83,7 +85,20 @@ impl<'a> CacheableResponseImpl<'a> {
                                 tags,
                             )
                         }
-                        hitbox::predicate::PredicateResult::NonCacheable(data) => {
+                        ::std::result::Result::Ok(
+                            hitbox::predicate::PredicateResult::NonCacheable(data),
+                        ) => {
+                            (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
+                        }
+                        // The predicate could not evaluate the response: serve
+                        // it, do not store it
+                        ::std::result::Result::Err(failed) => {
+                            let (data, failure) = failed.into_parts();
+                            hitbox::tracing::debug!(
+                                source = failure.source(),
+                                reason = failure.message(),
+                                "Response predicate failed, the response is not stored"
+                            );
                             (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }
                     }
@@ -137,7 +152,9 @@ impl<'a> CacheableResponseImpl<'a> {
                     __TE: hitbox::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
                 {
                     match predicates.check(self).await {
-                        hitbox::predicate::PredicateResult::Cacheable(data) => {
+                        ::std::result::Result::Ok(
+                            hitbox::predicate::PredicateResult::Cacheable(data),
+                        ) => {
                             let (data, tags) = match tag_extractor {
                                 ::std::option::Option::Some(__te) => {
                                     match __te.extract_tags(data).await {
@@ -167,7 +184,20 @@ impl<'a> CacheableResponseImpl<'a> {
                                 tags,
                             )
                         }
-                        hitbox::predicate::PredicateResult::NonCacheable(data) => {
+                        ::std::result::Result::Ok(
+                            hitbox::predicate::PredicateResult::NonCacheable(data),
+                        ) => {
+                            (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
+                        }
+                        // The predicate could not evaluate the response: serve
+                        // it, do not store it
+                        ::std::result::Result::Err(failed) => {
+                            let (data, failure) = failed.into_parts();
+                            hitbox::tracing::debug!(
+                                source = failure.source(),
+                                reason = failure.message(),
+                                "Response predicate failed, the response is not stored"
+                            );
                             (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }
                     }

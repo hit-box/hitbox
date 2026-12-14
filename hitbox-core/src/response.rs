@@ -35,10 +35,11 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 
 use pin_project::pin_project;
+use tracing::debug;
 
 use crate::{
     CachePolicy, EntityPolicyConfig,
-    predicate::{Predicate, PredicateResult},
+    predicate::{Predicate, PredicateFailed, PredicateResult},
     value::CacheValue,
 };
 
@@ -118,7 +119,7 @@ pub enum CacheState<Cached> {
 ///         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
 ///     {
 ///         match predicates.check(self).await {
-///             PredicateResult::Cacheable(data) => {
+///             Ok(PredicateResult::Cacheable(data)) => {
 ///                 let (data, tags) = match tag_extractor {
 ///                     Some(te) => match te.extract_tags(data).await {
 ///                         Ok(tagged) => tagged,
@@ -136,7 +137,13 @@ pub enum CacheState<Cached> {
 ///                     tags,
 ///                 )
 ///             }
-///             PredicateResult::NonCacheable(data) => {
+///             Ok(PredicateResult::NonCacheable(data)) => {
+///                 (CachePolicy::NonCacheable(data), Vec::new())
+///             }
+///             // The predicate could not evaluate the response: serve it, do not
+///             // store it
+///             Err(failed) => {
+///                 let (data, _failure) = failed.into_parts();
 ///                 (CachePolicy::NonCacheable(data), Vec::new())
 ///             }
 ///         }
@@ -175,7 +182,9 @@ where
     /// response tags.
     ///
     /// Applies predicates to determine cacheability and converts cacheable
-    /// responses to their cached representation with TTL metadata. The
+    /// responses to their cached representation with TTL metadata. A response
+    /// that a predicate cannot evaluate ([`PredicateFailed`]) is served and not
+    /// stored, as a non-cacheable one is. The
     /// response tag extractor runs only when the response is cacheable
     /// **and** `tag_extractor` is `Some`. When it is `None`, no extractor
     /// future is constructed (used to skip extraction entirely via
@@ -211,6 +220,19 @@ where
     fn from_cached(cached: Self::Cached) -> Self::FromCachedFuture;
 }
 
+/// Hands back the response that a response predicate could not evaluate: it is
+/// served and not stored. The failure is logged at the debug level, as an upstream
+/// can send such a response with each request.
+fn unstored<S>(failed: PredicateFailed<S>) -> S {
+    let (response, failure) = failed.into_parts();
+    debug!(
+        source = failure.source(),
+        reason = failure.message(),
+        "Response predicate failed, the response is not stored"
+    );
+    response
+}
+
 // =============================================================================
 // Scalar type implementations
 // =============================================================================
@@ -235,7 +257,7 @@ macro_rules! impl_cacheable_response_for_scalar {
                     TE: crate::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
                 {
                     match predicates.check(self).await {
-                        PredicateResult::Cacheable(data) => {
+                        Ok(PredicateResult::Cacheable(data)) => {
                             let (data, tags) = match tag_extractor {
                                 Some(te) => match te.extract_tags(data).await {
                                     Ok(tagged) => tagged,
@@ -254,9 +276,10 @@ macro_rules! impl_cacheable_response_for_scalar {
                                 tags,
                             )
                         }
-                        PredicateResult::NonCacheable(data) => {
+                        Ok(PredicateResult::NonCacheable(data)) => {
                             (CachePolicy::NonCacheable(data), Vec::new())
                         }
+                        Err(failed) => (CachePolicy::NonCacheable(unstored(failed)), Vec::new()),
                     }
                 }
 
@@ -307,7 +330,7 @@ where
         TE: crate::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
         match predicates.check(self).await {
-            PredicateResult::Cacheable(data) => {
+            Ok(PredicateResult::Cacheable(data)) => {
                 let (data, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(data).await {
                         Ok(tagged) => tagged,
@@ -326,7 +349,10 @@ where
                     tags,
                 )
             }
-            PredicateResult::NonCacheable(data) => (CachePolicy::NonCacheable(data), Vec::new()),
+            Ok(PredicateResult::NonCacheable(data)) => {
+                (CachePolicy::NonCacheable(data), Vec::new())
+            }
+            Err(failed) => (CachePolicy::NonCacheable(unstored(failed)), Vec::new()),
         }
     }
 
@@ -423,7 +449,7 @@ where
     {
         match self {
             Ok(response) => match predicates.check(response).await {
-                PredicateResult::Cacheable(cacheable) => {
+                Ok(PredicateResult::Cacheable(cacheable)) => {
                     let (cacheable, tags) = match tag_extractor {
                         Some(te) => match te.extract_tags(cacheable).await {
                             Ok(tagged) => tagged,
@@ -446,9 +472,10 @@ where
                         }
                     }
                 }
-                PredicateResult::NonCacheable(res) => {
+                Ok(PredicateResult::NonCacheable(res)) => {
                     (CachePolicy::NonCacheable(Ok(res)), Vec::new())
                 }
+                Err(failed) => (CachePolicy::NonCacheable(Ok(unstored(failed))), Vec::new()),
             },
             Err(error) => (ResponseCachePolicy::NonCacheable(Err(error)), Vec::new()),
         }

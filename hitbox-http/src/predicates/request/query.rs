@@ -5,7 +5,7 @@
 use crate::CacheableHttpRequest;
 use crate::query::QueryParams;
 use async_trait::async_trait;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateFailed, PredicateResult};
 
 /// Operations for matching query parameters.
 ///
@@ -143,8 +143,11 @@ where
 {
     type Subject = P::Subject;
 
-    async fn check(&self, request: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.inner.check(request).await {
+    async fn check(
+        &self,
+        request: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(match self.inner.check(request).await? {
             PredicateResult::Cacheable(request) => {
                 // The bytes always have a reading, so a query that is not
                 // UTF-8 never leaves the predicate without an answer that
@@ -173,6 +176,6 @@ where
                 }
             }
             PredicateResult::NonCacheable(request) => PredicateResult::NonCacheable(request),
-        }
+        })
     }
 }

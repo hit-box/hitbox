@@ -11,7 +11,7 @@ use std::sync::Arc;
 use http::Extensions;
 use jaq_core::load::{Arena, Error as LoadError, Errors as LoadErrors, File, Loader};
 use jaq_core::native::{self, Fun, bome, v};
-use jaq_core::{Compiler, Ctx, DataT, Error, RunPtr, ValXs, Vars, data};
+use jaq_core::{Compiler, Ctx, DataT, Error, Exn, RunPtr, ValXs, Vars, data};
 use jaq_json::{Num, Rc, Val, read};
 use serde_json::{Number, Value};
 
@@ -111,12 +111,23 @@ impl JqExpression {
 
     /// [`apply`](Self::apply) on an already parsed jq value.
     pub(crate) fn apply_val(&self, input: Val) -> Option<Value> {
-        let values: Vec<Val> = self.run(input).collect::<Result<_, _>>().ok()?;
-        match values.as_slice() {
+        self.try_apply_val(input).ok().flatten()
+    }
+
+    /// [`apply_val`](Self::apply_val) that tells an error from no output.
+    ///
+    /// Returns `Ok(None)` if the filter produces `null` or no output, and the
+    /// reason as `Err` if the filter fails at run time.
+    pub(crate) fn try_apply_val(&self, input: Val) -> Result<Option<Value>, String> {
+        let values: Vec<Val> = self
+            .run(input)
+            .collect::<Result<_, _>>()
+            .map_err(run_error_reason)?;
+        Ok(match values.as_slice() {
             [] | [Val::Null] => None,
             [value] => Some(val_to_json(value)),
             values => Some(Value::Array(values.iter().map(val_to_json).collect())),
-        }
+        })
     }
 
     /// Every value the filter outputs for `input`, skipping errors.
@@ -178,6 +189,18 @@ impl fmt::Display for JqExpressionError {
 }
 
 impl std::error::Error for JqExpressionError {}
+
+/// Says why a filter stopped at run time: an error, such as indexing a string, or
+/// a call to `halt`.
+fn run_error_reason(exn: Exn<'_, Val>) -> String {
+    match exn.get_err() {
+        Ok(error) => error.to_string(),
+        Err(exn) => match exn.get_halt() {
+            Ok(code) => format!("it halted with exit code {code}"),
+            Err(_) => "it stopped at run time".to_owned(),
+        },
+    }
+}
 
 /// Says why the jq loader rejected an expression.
 ///
@@ -521,8 +544,10 @@ mod tests {
             filter: JqExpression::compile(".user.id").unwrap(),
             operation: JqOperation::Exist,
         });
-        let PredicateResult::Cacheable(subject) =
-            predicate.check(request(br#"{"user": {"id": 42}}"#)).await
+        let PredicateResult::Cacheable(subject) = predicate
+            .check(request(br#"{"user": {"id": 42}}"#))
+            .await
+            .unwrap()
         else {
             panic!("expected the jq predicate to match");
         };

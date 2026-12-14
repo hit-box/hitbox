@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Generated `cache_policy` impls follow the `Result` of `Predicate::check`: a request whose predicate fails is not cached, a response is not stored ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - Generated `cache_policy` impls follow the `Result` of `TagExtractor::extract_tags`: a request whose tags are rejected is not cached, and a response whose tags are rejected is not stored ([#348](https://github.com/hit-box/hitbox/pull/348))
 - The code that `#[derive(CacheableRequest)]` generates follows the new `Extractor::get` and `RequestCachePolicy` of hitbox-core ([#344](https://github.com/hit-box/hitbox/pull/344))
 - Generated `CacheableRequest` / `CacheableResponse` impls follow the tag-aware `cache_policy` signatures; derive users need no changes ([#280](https://github.com/hit-box/hitbox/pull/280))

@@ -187,10 +187,16 @@ where
             // the extractors, so an extractor can reject an input that it cannot
             // key without reporting each request that a predicate turned away
             let request = match predicates.check(self).await {
-                PredicateResult::Cacheable(request) => request,
-                PredicateResult::NonCacheable(request) => {
+                Ok(PredicateResult::Cacheable(request)) => request,
+                Ok(PredicateResult::NonCacheable(request)) => {
                     return (
                         CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(request)),
+                        Vec::new(),
+                    );
+                }
+                Err(failed) => {
+                    return (
+                        CachePolicy::NonCacheable(NonCacheableRequest::predicate_failed(failed)),
                         Vec::new(),
                     );
                 }

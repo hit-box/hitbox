@@ -42,8 +42,14 @@ fn config(
     FixedResponseTags,
 > {
     Config::builder()
-        .request_predicate(ConfigurableRequestPredicate { cacheable })
-        .response_predicate(ConfigurableResponsePredicate { cacheable: true })
+        .request_predicate(ConfigurableRequestPredicate {
+            cacheable,
+            fails: false,
+        })
+        .response_predicate(ConfigurableResponsePredicate {
+            cacheable: true,
+            fails: false,
+        })
         .extractor(FixedKeyExtractor { reject: false })
         .request_tags(FixedRequestTags { reject: false })
         .response_tags(FixedResponseTags { reject: false })
@@ -296,7 +302,10 @@ async fn a_refresh_writes_its_key_in_its_scope() {
         key(KeyScope::None, 0),
         SimpleRequest(7),
         ConfigurableUpstream::new(calls.clone(), 0),
-        ConfigurableResponsePredicate { cacheable: true },
+        ConfigurableResponsePredicate {
+            cacheable: true,
+            fails: false,
+        },
         NeutralTagExtractor::default(),
         Arc::new(policy()),
     );

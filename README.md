@@ -371,7 +371,7 @@ Integrates with any `metrics`-compatible exporter (Prometheus, StatsD, etc.).
 
 Hitbox provides two protocol-agnostic traits for extending caching to any protocol (GraphQL, gRPC, PostgreSQL wire protocol, etc.):
 
-- **Predicate** controls what gets cached. Implement `check` to return `Cacheable` or `NonCacheable` for your request/response type.
+- **Predicate** controls what gets cached. Implement `check` to return `Cacheable` or `NonCacheable` for your request/response type, or `PredicateFailed` when it cannot evaluate the input (the request then bypasses the cache).
 - **Extractor** generates cache keys. Implement `get` to extract key components from requests. Multiple extractors can be chained, each contributing parts to the final key.
 
 Hitbox provides a complete HTTP implementation in `hitbox-http`—use it as a reference when implementing your own protocol support.
@@ -563,7 +563,7 @@ For comparison: a read from Redis on the same host takes about 12 µs, a Redis r
 | 32 KB | 216 µs | 234 µs |
 | 500 KB | 3.6 ms | 3.9 ms |
 
-A chain stops at the first predicate that fails. Predicates are cheap, so the order matters little: failing on the first of several predicates took 382 ns and passing all of them 412 ns.
+A chain stops at the first predicate that says no. Predicates are cheap, so the order matters little: a no from the first of several predicates took 382 ns and passing all of them 412 ns.
 
 **When Hitbox overhead matters:**
 - If your upstream answers in under 10 µs (rare), caching may not help

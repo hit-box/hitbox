@@ -125,7 +125,7 @@ mod case1_no_body_no_trailers {
             data: None,
             trailers: None,
         };
-        let result = PlainOperation::Eq(Bytes::new()).check(body).await;
+        let result = PlainOperation::Eq(Bytes::new()).check(body).await.unwrap();
         let PredicateResult::Cacheable(body) = result else {
             panic!("Expected Cacheable, got NonCacheable");
         };
@@ -142,7 +142,8 @@ mod case1_no_body_no_trailers {
         };
         let result = PlainOperation::Contains(Bytes::from("hello"))
             .check(body)
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 
@@ -154,7 +155,8 @@ mod case1_no_body_no_trailers {
         };
         let result = PlainOperation::Starts(Bytes::from("hello"))
             .check(body)
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(result, PredicateResult::NonCacheable(_)));
     }
 }
@@ -213,7 +215,8 @@ mod case2_body_no_trailers {
             };
             let result = PlainOperation::Eq(Bytes::from("hello world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -228,7 +231,10 @@ mod case2_body_no_trailers {
                 data: Some(Bytes::from("hello world")),
                 trailers: None,
             };
-            let result = PlainOperation::Eq(Bytes::from("goodbye")).check(body).await;
+            let result = PlainOperation::Eq(Bytes::from("goodbye"))
+                .check(body)
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::NonCacheable(_)));
         }
 
@@ -240,7 +246,8 @@ mod case2_body_no_trailers {
             };
             let result = PlainOperation::Contains(Bytes::from("world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -256,7 +263,8 @@ mod case2_body_no_trailers {
             };
             let result = PlainOperation::Starts(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -370,7 +378,8 @@ mod case2_body_no_trailers {
 
             let result = PlainOperation::Eq(Bytes::from("hello world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -387,7 +396,8 @@ mod case2_body_no_trailers {
 
             let result = PlainOperation::Contains(Bytes::from("world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
 
@@ -400,7 +410,8 @@ mod case2_body_no_trailers {
 
             let result = PlainOperation::Contains(Bytes::from("world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
 
@@ -413,7 +424,8 @@ mod case2_body_no_trailers {
 
             let result = PlainOperation::Contains(Bytes::from("world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
 
@@ -426,7 +438,8 @@ mod case2_body_no_trailers {
 
             let result = PlainOperation::Starts(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -472,7 +485,8 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["hello", " ", "world"]));
             let result = PlainOperation::Eq(Bytes::from("hello world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -486,7 +500,8 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["hello world", " more", " data"]));
             let result = PlainOperation::Contains(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
 
@@ -495,7 +510,8 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["hello wor", "ld"]));
             let result = PlainOperation::Contains(Bytes::from("world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
 
@@ -504,7 +520,8 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["hello", " world"]));
             let result = PlainOperation::Contains(Bytes::from("goodbye"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::NonCacheable(body) = result else {
                 panic!("Expected NonCacheable, got Cacheable");
             };
@@ -518,7 +535,8 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["h", "e", "l", "l", "o"]));
             let result = PlainOperation::Contains(Bytes::from("llo"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
 
@@ -527,7 +545,8 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["hel", "lo ", "world"]));
             let result = PlainOperation::Starts(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -540,14 +559,18 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["hi"]));
             let result = PlainOperation::Starts(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::NonCacheable(_)));
         }
 
         #[tokio::test]
         async fn ends_on_stream() {
             let body = BufferedBody::Passthrough(make_stream(&["hello ", "world"]));
-            let result = PlainOperation::Ends(Bytes::from("world")).check(body).await;
+            let result = PlainOperation::Ends(Bytes::from("world"))
+                .check(body)
+                .await
+                .unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
 
@@ -555,7 +578,7 @@ mod case2_body_no_trailers {
         async fn regexp_on_stream() {
             let body = BufferedBody::Passthrough(make_stream(&["status: ", "200"]));
             let regex = regex::bytes::Regex::new(r"\d+").unwrap();
-            let result = PlainOperation::RegExp(regex).check(body).await;
+            let result = PlainOperation::RegExp(regex).check(body).await.unwrap();
             assert!(matches!(result, PredicateResult::Cacheable(_)));
         }
     }
@@ -622,7 +645,10 @@ mod case3_body_with_trailers {
                 data: Some(Bytes::from("hello")),
                 trailers: Some(make_trailers()),
             };
-            let result = PlainOperation::Eq(Bytes::from("hello")).check(body).await;
+            let result = PlainOperation::Eq(Bytes::from("hello"))
+                .check(body)
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -641,7 +667,8 @@ mod case3_body_with_trailers {
             };
             let result = PlainOperation::Contains(Bytes::from("world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -658,7 +685,8 @@ mod case3_body_with_trailers {
             };
             let result = PlainOperation::Starts(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -673,7 +701,10 @@ mod case3_body_with_trailers {
                 data: Some(Bytes::from("hello world")),
                 trailers: Some(make_trailers()),
             };
-            let result = PlainOperation::Ends(Bytes::from("world")).check(body).await;
+            let result = PlainOperation::Ends(Bytes::from("world"))
+                .check(body)
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -688,7 +719,7 @@ mod case3_body_with_trailers {
                 trailers: Some(make_trailers()),
             };
             let regex = regex::bytes::Regex::new(r"\d+").unwrap();
-            let result = PlainOperation::RegExp(regex).check(body).await;
+            let result = PlainOperation::RegExp(regex).check(body).await.unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -748,7 +779,8 @@ mod case3_body_with_trailers {
 
             let result = PlainOperation::Eq(Bytes::from("hello world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -766,7 +798,8 @@ mod case3_body_with_trailers {
 
             let result = PlainOperation::Contains(Bytes::from("world"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -812,7 +845,10 @@ mod case3_body_with_trailers {
             let stream = make_stream_with_trailers(&["hello"], make_trailers());
             let body = BufferedBody::Passthrough(stream);
 
-            let result = PlainOperation::Eq(Bytes::from("hello")).check(body).await;
+            let result = PlainOperation::Eq(Bytes::from("hello"))
+                .check(body)
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -831,7 +867,8 @@ mod case3_body_with_trailers {
 
             let result = PlainOperation::Contains(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -850,7 +887,8 @@ mod case3_body_with_trailers {
 
             let result = PlainOperation::Contains(Bytes::from("goodbye"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::NonCacheable(body) = result else {
                 panic!("Expected NonCacheable, got Cacheable");
             };
@@ -868,7 +906,8 @@ mod case3_body_with_trailers {
 
             let result = PlainOperation::Starts(Bytes::from("hello"))
                 .check(body)
-                .await;
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -882,7 +921,10 @@ mod case3_body_with_trailers {
             let stream = make_stream_with_trailers(&["hello ", "world"], make_trailers());
             let body = BufferedBody::Passthrough(stream);
 
-            let result = PlainOperation::Ends(Bytes::from("world")).check(body).await;
+            let result = PlainOperation::Ends(Bytes::from("world"))
+                .check(body)
+                .await
+                .unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -896,7 +938,7 @@ mod case3_body_with_trailers {
             let body = BufferedBody::Passthrough(stream);
 
             let regex = regex::bytes::Regex::new(r"\d+").unwrap();
-            let result = PlainOperation::RegExp(regex).check(body).await;
+            let result = PlainOperation::RegExp(regex).check(body).await.unwrap();
             let PredicateResult::Cacheable(body) = result else {
                 panic!("Expected Cacheable, got NonCacheable");
             };
@@ -950,7 +992,7 @@ mod case4_no_body_with_trailers {
             data: None,
             trailers: Some(make_trailers()),
         };
-        let result = PlainOperation::Eq(Bytes::new()).check(body).await;
+        let result = PlainOperation::Eq(Bytes::new()).check(body).await.unwrap();
         let PredicateResult::Cacheable(body) = result else {
             panic!("Expected Cacheable, got NonCacheable");
         };
@@ -967,7 +1009,8 @@ mod case4_no_body_with_trailers {
         };
         let result = PlainOperation::Contains(Bytes::from("hello"))
             .check(body)
-            .await;
+            .await
+            .unwrap();
         let PredicateResult::NonCacheable(body) = result else {
             panic!("Expected NonCacheable, got Cacheable");
         };

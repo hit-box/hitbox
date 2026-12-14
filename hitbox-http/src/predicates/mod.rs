@@ -3,6 +3,11 @@
 //! Predicates evaluate HTTP messages and return [`Cacheable`] or [`NonCacheable`].
 //! They can be combined using logical operators from the [`conditions`] module.
 //!
+//! A body predicate fails ([`PredicateFailed`]) when it cannot evaluate the body: a
+//! body that fails to read, a body that is not JSON for a jq expression. A request
+//! then bypasses the cache, and a response is served and not stored. A body over a
+//! size limit and an empty body under a jq expression are a "no", not a failure.
+//!
 //! # Request vs Response Predicates
 //!
 //! - **Request predicates** decide whether to attempt a cache lookup
@@ -51,6 +56,7 @@
 //!
 //! [`Cacheable`]: hitbox::predicate::PredicateResult::Cacheable
 //! [`NonCacheable`]: hitbox::predicate::PredicateResult::NonCacheable
+//! [`PredicateFailed`]: hitbox::predicate::PredicateFailed
 //! [`PredicateExt`]: conditions::PredicateExt
 
 use hitbox::Neutral;

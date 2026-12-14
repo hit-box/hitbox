@@ -17,16 +17,132 @@
 //! - [`Or`] - Either predicate returning `Cacheable` is sufficient
 //!
 //! Chaining predicates sequentially provides AND semantics by default.
+//!
+//! ## Failing
+//!
+//! A predicate that cannot evaluate its input returns [`PredicateFailed`] with the
+//! subject and a [`PredicateFailure`]: a body that fails to read, a body that is not
+//! JSON for a jq expression. A request then goes to the upstream, and the cache is
+//! not read or written. A response is served and not stored.
+//!
+//! A failure is not a "no". [`Not`] would turn a "no" into "cacheable", so the
+//! combinators pass a failure on with `?`: `Not(failed)` and `Or(failed, cacheable)`
+//! fail too. A predicate after a "no" in a chain does not run, so it cannot fail.
 
 pub mod combinators;
 pub mod neutral;
 
+use std::borrow::Cow;
+use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 
 use async_trait::async_trait;
 
 pub use combinators::{And, Not, Or, PredicateExt};
 pub use neutral::Neutral;
+
+/// Why a predicate could not evaluate its input.
+///
+/// A predicate returns it, inside [`PredicateFailed`], when it cannot say whether the
+/// subject is cacheable: a body that fails to read, a body that is not JSON for a jq
+/// expression, a jq expression that fails at run time.
+///
+/// Input that the predicate can evaluate and declines is not a failure: it is
+/// [`PredicateResult::NonCacheable`]. A body over a size limit is a "no".
+///
+/// # Examples
+///
+/// ```
+/// use hitbox_core::PredicateFailure;
+///
+/// let failure = PredicateFailure::new("body", "the body is not JSON");
+///
+/// assert_eq!(failure.source(), "body");
+/// assert_eq!(failure.to_string(), "body: the body is not JSON");
+/// ```
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PredicateFailure {
+    source: &'static str,
+    message: Cow<'static, str>,
+}
+
+impl PredicateFailure {
+    /// Creates a failure.
+    ///
+    /// `source` names the predicate (`"body"`). It is a metric label, so it takes a
+    /// fixed name, never a value from the request. `message` says what went wrong,
+    /// for logs and traces.
+    pub fn new(source: &'static str, message: impl Into<Cow<'static, str>>) -> Self {
+        Self {
+            source,
+            message: message.into(),
+        }
+    }
+
+    /// The predicate that failed.
+    pub fn source(&self) -> &'static str {
+        self.source
+    }
+
+    /// What went wrong.
+    pub fn message(&self) -> &str {
+        &self.message
+    }
+}
+
+impl fmt::Display for PredicateFailure {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}: {}", self.source, self.message)
+    }
+}
+
+/// The error of [`Predicate::check`]: no answer, and the subject handed back.
+///
+/// The subject is returned so that a request can still go to the upstream and a
+/// response can still be served, as
+/// [`ExtractorRejected`](crate::ExtractorRejected) returns it for an extractor.
+pub struct PredicateFailed<S> {
+    subject: S,
+    failure: PredicateFailure,
+}
+
+impl<S> PredicateFailed<S> {
+    /// Fails on `subject`, the input of a predicate.
+    pub fn new(subject: S, failure: PredicateFailure) -> Self {
+        Self { subject, failure }
+    }
+
+    /// Why the predicate failed.
+    pub fn failure(&self) -> &PredicateFailure {
+        &self.failure
+    }
+
+    /// Returns the subject and the failure.
+    pub fn into_parts(self) -> (S, PredicateFailure) {
+        (self.subject, self.failure)
+    }
+}
+
+impl<S> fmt::Debug for PredicateFailed<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PredicateFailed")
+            .field("failure", &self.failure)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<S> fmt::Display for PredicateFailed<S> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "the {} predicate failed: {}",
+            self.failure.source, self.failure.message
+        )
+    }
+}
+
+impl<S> std::error::Error for PredicateFailed<S> {}
 
 /// Result of a predicate evaluation.
 ///
@@ -43,25 +159,29 @@ pub enum PredicateResult<S> {
 impl<S> PredicateResult<S> {
     /// Chains predicate checks.
     ///
-    /// If `Cacheable`, applies the function which may return `Cacheable` or
-    /// `NonCacheable`. If already `NonCacheable`, short-circuits and stays
-    /// `NonCacheable` without calling the function.
+    /// If `Cacheable`, applies the function, which may return `Cacheable`,
+    /// `NonCacheable` or a failure. If already `NonCacheable`, short-circuits and
+    /// stays `NonCacheable` without calling the function.
     ///
     /// This enables predicate chaining where `NonCacheable` is "sticky":
     ///
     /// ```ignore
-    /// predicate1.check(request).await
-    ///     .and_then(|req| predicate2.check(req)).await
+    /// predicate1.check(request).await?
+    ///     .and_then(|req| predicate2.check(req)).await?
     ///     .and_then(|req| predicate3.check(req)).await
     /// ```
-    pub async fn and_then<F, Fut>(self, f: F) -> PredicateResult<S>
+    ///
+    /// # Errors
+    ///
+    /// Returns the [`PredicateFailed`] of the function.
+    pub async fn and_then<F, Fut>(self, f: F) -> Result<PredicateResult<S>, PredicateFailed<S>>
     where
         F: FnOnce(S) -> Fut,
-        Fut: std::future::Future<Output = PredicateResult<S>>,
+        Fut: Future<Output = Result<PredicateResult<S>, PredicateFailed<S>>>,
     {
         match self {
             PredicateResult::Cacheable(value) => f(value).await,
-            PredicateResult::NonCacheable(value) => PredicateResult::NonCacheable(value),
+            PredicateResult::NonCacheable(value) => Ok(PredicateResult::NonCacheable(value)),
         }
     }
 }
@@ -81,8 +201,8 @@ impl<S> PredicateResult<S> {
 /// # Ownership
 ///
 /// The `check` method takes ownership of the subject and returns it wrapped
-/// in a [`PredicateResult`]. This allows the subject to flow through a chain
-/// of predicates without cloning.
+/// in a [`PredicateResult`], or in a [`PredicateFailed`]. This allows the
+/// subject to flow through a chain of predicates without cloning.
 ///
 #[async_trait]
 pub trait Predicate {
@@ -93,7 +213,17 @@ pub trait Predicate {
     ///
     /// Returns [`PredicateResult::Cacheable`] if the subject should be cached,
     /// or [`PredicateResult::NonCacheable`] if it should bypass the cache.
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject>;
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PredicateFailed`], with the subject, when the predicate cannot
+    /// evaluate the input. A request then bypasses the cache, and a response is
+    /// not stored. A predicate that wraps another one passes the failure of the
+    /// inner predicate on, usually with `?`.
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>>;
 }
 
 #[async_trait]
@@ -104,7 +234,10 @@ where
 {
     type Subject = T::Subject;
 
-    async fn check(&self, subject: T::Subject) -> PredicateResult<T::Subject> {
+    async fn check(
+        &self,
+        subject: T::Subject,
+    ) -> Result<PredicateResult<T::Subject>, PredicateFailed<T::Subject>> {
         self.as_ref().check(subject).await
     }
 }
@@ -117,8 +250,11 @@ where
 {
     type Subject = T::Subject;
 
-    async fn check(&self, subject: T::Subject) -> PredicateResult<T::Subject> {
-        (*self).check(subject).await
+    async fn check(
+        &self,
+        subject: T::Subject,
+    ) -> Result<PredicateResult<T::Subject>, PredicateFailed<T::Subject>> {
+        (**self).check(subject).await
     }
 }
 
@@ -130,7 +266,10 @@ where
 {
     type Subject = T::Subject;
 
-    async fn check(&self, subject: T::Subject) -> PredicateResult<T::Subject> {
+    async fn check(
+        &self,
+        subject: T::Subject,
+    ) -> Result<PredicateResult<T::Subject>, PredicateFailed<T::Subject>> {
         self.as_ref().check(subject).await
     }
 }
@@ -148,7 +287,7 @@ mod tests {
         let combined = p1.or(p2);
 
         let result = combined.check(42).await;
-        assert!(matches!(result, PredicateResult::Cacheable(42)));
+        assert!(matches!(result, Ok(PredicateResult::Cacheable(42))));
     }
 
     #[tokio::test]
@@ -162,7 +301,7 @@ mod tests {
 
         let result = combined.check(42).await;
         // Neutral returns Cacheable, so: Cacheable AND Cacheable = Cacheable, OR Cacheable = Cacheable, NOT = NonCacheable
-        assert!(matches!(result, PredicateResult::NonCacheable(42)));
+        assert!(matches!(result, Ok(PredicateResult::NonCacheable(42))));
     }
 
     #[tokio::test]
@@ -175,7 +314,7 @@ mod tests {
         let combined = p1.or(p2);
 
         let result = combined.check(42).await;
-        assert!(matches!(result, PredicateResult::Cacheable(42)));
+        assert!(matches!(result, Ok(PredicateResult::Cacheable(42))));
     }
 
     #[tokio::test]
@@ -189,7 +328,98 @@ mod tests {
         let result1 = predicates[0].check(1).await;
         let result2 = predicates[1].check(2).await;
 
-        assert!(matches!(result1, PredicateResult::Cacheable(1)));
-        assert!(matches!(result2, PredicateResult::NonCacheable(2)));
+        assert!(matches!(result1, Ok(PredicateResult::Cacheable(1))));
+        assert!(matches!(result2, Ok(PredicateResult::NonCacheable(2))));
+    }
+
+    /// Fails on each subject: it stands for a predicate that cannot read its input.
+    struct Failing;
+
+    #[async_trait]
+    impl Predicate for Failing {
+        type Subject = i32;
+
+        async fn check(&self, subject: i32) -> Result<PredicateResult<i32>, PredicateFailed<i32>> {
+            Err(PredicateFailed::new(
+                subject,
+                PredicateFailure::new("test", "bad input"),
+            ))
+        }
+    }
+
+    #[tokio::test]
+    async fn failure_hands_the_subject_back() {
+        let failed = Failing.check(7).await.unwrap_err();
+
+        assert_eq!(failed.to_string(), "the test predicate failed: bad input");
+        let (subject, failure) = failed.into_parts();
+        assert_eq!(subject, 7);
+        assert_eq!(failure.source(), "test");
+        assert_eq!(failure.message(), "bad input");
+    }
+
+    #[tokio::test]
+    async fn not_passes_a_failure_on() {
+        // A "no" would become "cacheable" here
+        let failed = Failing.not().check(7).await.unwrap_err();
+        assert_eq!(failed.failure().source(), "test");
+    }
+
+    #[tokio::test]
+    async fn or_passes_a_failure_on_before_a_cacheable_right_side() {
+        let failed = Failing.or(Neutral::new()).check(7).await.unwrap_err();
+        assert_eq!(failed.into_parts().0, 7);
+    }
+
+    #[tokio::test]
+    async fn and_passes_a_failure_on_from_either_side() {
+        assert!(Failing.and(Neutral::new()).check(7).await.is_err());
+        assert!(Neutral::new().and(Failing).check(7).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn predicate_after_a_no_does_not_fail() {
+        let declined = Neutral::new().not().and(Failing).check(7).await;
+        assert!(matches!(declined, Ok(PredicateResult::NonCacheable(7))));
+
+        let accepted = Neutral::new().or(Failing).check(7).await;
+        assert!(matches!(accepted, Ok(PredicateResult::Cacheable(7))));
+    }
+
+    #[tokio::test]
+    async fn failure_passes_through_the_wrappers() {
+        let by_reference: &Failing = &Failing;
+        assert!(
+            <&Failing as Predicate>::check(&by_reference, 1)
+                .await
+                .is_err()
+        );
+        assert!(Box::new(Failing).check(1).await.is_err());
+        assert!(Arc::new(Failing).check(1).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn and_then_stops_at_a_no_and_passes_a_failure_on() {
+        let declined = PredicateResult::NonCacheable(1)
+            .and_then(|subject| Failing.check(subject))
+            .await;
+        assert!(matches!(declined, Ok(PredicateResult::NonCacheable(1))));
+
+        let failed = PredicateResult::Cacheable(1)
+            .and_then(|subject| Failing.check(subject))
+            .await;
+        assert!(failed.is_err());
+    }
+
+    #[test]
+    fn failed_debug_output_leaves_the_subject_out() {
+        /// A subject without `Debug`, as a request body can be.
+        struct Opaque;
+
+        let failed = PredicateFailed::new(Opaque, PredicateFailure::new("test", "bad input"));
+
+        let text = format!("{failed:?}");
+        assert!(text.contains("test"));
+        assert!(text.contains("bad input"));
     }
 }

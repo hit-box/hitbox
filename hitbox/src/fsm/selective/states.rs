@@ -13,7 +13,7 @@ use futures::future::BoxFuture;
 use hitbox_core::tag::{CacheTag, TagExtractor as _};
 use hitbox_core::{
     CacheConfigs, CacheKey, Cacheable, Extractor as _, KeyScope, NonCacheableRequest, Offload,
-    Predicate as _, PredicateResult, Upstream,
+    Predicate as _, PredicateFailed, PredicateResult, Upstream,
 };
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, field, span, trace};
@@ -37,6 +37,10 @@ use super::{InnerCacheFuture, ResSubject, TAKE_ERROR};
 /// rejected the key or the request tags.
 pub type Extracted<Req> = Result<(Req, CacheKey, Vec<CacheTag>), NonCacheableRequest<Req>>;
 
+/// What the predicate future of a config gives: the answer of its request
+/// predicates, or the request back with the failure when they could not evaluate it.
+pub type Checked<Req> = Result<PredicateResult<Req>, PredicateFailed<Req>>;
+
 /// Internal state machine for [`super::SelectiveCacheFuture`].
 #[allow(missing_docs)]
 #[pin_project(project = SelectiveStateProj)]
@@ -44,7 +48,7 @@ pub enum SelectiveState<'a, Inner, Req, UF> {
     /// Checking if current config's request predicates match.
     CheckPredicate {
         #[pin]
-        predicate_future: BoxFuture<'a, PredicateResult<Req>>,
+        predicate_future: BoxFuture<'a, Checked<Req>>,
         state: Option<CheckPredicate>,
     },
     /// Matched config — extracting cache key and request tags.
@@ -92,6 +96,7 @@ impl CheckPredicate {
                 "fsm.CheckPredicate",
                 selective.config_index = config_index,
                 selective.matched = field::Empty,
+                cache.predicate_failed = field::Empty,
             ),
         }
     }
@@ -102,9 +107,14 @@ impl CheckPredicate {
     /// - Cacheable: proceed to ExtractKey for this config
     /// - NonCacheable + next enabled config exists: check next config
     /// - NonCacheable + no more configs: passthrough to upstream
+    /// - failure: passthrough to upstream, later configs are not tried
+    ///
+    /// A failure does not fall through to the next config: config order is a
+    /// priority, and a later config with a broader key could store the response of
+    /// a request that this config would have keyed apart.
     pub fn transition<'a, Req, Res, CC, U>(
         self,
-        result: PredicateResult<Req>,
+        result: Checked<Req>,
         configs: &CC,
         upstream: &mut Option<U>,
     ) -> CheckPredicateTransition<'a, Req, U::Future>
@@ -114,6 +124,18 @@ impl CheckPredicate {
         CC: CacheConfigs<Req, ResSubject<Res>>,
         U: Upstream<Req, Response = Res>,
     {
+        let result = match result {
+            Ok(result) => result,
+            Err(failed) => {
+                let NonCacheableRequest {
+                    request, reason, ..
+                } = NonCacheableRequest::predicate_failed(failed);
+                record_rejection(&self.span, &reason);
+                let upstream = upstream.take().expect(TAKE_ERROR);
+                let upstream_future = upstream.call(request);
+                return CheckPredicateTransition::Failed { upstream_future };
+            }
+        };
         match result {
             PredicateResult::Cacheable(request) => {
                 self.span.record("selective.matched", true);
@@ -322,10 +344,12 @@ pub struct Passthrough {
     /// Tracing span for this state.
     pub span: Span,
     /// When the upstream call started, for a request whose key or request tags an
-    /// extractor rejected.
+    /// extractor rejected, or that the request predicates of a config could not
+    /// evaluate.
     ///
-    /// Such a request matched a config, so it is counted as a miss, as `CacheFuture`
-    /// counts it. `None` for a request that matched no config: it is not counted.
+    /// Such a request bypassed the cache of a config, so it is counted as a miss, as
+    /// `CacheFuture` counts it. `None` for a request that matched no config: it is
+    /// not counted.
     pub rejected_at: Option<Instant>,
 }
 
@@ -339,7 +363,7 @@ impl Passthrough {
     }
 
     /// Create a new Passthrough state for a request whose key or request tags an
-    /// extractor rejected.
+    /// extractor rejected, or that request predicates could not evaluate.
     pub fn rejected(parent: &Span) -> Self {
         Self {
             rejected_at: Some(Instant::now()),
