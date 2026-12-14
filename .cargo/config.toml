@@ -5,6 +5,9 @@ test-unit = "nextest run --all --all-features --profile ci"
 # BDD/Cucumber tests (integration + FSM, all features)
 test-bdd = "test --test bdd --all-features"
 
+# Rust examples of the book in `docs/`, compiled as documentation tests
+test-book = "test --doc -p hitbox-test --all-features"
+
 # Coverage generation (runs all tests including BDD)
 cov = "llvm-cov --workspace --all-features --lcov --output-path lcov.info --ignore-filename-regex 'hurl/|hitbox-test/'"
 
