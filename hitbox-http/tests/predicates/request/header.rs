@@ -35,7 +35,7 @@ mod value_bytes_tests {
                 .check(request_with_header_bytes("x-mode", value))
                 .await
                 .unwrap();
-            assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+            assert!(matches!(prediction, PredicateResult::Match(_)));
         }
     }
 
@@ -47,7 +47,7 @@ mod value_bytes_tests {
             .check(request_with_header_bytes("x-mode", DRAFT_UTF8))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         // The Latin-1 `é` is another byte: no match
         let predicate = NeutralRequestPredicate::new()
@@ -56,7 +56,7 @@ mod value_bytes_tests {
             .check(request_with_header_bytes("x-mode", DRAFT_LATIN1))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -68,7 +68,7 @@ mod value_bytes_tests {
                 .check(request_with_header_bytes("x-mode", value))
                 .await
                 .unwrap();
-            assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+            assert!(matches!(prediction, PredicateResult::Match(_)));
         }
     }
 
@@ -83,7 +83,7 @@ mod value_bytes_tests {
                 .check(request_with_header_bytes("x-mode", value))
                 .await
                 .unwrap();
-            assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+            assert!(matches!(prediction, PredicateResult::NoMatch(_)));
         }
     }
 }
@@ -103,7 +103,7 @@ mod eq_tests {
         let value: HeaderValue = "test-value".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Eq(name, value));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -117,7 +117,7 @@ mod eq_tests {
         let value: HeaderValue = "wrong-value".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Eq(name, value));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -131,7 +131,7 @@ mod eq_tests {
         let value: HeaderValue = "test-value".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Eq(name, value));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -149,7 +149,7 @@ mod exist_tests {
         let name: HeaderName = "x-test".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Exist(name));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -161,7 +161,7 @@ mod exist_tests {
         let name: HeaderName = "x-test".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Exist(name));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -183,7 +183,7 @@ mod in_tests {
         ];
         let predicate = NeutralRequestPredicate::new().header(Operation::In(name, values));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -200,7 +200,7 @@ mod in_tests {
         ];
         let predicate = NeutralRequestPredicate::new().header(Operation::In(name, values));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -218,7 +218,7 @@ mod contains_tests {
         let predicate = NeutralRequestPredicate::new()
             .header(Operation::contains("content-type".parse().unwrap(), "json"));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -231,7 +231,7 @@ mod contains_tests {
         let predicate = NeutralRequestPredicate::new()
             .header(Operation::contains("content-type".parse().unwrap(), "json"));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -251,7 +251,7 @@ mod regex_tests {
             Regex::new(r"version=\d+").unwrap(),
         ));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -266,7 +266,7 @@ mod regex_tests {
             Regex::new(r"version=\d+").unwrap(),
         ));
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -291,7 +291,7 @@ mod constructor_and_from_tests {
             .check(request_with_header("x-test", "test-value"))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         // exist
         let predicate =
@@ -300,7 +300,7 @@ mod constructor_and_from_tests {
             .check(request_with_header("x-test", "any"))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         // any
         let predicate = NeutralRequestPredicate::new().header(Operation::any(
@@ -311,7 +311,7 @@ mod constructor_and_from_tests {
             .check(request_with_header("x-test", "val-b"))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         // regex
         let predicate = NeutralRequestPredicate::new()
@@ -320,7 +320,7 @@ mod constructor_and_from_tests {
             .check(request_with_header("x-version", "v2.1"))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -332,7 +332,7 @@ mod constructor_and_from_tests {
             .check(request_with_header("authorization", "Bearer xyz"))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         // From<(HeaderName, HeaderValue)> (eq check)
         let name: HeaderName = "x-test".parse().unwrap();
@@ -342,6 +342,6 @@ mod constructor_and_from_tests {
             .check(request_with_header("x-test", "exact-value"))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 }

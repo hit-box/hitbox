@@ -1,6 +1,6 @@
 //! Predicates for determining HTTP request and response cacheability.
 //!
-//! Predicates evaluate HTTP messages and return [`Cacheable`] or [`NonCacheable`].
+//! Predicates evaluate HTTP messages and return [`Match`] or [`NoMatch`].
 //! They can be combined using logical operators from the [`conditions`] module.
 //!
 //! A body predicate fails ([`PredicateFailed`]) when it cannot evaluate the body: a
@@ -54,8 +54,8 @@
 //! );
 //! ```
 //!
-//! [`Cacheable`]: hitbox::predicate::PredicateResult::Cacheable
-//! [`NonCacheable`]: hitbox::predicate::PredicateResult::NonCacheable
+//! [`Match`]: hitbox::predicate::PredicateResult::Match
+//! [`NoMatch`]: hitbox::predicate::PredicateResult::NoMatch
 //! [`PredicateFailed`]: hitbox::predicate::PredicateFailed
 //! [`PredicateExt`]: conditions::PredicateExt
 
@@ -70,13 +70,13 @@ pub mod request;
 pub mod response;
 pub mod version;
 
-/// A neutral predicate for HTTP requests that always returns `Cacheable`.
+/// A neutral predicate for HTTP requests that always returns `Match`.
 ///
 /// Use this when you want to cache all requests regardless of their properties,
 /// or as a starting point for predicate chains with `PredicateExt`.
 pub type NeutralRequestPredicate<ReqBody> = Neutral<CacheableHttpRequest<ReqBody>>;
 
-/// A neutral predicate for HTTP responses that always returns `Cacheable`.
+/// A neutral predicate for HTTP responses that always returns `Match`.
 ///
 /// Use this when you want to cache all responses regardless of their properties,
 /// or as a starting point for predicate chains with `PredicateExt`.

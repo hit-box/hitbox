@@ -298,13 +298,13 @@ async fn test_into_endpoints_keeps_per_endpoint_predicates() {
         .check(order_request())
         .await
         .unwrap();
-    assert!(matches!(users, PredicateResult::NonCacheable(_)));
+    assert!(matches!(users, PredicateResult::NoMatch(_)));
     let orders = endpoints[1]
         .request_predicates
         .check(order_request())
         .await
         .unwrap();
-    assert!(matches!(orders, PredicateResult::Cacheable(_)));
+    assert!(matches!(orders, PredicateResult::Match(_)));
 }
 
 #[test]
@@ -371,7 +371,7 @@ async fn test_endpoint_error_predicates_default_to_never() {
             .check(response(StatusCode::TOO_MANY_REQUESTS))
             .await
             .unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
         assert!(format!("{:?}", endpoint.clone()).contains("error_predicates"));
     }
 }

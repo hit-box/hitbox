@@ -103,13 +103,13 @@ impl CacheableResponse for Test {
         P: hitbox_core::Predicate<Subject = Self::Subject> + Send + Sync,
     {
         match predicates.check(self).await {
-            PredicateResult::Cacheable(cacheable) => match cacheable.into_cached().await {
+            PredicateResult::Match(cacheable) => match cacheable.into_cached().await {
                 CachePolicy::Cacheable(res) => {
                     CachePolicy::Cacheable(CachedValue::new(res, Utc::now()))
                 }
                 CachePolicy::NonCacheable(res) => CachePolicy::NonCacheable(res),
             },
-            PredicateResult::NonCacheable(res) => CachePolicy::NonCacheable(res),
+            PredicateResult::NoMatch(res) => CachePolicy::NonCacheable(res),
         }
     }
     async fn into_cached(self) -> CachePolicy<Self::Cached, Self> {

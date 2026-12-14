@@ -97,7 +97,7 @@ pub mod policy;
 /// Re-exports from [`hitbox-core`](https://docs.rs/hitbox-core) including:
 /// - [`Predicate`] trait — determines if a request/response should be cached
 /// - [`And`], [`Or`], [`Not`] — logical combinators for composing predicates
-/// - [`Neutral`] — a predicate that always returns `Cacheable`
+/// - [`Neutral`] — a predicate that always returns `Match`
 /// - [`Never`] — a predicate that never matches, the default error predicate
 pub mod predicate {
     pub use hitbox_core::predicate::{

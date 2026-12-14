@@ -9,7 +9,7 @@ body utilities for transparent request/response handling.
 ## Core Concepts
 
 - **Predicate**: Evaluates whether a request or response should be cached.
-  Returns [`Cacheable`] or [`NonCacheable`].
+  Returns [`Match`] or [`NoMatch`].
 
 - **Extractor**: Generates cache key parts from HTTP components (method, path,
   headers, query parameters, body).
@@ -158,6 +158,6 @@ let extractor = request::extractor::<Empty<Bytes>>()
 
 - `rkyv_format`: Enables zero-copy deserialization using [rkyv](https://docs.rs/rkyv).
 
-[`Cacheable`]: hitbox::predicate::PredicateResult::Cacheable
-[`NonCacheable`]: hitbox::predicate::PredicateResult::NonCacheable
+[`Match`]: hitbox::predicate::PredicateResult::Match
+[`NoMatch`]: hitbox::predicate::PredicateResult::NoMatch
 [`PredicateExt`]: hitbox::predicate::PredicateExt

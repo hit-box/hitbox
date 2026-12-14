@@ -20,7 +20,7 @@ caching. This works for both:
   Use [`Cache::builder()`] to configure and construct the layer.
 
 - **[Predicate]**: Determines if a request/response should be cached.
-  Returns `Cacheable` or `NonCacheable`. See [`hitbox_http::predicates`].
+  Returns `Match` or `NoMatch`. See [`hitbox_http::predicates`].
 
 - **[Extractor]**: Generates cache key parts from HTTP components (method, path,
   headers, query etc.). See [`hitbox_http::extractors`].

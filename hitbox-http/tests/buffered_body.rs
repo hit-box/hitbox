@@ -126,8 +126,8 @@ mod case1_no_body_no_trailers {
             trailers: None,
         };
         let result = PlainOperation::Eq(Bytes::new()).check(body).await.unwrap();
-        let PredicateResult::Cacheable(body) = result else {
-            panic!("Expected Cacheable, got NonCacheable");
+        let PredicateResult::Match(body) = result else {
+            panic!("Expected Match, got NoMatch");
         };
         let collected = body.collect().await.unwrap();
         assert!(collected.data.is_empty());
@@ -144,7 +144,7 @@ mod case1_no_body_no_trailers {
             .check(body)
             .await
             .unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -157,7 +157,7 @@ mod case1_no_body_no_trailers {
             .check(body)
             .await
             .unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -217,8 +217,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -235,7 +235,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::NonCacheable(_)));
+            assert!(matches!(result, PredicateResult::NoMatch(_)));
         }
 
         #[tokio::test]
@@ -248,8 +248,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -265,8 +265,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -380,8 +380,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -398,7 +398,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
 
         #[tokio::test]
@@ -412,7 +412,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
 
         #[tokio::test]
@@ -426,7 +426,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
 
         #[tokio::test]
@@ -440,8 +440,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -487,8 +487,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -502,7 +502,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
 
         #[tokio::test]
@@ -512,7 +512,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
 
         #[tokio::test]
@@ -522,8 +522,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::NonCacheable(body) = result else {
-                panic!("Expected NonCacheable, got Cacheable");
+            let PredicateResult::NoMatch(body) = result else {
+                panic!("Expected NoMatch, got Match");
             };
             // Body should be Complete after full scan
             let collected = body.collect().await.unwrap();
@@ -537,7 +537,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
 
         #[tokio::test]
@@ -547,8 +547,8 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -561,7 +561,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::NonCacheable(_)));
+            assert!(matches!(result, PredicateResult::NoMatch(_)));
         }
 
         #[tokio::test]
@@ -571,7 +571,7 @@ mod case2_body_no_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
 
         #[tokio::test]
@@ -579,7 +579,7 @@ mod case2_body_no_trailers {
             let body = BufferedBody::Passthrough(make_stream(&["status: ", "200"]));
             let regex = regex::bytes::Regex::new(r"\d+").unwrap();
             let result = PlainOperation::RegExp(regex).check(body).await.unwrap();
-            assert!(matches!(result, PredicateResult::Cacheable(_)));
+            assert!(matches!(result, PredicateResult::Match(_)));
         }
     }
 }
@@ -649,8 +649,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello"));
@@ -669,8 +669,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -687,8 +687,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -705,8 +705,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert!(collected.trailers.is_some());
@@ -720,8 +720,8 @@ mod case3_body_with_trailers {
             };
             let regex = regex::bytes::Regex::new(r"\d+").unwrap();
             let result = PlainOperation::RegExp(regex).check(body).await.unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert!(collected.trailers.is_some());
@@ -781,8 +781,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -800,8 +800,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert!(collected.trailers.is_some());
@@ -849,8 +849,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello"));
@@ -869,8 +869,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             // All data should be recoverable
@@ -889,8 +889,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::NonCacheable(body) = result else {
-                panic!("Expected NonCacheable, got Cacheable");
+            let PredicateResult::NoMatch(body) = result else {
+                panic!("Expected NoMatch, got Match");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -908,8 +908,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert_eq!(collected.data, Bytes::from("hello world"));
@@ -925,8 +925,8 @@ mod case3_body_with_trailers {
                 .check(body)
                 .await
                 .unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert!(collected.trailers.is_some());
@@ -939,8 +939,8 @@ mod case3_body_with_trailers {
 
             let regex = regex::bytes::Regex::new(r"\d+").unwrap();
             let result = PlainOperation::RegExp(regex).check(body).await.unwrap();
-            let PredicateResult::Cacheable(body) = result else {
-                panic!("Expected Cacheable, got NonCacheable");
+            let PredicateResult::Match(body) = result else {
+                panic!("Expected Match, got NoMatch");
             };
             let collected = body.collect().await.unwrap();
             assert!(collected.trailers.is_some());
@@ -993,8 +993,8 @@ mod case4_no_body_with_trailers {
             trailers: Some(make_trailers()),
         };
         let result = PlainOperation::Eq(Bytes::new()).check(body).await.unwrap();
-        let PredicateResult::Cacheable(body) = result else {
-            panic!("Expected Cacheable, got NonCacheable");
+        let PredicateResult::Match(body) = result else {
+            panic!("Expected Match, got NoMatch");
         };
         let collected = body.collect().await.unwrap();
         assert!(collected.data.is_empty());
@@ -1011,8 +1011,8 @@ mod case4_no_body_with_trailers {
             .check(body)
             .await
             .unwrap();
-        let PredicateResult::NonCacheable(body) = result else {
-            panic!("Expected NonCacheable, got Cacheable");
+        let PredicateResult::NoMatch(body) = result else {
+            panic!("Expected NoMatch, got Match");
         };
         let collected = body.collect().await.unwrap();
         assert!(collected.trailers.is_some());

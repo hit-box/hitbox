@@ -90,14 +90,14 @@ where
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         Ok(match self.inner.check(subject).await? {
-            PredicateResult::Cacheable(subject) => {
+            PredicateResult::Match(subject) => {
                 if self.operation.check(subject.http_version()) {
-                    PredicateResult::Cacheable(subject)
+                    PredicateResult::Match(subject)
                 } else {
-                    PredicateResult::NonCacheable(subject)
+                    PredicateResult::NoMatch(subject)
                 }
             }
-            PredicateResult::NonCacheable(subject) => PredicateResult::NonCacheable(subject),
+            PredicateResult::NoMatch(subject) => PredicateResult::NoMatch(subject),
         })
     }
 }

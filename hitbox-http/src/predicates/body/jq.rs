@@ -54,8 +54,8 @@ impl JqOperation {
     /// `extensions` are the subject's: the parsed body is kept there, so other
     /// jq predicates and extractors on the same subject reuse it.
     ///
-    /// Returns [`Cacheable`](PredicateResult::Cacheable) if the operation is satisfied,
-    /// [`NonCacheable`](PredicateResult::NonCacheable) otherwise. An empty body
+    /// Returns [`Match`](PredicateResult::Match) if the operation is satisfied,
+    /// [`NoMatch`](PredicateResult::NoMatch) otherwise. An empty body
     /// has no value, as jq gives no output for no input, so it does not satisfy
     /// an operation.
     ///
@@ -121,8 +121,8 @@ impl JqOperation {
             JqOperation::In(values) => equals_any(&outputs, values),
         };
         match matches {
-            Ok(true) => Ok(PredicateResult::Cacheable(result_body)),
-            Ok(false) => Ok(PredicateResult::NonCacheable(result_body)),
+            Ok(true) => Ok(PredicateResult::Match(result_body)),
+            Ok(false) => Ok(PredicateResult::NoMatch(result_body)),
             Err(NotExact) => Err(PredicateFailed::new(
                 result_body,
                 PredicateFailure::new(

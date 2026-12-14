@@ -25,8 +25,8 @@ use super::{Predicate, PredicateFailed, PredicateResult};
 
 /// Inverts a predicate result.
 ///
-/// - `Cacheable` becomes `NonCacheable`
-/// - `NonCacheable` becomes `Cacheable`
+/// - `Match` becomes `NoMatch`
+/// - `NoMatch` becomes `Match`
 /// - a failure stays a failure
 #[derive(Debug)]
 pub struct Not<P> {
@@ -53,15 +53,15 @@ where
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         Ok(match self.predicate.check(subject).await? {
-            PredicateResult::Cacheable(s) => PredicateResult::NonCacheable(s),
-            PredicateResult::NonCacheable(s) => PredicateResult::Cacheable(s),
+            PredicateResult::Match(s) => PredicateResult::NoMatch(s),
+            PredicateResult::NoMatch(s) => PredicateResult::Match(s),
         })
     }
 }
 
-/// Requires both predicates to return `Cacheable`.
+/// Requires both predicates to return `Match`.
 ///
-/// Short-circuits: if the left predicate returns `NonCacheable`,
+/// Short-circuits: if the left predicate returns `NoMatch`,
 /// the right predicate is not evaluated. A failure of either side is the result.
 #[derive(Debug)]
 pub struct And<L, R> {
@@ -90,15 +90,15 @@ where
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         match self.left.check(subject).await? {
-            PredicateResult::Cacheable(s) => self.right.check(s).await,
+            PredicateResult::Match(s) => self.right.check(s).await,
             non_cacheable => Ok(non_cacheable),
         }
     }
 }
 
-/// Requires either predicate to return `Cacheable`.
+/// Requires either predicate to return `Match`.
 ///
-/// Short-circuits: if the left predicate returns `Cacheable`,
+/// Short-circuits: if the left predicate returns `Match`,
 /// the right predicate is not evaluated. A failure of the left side is the
 /// result: the right side does not run.
 #[derive(Debug)]
@@ -128,7 +128,7 @@ where
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         match self.left.check(subject).await? {
-            PredicateResult::NonCacheable(s) => self.right.check(s).await,
+            PredicateResult::NoMatch(s) => self.right.check(s).await,
             cacheable => Ok(cacheable),
         }
     }
@@ -138,7 +138,7 @@ where
 pub trait PredicateExt: Predicate + Sized {
     /// Combines this predicate with another using AND logic.
     ///
-    /// Returns `Cacheable` only if both predicates return `Cacheable`.
+    /// Returns `Match` only if both predicates return `Match`.
     fn and<R>(self, right: R) -> And<Self, R>
     where
         R: Predicate<Subject = Self::Subject>,
@@ -148,7 +148,7 @@ pub trait PredicateExt: Predicate + Sized {
 
     /// Combines this predicate with another using OR logic.
     ///
-    /// Returns `Cacheable` if either predicate returns `Cacheable`.
+    /// Returns `Match` if either predicate returns `Match`.
     fn or<R>(self, right: R) -> Or<Self, R>
     where
         R: Predicate<Subject = Self::Subject>,
@@ -158,7 +158,7 @@ pub trait PredicateExt: Predicate + Sized {
 
     /// Inverts this predicate's result.
     ///
-    /// `Cacheable` becomes `NonCacheable` and vice versa; a failure stays a
+    /// `Match` becomes `NoMatch` and vice versa; a failure stays a
     /// failure.
     fn not(self) -> Not<Self> {
         Not::new(self)

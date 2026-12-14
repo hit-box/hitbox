@@ -138,7 +138,7 @@ impl fmt::Display for ExtractorRejection {
 /// parts or tags, and the subject handed back.
 ///
 /// The subject is returned so that the request can still go to the upstream, as
-/// [`PredicateResult::NonCacheable`](crate::predicate::PredicateResult::NonCacheable)
+/// [`PredicateResult::NoMatch`](crate::predicate::PredicateResult::NoMatch)
 /// returns it for a predicate.
 pub struct ExtractorRejected<S> {
     subject: S,

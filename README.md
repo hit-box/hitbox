@@ -402,7 +402,7 @@ Integrates with any `metrics`-compatible exporter (Prometheus, StatsD, etc.).
 
 Hitbox provides two protocol-agnostic traits for extending caching to any protocol (GraphQL, gRPC, PostgreSQL wire protocol, etc.):
 
-- **Predicate** controls what gets cached. Implement `check` to return `Cacheable` or `NonCacheable` for your request/response type, or `PredicateFailed` when it cannot evaluate the input (the request then bypasses the cache).
+- **Predicate** controls what gets cached. Implement `check` to return `Match` or `NoMatch` for your request/response type, or `PredicateFailed` when it cannot evaluate the input (the request then bypasses the cache).
 - **Extractor** generates cache keys. Implement `get` to extract key components from requests. Multiple extractors can be chained, each contributing parts to the final key.
 
 Hitbox provides a complete HTTP implementation in `hitbox-http`—use it as a reference when implementing your own protocol support.

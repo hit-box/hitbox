@@ -11,7 +11,7 @@ use http::Request;
 use http_body_util::Empty;
 
 #[tokio::test]
-async fn test_conditions_or_cacheable() {
+async fn test_conditions_or_match() {
     let request = CacheableHttpRequest::from_request(
         Request::builder()
             .method("GET")
@@ -27,7 +27,7 @@ async fn test_conditions_or_cacheable() {
         .check(request)
         .await
         .unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -48,11 +48,11 @@ async fn test_conditions_or_right_branch() {
         .check(request)
         .await
         .unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
-async fn test_conditions_or_noncacheable() {
+async fn test_conditions_or_no_match() {
     let request = CacheableHttpRequest::from_request(
         Request::builder()
             .method("GET")
@@ -68,7 +68,7 @@ async fn test_conditions_or_noncacheable() {
         .check(request)
         .await
         .unwrap();
-    assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+    assert!(matches!(prediction, PredicateResult::NoMatch(_)));
 }
 
 #[tokio::test]
@@ -97,5 +97,5 @@ async fn test_conditions_not() {
         .check(request)
         .await
         .unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }

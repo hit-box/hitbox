@@ -169,8 +169,7 @@ fn bench_jq_body(c: &mut Criterion) {
                 b.to_async(&rt).iter_batched(
                     || compat::request(&body),
                     |request| async {
-                        let (PredicateResult::Cacheable(subject)
-                        | PredicateResult::NonCacheable(subject)) =
+                        let (PredicateResult::Match(subject) | PredicateResult::NoMatch(subject)) =
                             predicate.check(request).await.unwrap();
                         extractor.get(subject).await
                     },

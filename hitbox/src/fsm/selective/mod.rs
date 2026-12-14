@@ -74,21 +74,21 @@ pub(crate) type InnerCacheFuture<'offload, B, Req, Res, CC, U, CM, O> = CacheFut
 /// ## Routing Strategy
 ///
 /// **First match wins**: configurations are evaluated in order. The first
-/// configuration whose request predicates return `Cacheable` handles the
+/// configuration whose request predicates return `Match` handles the
 /// entire request lifecycle. Configurations with [`PolicyConfig::Disabled`]
 /// are skipped.
 ///
 /// ## State Flow
 ///
 /// ```text
-/// CheckPredicate[0] ─── Cacheable ───► ExtractKey ──► RunCacheFuture
+/// CheckPredicate[0] ───── Match ────► ExtractKey ──► RunCacheFuture
 ///       │                                  │
-///   NonCacheable                      key rejected ──► Passthrough
+///     NoMatch                         key rejected ──► Passthrough
 ///       │
 ///       ▼
-/// CheckPredicate[1] ─── Cacheable ───► ExtractKey ──► RunCacheFuture
+/// CheckPredicate[1] ───── Match ────► ExtractKey ──► RunCacheFuture
 ///       │                                  │
-///   NonCacheable                      key rejected ──► Passthrough
+///     NoMatch                         key rejected ──► Passthrough
 ///       │
 ///       ▼
 ///    Passthrough (upstream.call directly)

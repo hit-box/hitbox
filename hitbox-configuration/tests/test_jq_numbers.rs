@@ -25,7 +25,7 @@ async fn matches(expected: &str, body: &str) -> bool {
     );
     matches!(
         predicate.check(request).await.unwrap(),
-        PredicateResult::Cacheable(_)
+        PredicateResult::Match(_)
     )
 }
 

@@ -144,9 +144,9 @@ impl Operation {
     }
 
     /// Check if the operation matches the body.
-    /// Returns `PredicateResult::Cacheable` if the operation is satisfied,
-    /// `PredicateResult::NonCacheable` otherwise. A body over the limit of
-    /// [`Limit`](Self::Limit) is `NonCacheable`.
+    /// Returns `PredicateResult::Match` if the operation is satisfied,
+    /// `PredicateResult::NoMatch` otherwise. A body over the limit of
+    /// [`Limit`](Self::Limit) is `NoMatch`.
     ///
     /// `extensions` are the subject's; jq operations keep the parsed body
     /// there (see [`JqOperation::check`]).
@@ -172,7 +172,7 @@ impl Operation {
                 // The lower bound of the size hint shows that the body is over the limit
                 // before a read. The upper bound does not: the body can be smaller.
                 if body.size_hint().lower() > *bytes as u64 {
-                    return Ok(PredicateResult::NonCacheable(body));
+                    return Ok(PredicateResult::NoMatch(body));
                 }
 
                 // Try to read limit+1 bytes to check if body exceeds limit
@@ -181,7 +181,7 @@ impl Operation {
                 match result {
                     CollectExactResult::AtLeast { .. } => {
                         // Got limit+1 bytes, so body exceeds limit
-                        Ok(PredicateResult::NonCacheable(result.into_buffered_body()))
+                        Ok(PredicateResult::NoMatch(result.into_buffered_body()))
                     }
                     CollectExactResult::Incomplete { ref error, .. } => {
                         let is_error = error.is_some();
@@ -191,7 +191,7 @@ impl Operation {
                             Err(read_failed(body))
                         } else {
                             // Within limit, no error - cacheable
-                            Ok(PredicateResult::Cacheable(body))
+                            Ok(PredicateResult::Match(body))
                         }
                     }
                 }

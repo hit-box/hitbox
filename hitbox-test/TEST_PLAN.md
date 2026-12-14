@@ -164,8 +164,8 @@
 #### Not Predicate (Negation/Inversion)
 
 ##### Basic Functionality
-- [x] Wrapped predicate matches - result is NonCacheable
-- [x] Wrapped predicate doesn't match - result is Cacheable
+- [x] Wrapped predicate matches - result is NoMatch
+- [x] Wrapped predicate doesn't match - result is Match
 
 ##### Double Negation
 - [ ] Not(Not(predicate)) equals predicate

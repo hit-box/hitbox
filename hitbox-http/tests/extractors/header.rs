@@ -182,10 +182,7 @@ async fn test_request_header_regex_matches_the_bytes_the_predicate_matches() {
             CacheableHttpRequest::from_request(request)
         };
         let prediction = predicate().check(request()).await.unwrap();
-        assert!(
-            matches!(prediction, PredicateResult::Cacheable(_)),
-            "{value}"
-        );
+        assert!(matches!(prediction, PredicateResult::Match(_)), "{value}");
         let (_subject, key) = NeutralExtractor::new()
             .header(config())
             .get(request())

@@ -14,7 +14,7 @@
 //! Predicates are designed to be composed using logical combinators:
 //!
 //! - [`Not`] - Inverts a predicate result
-//! - [`Or`] - Either predicate returning `Cacheable` is sufficient
+//! - [`Or`] - Either predicate returning `Match` is sufficient
 //!
 //! Chaining predicates sequentially provides AND semantics by default.
 //!
@@ -25,8 +25,8 @@
 //! JSON for a jq expression. A request then goes to the upstream, and the cache is
 //! not read or written. A response is served and not stored.
 //!
-//! A failure is not a "no". [`Not`] would turn a "no" into "cacheable", so the
-//! combinators pass a failure on with `?`: `Not(failed)` and `Or(failed, cacheable)`
+//! A failure is not a "no". [`Not`] would turn a "no" into a match, so the
+//! combinators pass a failure on with `?`: `Not(failed)` and `Or(failed, matching)`
 //! fail too. A predicate after a "no" in a chain does not run, so it cannot fail.
 
 pub mod combinators;
@@ -51,7 +51,7 @@ pub use never::Never;
 /// expression, a jq expression that fails at run time.
 ///
 /// Input that the predicate can evaluate and declines is not a failure: it is
-/// [`PredicateResult::NonCacheable`]. A body over a size limit is a "no".
+/// [`PredicateResult::NoMatch`]. A body over a size limit is a "no".
 ///
 /// # Examples
 ///
@@ -146,26 +146,36 @@ impl<S> fmt::Display for PredicateFailed<S> {
 
 impl<S> std::error::Error for PredicateFailed<S> {}
 
-/// Result of a predicate evaluation.
+/// Result of a predicate evaluation: whether the subject matches, with the
+/// subject itself, so it can go on to the next step without a clone.
 ///
-/// Indicates whether the subject should be cached or not, while preserving
-/// ownership of the subject for further processing.
+/// The predicate only says whether the subject matches. What a match means
+/// depends on where the predicate is used:
+///
+/// | Predicate role | `Match` | `NoMatch` |
+/// | --- | --- | --- |
+/// | Request | Extract the key and read the cache | Bypass this config |
+/// | Response | Store the response, after the other checks | Serve it, do not store it |
+/// | Upstream error | An error: serve it, do not store it | Not an error: go on to the response predicates |
+///
+/// A predicate that cannot evaluate its subject returns [`PredicateFailed`]
+/// instead.
 #[derive(Debug)]
 pub enum PredicateResult<S> {
-    /// Subject should be cached.
-    Cacheable(S),
-    /// Subject should not be cached; pass through directly.
-    NonCacheable(S),
+    /// The subject matches the predicate.
+    Match(S),
+    /// The subject does not match the predicate.
+    NoMatch(S),
 }
 
 impl<S> PredicateResult<S> {
     /// Chains predicate checks.
     ///
-    /// If `Cacheable`, applies the function, which may return `Cacheable`,
-    /// `NonCacheable` or a failure. If already `NonCacheable`, short-circuits and
-    /// stays `NonCacheable` without calling the function.
+    /// If `Match`, applies the function, which may return `Match`, `NoMatch` or
+    /// a failure. If already `NoMatch`, short-circuits and stays `NoMatch`
+    /// without calling the function.
     ///
-    /// This enables predicate chaining where `NonCacheable` is "sticky":
+    /// This enables predicate chaining where `NoMatch` is "sticky":
     ///
     /// ```ignore
     /// predicate1.check(request).await?
@@ -182,8 +192,8 @@ impl<S> PredicateResult<S> {
         Fut: Future<Output = Result<PredicateResult<S>, PredicateFailed<S>>>,
     {
         match self {
-            PredicateResult::Cacheable(value) => f(value).await,
-            PredicateResult::NonCacheable(value) => Ok(PredicateResult::NonCacheable(value)),
+            PredicateResult::Match(value) => f(value).await,
+            PredicateResult::NoMatch(value) => Ok(PredicateResult::NoMatch(value)),
         }
     }
 }
@@ -211,10 +221,11 @@ pub trait Predicate {
     /// The type being evaluated by this predicate.
     type Subject;
 
-    /// Evaluate whether the subject should be cached.
+    /// Evaluates whether the subject matches.
     ///
-    /// Returns [`PredicateResult::Cacheable`] if the subject should be cached,
-    /// or [`PredicateResult::NonCacheable`] if it should bypass the cache.
+    /// Returns [`PredicateResult::Match`] or [`PredicateResult::NoMatch`]; what
+    /// a match means depends on the role of the predicate (see
+    /// [`PredicateResult`]).
     ///
     /// # Errors
     ///
@@ -289,7 +300,7 @@ mod tests {
         let combined = p1.or(p2);
 
         let result = combined.check(42).await;
-        assert!(matches!(result, Ok(PredicateResult::Cacheable(42))));
+        assert!(matches!(result, Ok(PredicateResult::Match(42))));
     }
 
     #[tokio::test]
@@ -302,8 +313,8 @@ mod tests {
         let combined = p1.and(p2).or(p3).not();
 
         let result = combined.check(42).await;
-        // Neutral returns Cacheable, so: Cacheable AND Cacheable = Cacheable, OR Cacheable = Cacheable, NOT = NonCacheable
-        assert!(matches!(result, Ok(PredicateResult::NonCacheable(42))));
+        // Neutral returns Match, so: Match AND Match = Match, OR Match = Match, NOT = NoMatch
+        assert!(matches!(result, Ok(PredicateResult::NoMatch(42))));
     }
 
     #[tokio::test]
@@ -316,7 +327,7 @@ mod tests {
         let combined = p1.or(p2);
 
         let result = combined.check(42).await;
-        assert!(matches!(result, Ok(PredicateResult::Cacheable(42))));
+        assert!(matches!(result, Ok(PredicateResult::Match(42))));
     }
 
     #[tokio::test]
@@ -330,8 +341,8 @@ mod tests {
         let result1 = predicates[0].check(1).await;
         let result2 = predicates[1].check(2).await;
 
-        assert!(matches!(result1, Ok(PredicateResult::Cacheable(1))));
-        assert!(matches!(result2, Ok(PredicateResult::NonCacheable(2))));
+        assert!(matches!(result1, Ok(PredicateResult::Match(1))));
+        assert!(matches!(result2, Ok(PredicateResult::NoMatch(2))));
     }
 
     /// Fails on each subject: it stands for a predicate that cannot read its input.
@@ -362,13 +373,13 @@ mod tests {
 
     #[tokio::test]
     async fn not_passes_a_failure_on() {
-        // A "no" would become "cacheable" here
+        // A "no" would become a match here
         let failed = Failing.not().check(7).await.unwrap_err();
         assert_eq!(failed.failure().source(), "test");
     }
 
     #[tokio::test]
-    async fn or_passes_a_failure_on_before_a_cacheable_right_side() {
+    async fn or_passes_a_failure_on_before_a_matching_right_side() {
         let failed = Failing.or(Neutral::new()).check(7).await.unwrap_err();
         assert_eq!(failed.into_parts().0, 7);
     }
@@ -382,10 +393,10 @@ mod tests {
     #[tokio::test]
     async fn predicate_after_a_no_does_not_fail() {
         let declined = Neutral::new().not().and(Failing).check(7).await;
-        assert!(matches!(declined, Ok(PredicateResult::NonCacheable(7))));
+        assert!(matches!(declined, Ok(PredicateResult::NoMatch(7))));
 
         let accepted = Neutral::new().or(Failing).check(7).await;
-        assert!(matches!(accepted, Ok(PredicateResult::Cacheable(7))));
+        assert!(matches!(accepted, Ok(PredicateResult::Match(7))));
     }
 
     #[tokio::test]
@@ -402,12 +413,12 @@ mod tests {
 
     #[tokio::test]
     async fn and_then_stops_at_a_no_and_passes_a_failure_on() {
-        let declined = PredicateResult::NonCacheable(1)
+        let declined = PredicateResult::NoMatch(1)
             .and_then(|subject| Failing.check(subject))
             .await;
-        assert!(matches!(declined, Ok(PredicateResult::NonCacheable(1))));
+        assert!(matches!(declined, Ok(PredicateResult::NoMatch(1))));
 
-        let failed = PredicateResult::Cacheable(1)
+        let failed = PredicateResult::Match(1)
             .and_then(|subject| Failing.check(subject))
             .await;
         assert!(failed.is_err());

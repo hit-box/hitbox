@@ -1,4 +1,4 @@
-//! Neutral predicate that always returns `Cacheable`.
+//! Neutral predicate that always returns `Match`.
 
 use std::marker::PhantomData;
 
@@ -6,7 +6,7 @@ use async_trait::async_trait;
 
 use super::{Predicate, PredicateFailed, PredicateResult};
 
-/// A predicate that always returns `Cacheable`.
+/// A predicate that always returns `Match`.
 ///
 /// Useful as a starting point for predicate chains or as a no-op predicate.
 #[derive(Clone, Copy)]
@@ -46,6 +46,6 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
-        Ok(PredicateResult::Cacheable(subject))
+        Ok(PredicateResult::Match(subject))
     }
 }
