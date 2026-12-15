@@ -428,8 +428,10 @@ pub(crate) enum ExactValue {
 
 impl ExactValue {
     /// An expected value. A number is read from its `serde_json` text: the text
-    /// as written with `arbitrary_precision`, the shortest text of its `f64`
-    /// otherwise, which is the value as written up to 17 significant digits.
+    /// as written with `arbitrary_precision`; otherwise a 64-bit integer as it
+    /// is, and any other number as the shortest text of its `f64`, which keeps
+    /// the value as written only up to 15 significant digits
+    /// (`1.0000000000000001` becomes `1.0`).
     pub(crate) fn from_json(value: &Value) -> Result<Self, NotExact> {
         Ok(match value {
             Value::Null => Self::Null,

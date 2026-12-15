@@ -29,8 +29,14 @@ pub use crate::jq::{JqExpression, JqExpressionError};
 #[non_exhaustive]
 pub enum JqOperation {
     /// Match if the jq result equals this value. Numbers compare by exact
-    /// decimal value: `1` equals `1.0` and `1e2` equals `100`, but
-    /// `1.00000000000000001` does not equal `1`.
+    /// decimal value: `1` equals `1.0` and `1e2` equals `100`, but a body
+    /// number `1.00000000000000001` does not equal `1`.
+    ///
+    /// A body number is read exactly. This value is as exact as the [`Value`]
+    /// holds it: without `serde_json`'s `arbitrary_precision` feature, a
+    /// number that is not a 64-bit integer is an `f64`, exact to 15
+    /// significant digits. Configuration reads numbers that way in every
+    /// build.
     Eq(Value),
     /// Match if the jq result is non-null (path exists).
     Exist,
