@@ -605,7 +605,17 @@ where
             }
             BodyExtraction::Jq(expression) => {
                 match ParsedBody::get_or_parse(&mut parts.extensions, &payload) {
-                    Some(input) => extract_jq_parts(expression.outputs(input)),
+                    // A run that fails gives no key: the outputs before the
+                    // failure, or none, would match other requests
+                    Some(input) => expression
+                        .try_outputs(input)
+                        .map_err(|reason| {
+                            ExtractorRejection::new(
+                                "body",
+                                format!("the jq expression `{}` {reason}", expression.as_str()),
+                            )
+                        })
+                        .and_then(extract_jq_parts),
                     None => {
                         warn!("Jq body extraction failed: invalid JSON, falling back to body hash");
                         let hash = hash_bytes(&payload);

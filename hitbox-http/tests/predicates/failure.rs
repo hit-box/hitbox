@@ -135,7 +135,7 @@ async fn jq_failure_does_not_copy_body_values() {
     }
 }
 
-// jq values that JSON cannot hold exactly
+// jq values that a comparison cannot read exactly
 
 #[tokio::test]
 async fn jq_eq_on_text_that_is_not_utf8_fails() {
@@ -152,7 +152,7 @@ async fn jq_eq_on_text_that_is_not_utf8_fails() {
             assert_eq!(
                 failed.failure().message(),
                 "the jq expression `.items` selected text that is not UTF-8 or a number \
-                 that JSON cannot hold, so it cannot be compared"
+                 that is not finite, so it cannot be compared"
             );
         }
     }
@@ -209,8 +209,8 @@ async fn jq_exist_on_text_that_is_not_utf8_is_a_yes() {
 }
 
 #[tokio::test]
-async fn jq_eq_on_a_number_that_json_cannot_hold_fails() {
-    // A lossy copy of NaN or an infinity is `null`
+async fn jq_eq_on_a_number_that_is_not_finite_fails() {
+    // NaN and the infinities have no exact decimal value
     for expression in ["nan", "infinite", "-infinite", "[1, nan]"] {
         let predicate = NeutralRequestPredicate::new().body(jq(
             expression,
@@ -224,18 +224,54 @@ async fn jq_eq_on_a_number_that_json_cannot_hold_fails() {
 }
 
 #[tokio::test]
-async fn jq_eq_on_a_number_out_of_range_is_never_null() {
-    // serde_json holds 1e400 exactly with its `arbitrary_precision` feature (on in
-    // this workspace's tests) and cannot hold it without: then the predicate fails
+async fn jq_eq_on_a_number_out_of_range_is_not_null() {
+    // 1e400 is read as its exact decimal value, in every build of serde_json
     for body in [r#"{"n": 1e400}"#, r#"{"n": -1e400}"#] {
         let predicate = NeutralRequestPredicate::new().body(jq(".n", JqOperation::Eq(json!(null))));
 
         let result = predicate.check(request(body)).await;
 
         assert!(
-            !matches!(result, Ok(PredicateResult::Cacheable(_))),
+            matches!(result, Ok(PredicateResult::NonCacheable(_))),
             "{body}"
         );
+    }
+}
+
+/// `Eq` and `In` compare numbers by exact decimal value, the same in every
+/// build of `serde_json`: how a number is written does not matter, its value
+/// does.
+#[tokio::test]
+async fn jq_eq_compares_numbers_by_exact_decimal_value() {
+    let big = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+    for (body, expected, equal) in [
+        (r#"{"n": 1}"#, json!(1.0), true),
+        (r#"{"n": 1.0}"#, json!(1), true),
+        (r#"{"n": 1e2}"#, json!(100), true),
+        (r#"{"n": 1.50}"#, json!(1.5), true),
+        (r#"{"n": 0.1}"#, json!(0.1), true),
+        (r#"{"n": -0.0}"#, json!(0), true),
+        (r#"{"n": [1, {"m": 2.0}]}"#, json!([1.0, {"m": 2}]), true),
+        (r#"{"n": 1e-400}"#, json!(0.0), false),
+        (r#"{"n": 1.00000000000000001}"#, json!(1.0), false),
+        (
+            r#"{"n": 18446744073709551617}"#,
+            big("18446744073709551616"),
+            false,
+        ),
+        (r#"{"n": 1}"#, json!("1"), false),
+    ] {
+        for operation in [
+            JqOperation::Eq(expected.clone()),
+            JqOperation::In(vec![json!(false), expected.clone()]),
+        ] {
+            let predicate = NeutralRequestPredicate::new().body(jq(".n", operation));
+
+            let result = predicate.check(request(body)).await;
+
+            let matched = matches!(result, Ok(PredicateResult::Cacheable(_)));
+            assert!(matched == equal && result.is_ok(), "{body} vs {expected}");
+        }
     }
 }
 

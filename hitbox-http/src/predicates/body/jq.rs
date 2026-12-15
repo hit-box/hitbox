@@ -3,6 +3,8 @@
 //! Re-exports [`JqExpression`] for compiling jq filters, and provides
 //! [`JqOperation`] for matching against jq query results.
 
+use std::slice;
+
 use hitbox::predicate::{PredicateFailed, PredicateFailure, PredicateResult};
 use http::Extensions;
 use hyper::body::Body as HttpBody;
@@ -11,8 +13,8 @@ use serde_json::Value;
 
 use super::read_failed;
 use crate::BufferedBody;
+use crate::jq::{ExactValue, NotExact, ParsedBody, exact_outputs};
 pub use crate::jq::{JqExpression, JqExpressionError};
-use crate::jq::{NotExactJson, ParsedBody, outputs_to_exact_json};
 
 /// Operations for matching jq query results.
 ///
@@ -26,11 +28,14 @@ use crate::jq::{NotExactJson, ParsedBody, outputs_to_exact_json};
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum JqOperation {
-    /// Match if the jq result equals this value.
+    /// Match if the jq result equals this value. Numbers compare by exact
+    /// decimal value: `1` equals `1.0` and `1e2` equals `100`, but
+    /// `1.00000000000000001` does not equal `1`.
     Eq(Value),
     /// Match if the jq result is non-null (path exists).
     Exist,
-    /// Match if the jq result is one of these values.
+    /// Match if the jq result is one of these values, compared as in
+    /// [`Eq`](Self::Eq).
     In(Vec<Value>),
 }
 
@@ -53,9 +58,9 @@ impl JqOperation {
     /// Returns [`PredicateFailed`], with the body, when the body fails to read, when
     /// a body that is not empty is not JSON, or when the filter fails at run time.
     /// [`Eq`](Self::Eq) and [`In`](Self::In) also fail when the selected value
-    /// holds a string that is not UTF-8 or a number that JSON cannot hold, such
-    /// as one out of range: compared as a lossy copy, it could equal a different
-    /// value. [`Exist`](Self::Exist) answers for any value.
+    /// holds a string that is not UTF-8, which a lossy copy could make equal to
+    /// other text, or a number that is not finite (NaN or an infinity from a
+    /// computation). [`Exist`](Self::Exist) answers for any value.
     ///
     /// The failure names the expression but not the values that it failed on,
     /// because failures are logged and the values come from the body.
@@ -106,26 +111,37 @@ impl JqOperation {
 
         let matches = match self {
             JqOperation::Exist => Ok(!matches!(outputs.as_slice(), [] | [Val::Null])),
-            JqOperation::Eq(expected) => {
-                outputs_to_exact_json(&outputs).map(|found| found.as_ref() == Some(expected))
-            }
-            JqOperation::In(values) => outputs_to_exact_json(&outputs)
-                .map(|found| found.is_some_and(|found| values.contains(&found))),
+            JqOperation::Eq(expected) => equals_any(&outputs, slice::from_ref(expected)),
+            JqOperation::In(values) => equals_any(&outputs, values),
         };
         match matches {
             Ok(true) => Ok(PredicateResult::Cacheable(result_body)),
             Ok(false) => Ok(PredicateResult::NonCacheable(result_body)),
-            Err(NotExactJson) => Err(PredicateFailed::new(
+            Err(NotExact) => Err(PredicateFailed::new(
                 result_body,
                 PredicateFailure::new(
                     "body",
                     format!(
                         "the jq expression `{}` selected text that is not UTF-8 or a number \
-                         that JSON cannot hold, so it cannot be compared",
+                         that is not finite, so it cannot be compared",
                         filter.as_str()
                     ),
                 ),
             )),
         }
     }
+}
+
+/// Whether the outputs equal one of `expected`, with numbers compared by exact
+/// decimal value: `1` equals `1.0`, `1e-400` does not equal `0`.
+fn equals_any(outputs: &[Val], expected: &[Value]) -> Result<bool, NotExact> {
+    let Some(found) = exact_outputs(outputs)? else {
+        return Ok(false);
+    };
+    for value in expected {
+        if ExactValue::from_json(value)? == found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

@@ -4,6 +4,7 @@
 //! and extractors. Within one evaluation phase, every jq predicate and
 //! extractor on the same request or response shares a single parse of the body.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
 use std::str::{self, FromStr};
 use std::sync::Arc;
@@ -121,11 +122,6 @@ impl JqExpression {
         self.run(input)
             .collect::<Result<_, _>>()
             .map_err(run_error_reason)
-    }
-
-    /// Every value the filter outputs for `input`, skipping errors.
-    pub(crate) fn outputs(&self, input: Val) -> Vec<Val> {
-        self.run(input).filter_map(Result::ok).collect()
     }
 
     /// Runs the filter on `input`, yielding each output value or error.
@@ -404,59 +400,100 @@ impl ParsedBody {
 /// Strings that are not UTF-8 get replacement characters, and numbers without
 /// a JSON form become `null`, as in [`val_to_json`].
 fn outputs_to_json(values: &[Val]) -> Option<Value> {
-    outputs_with(values, |val| Some(val_to_json(val))).flatten()
-}
-
-/// Outputs that hold a value that JSON cannot hold exactly: see
-/// [`outputs_to_exact_json`].
-#[derive(Debug)]
-pub(crate) struct NotExactJson;
-
-/// [`outputs_to_json`] that converts only what JSON holds exactly.
-///
-/// Returns [`NotExactJson`] if any output holds a string or an object key that
-/// is not UTF-8, or a number that has no JSON form, such as `nan`, an infinity
-/// or a literal out of range. A lossy copy of such a value could equal a
-/// different value.
-pub(crate) fn outputs_to_exact_json(values: &[Val]) -> Result<Option<Value>, NotExactJson> {
-    outputs_with(values, val_to_exact_json).ok_or(NotExactJson)
-}
-
-/// The shape of [`outputs_to_json`] with `convert` for each value; `None` when
-/// `convert` fails for any value.
-fn outputs_with(values: &[Val], convert: impl Fn(&Val) -> Option<Value>) -> Option<Option<Value>> {
-    Some(match values {
+    match values {
         [] | [Val::Null] => None,
-        [value] => Some(convert(value)?),
-        values => Some(Value::Array(
-            values.iter().map(convert).collect::<Option<_>>()?,
+        [value] => Some(val_to_json(value)),
+        values => Some(Value::Array(values.iter().map(val_to_json).collect())),
+    }
+}
+
+/// A value that a jq comparison cannot read exactly: text that is not UTF-8,
+/// which a lossy copy could make equal to other text, or a number that has no
+/// exact decimal value (NaN or an infinity).
+#[derive(Debug)]
+pub(crate) struct NotExact;
+
+/// A JSON value for jq comparisons: numbers are exact decimal values, so `1`,
+/// `1.0` and `1e0` are equal and `1e-400` and `0` are not, in every build of
+/// `serde_json`.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ExactValue {
+    Null,
+    Bool(bool),
+    Number(Decimal),
+    String(String),
+    Array(Vec<ExactValue>),
+    Object(BTreeMap<String, ExactValue>),
+}
+
+impl ExactValue {
+    /// An expected value. A number is read from its `serde_json` text: the text
+    /// as written with `arbitrary_precision`, the shortest text of its `f64`
+    /// otherwise, which is the value as written up to 17 significant digits.
+    pub(crate) fn from_json(value: &Value) -> Result<Self, NotExact> {
+        Ok(match value {
+            Value::Null => Self::Null,
+            Value::Bool(b) => Self::Bool(*b),
+            Value::Number(n) => Self::Number(Decimal::parse(&n.to_string()).ok_or(NotExact)?),
+            Value::String(s) => Self::String(s.clone()),
+            Value::Array(items) => Self::Array(
+                items
+                    .iter()
+                    .map(Self::from_json)
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Object(map) => Self::Object(
+                map.iter()
+                    .map(|(key, value)| Ok((key.clone(), Self::from_json(value)?)))
+                    .collect::<Result<_, _>>()?,
+            ),
+        })
+    }
+
+    fn from_val(val: &Val) -> Result<Self, NotExact> {
+        Ok(match val {
+            Val::Null => Self::Null,
+            Val::Bool(b) => Self::Bool(*b),
+            Val::Num(num) => Self::Number(decimal(num).map_err(|NoDecimalValue| NotExact)?),
+            Val::TStr(s) | Val::BStr(s) => Self::String(exact_text(s)?),
+            Val::Arr(items) => {
+                Self::Array(items.iter().map(Self::from_val).collect::<Result<_, _>>()?)
+            }
+            Val::Obj(map) => Self::Object(
+                map.iter()
+                    .map(|(key, value)| Ok((exact_key(key)?, Self::from_val(value)?)))
+                    .collect::<Result<_, _>>()?,
+            ),
+        })
+    }
+}
+
+/// The outputs of a filter as one value for a comparison, in the shape of
+/// [`outputs_to_json`]: `None` for no output or a single `null`.
+pub(crate) fn exact_outputs(values: &[Val]) -> Result<Option<ExactValue>, NotExact> {
+    Ok(match values {
+        [] | [Val::Null] => None,
+        [value] => Some(ExactValue::from_val(value)?),
+        values => Some(ExactValue::Array(
+            values
+                .iter()
+                .map(ExactValue::from_val)
+                .collect::<Result<_, _>>()?,
         )),
     })
 }
 
-/// Converts a jq value to JSON only when JSON holds it exactly; `None`
-/// otherwise (see [`outputs_to_exact_json`]).
-fn val_to_exact_json(val: &Val) -> Option<Value> {
-    Some(match val {
-        Val::Null => Value::Null,
-        Val::Bool(b) => Value::Bool(*b),
-        Val::Num(num) => Value::Number(num_to_number(num)?),
-        Val::TStr(s) | Val::BStr(s) => Value::String(str::from_utf8(s).ok()?.to_owned()),
-        Val::Arr(items) => {
-            Value::Array(items.iter().map(val_to_exact_json).collect::<Option<_>>()?)
-        }
-        Val::Obj(map) => Value::Object(
-            map.iter()
-                .map(|(key, value)| Some((exact_key(key)?, val_to_exact_json(value)?)))
-                .collect::<Option<_>>()?,
-        ),
-    })
+fn exact_text(bytes: &[u8]) -> Result<String, NotExact> {
+    str::from_utf8(bytes)
+        .map(str::to_owned)
+        .map_err(|_| NotExact)
 }
 
-fn exact_key(key: &Val) -> Option<String> {
+/// An object key as text; jq keys are strings, so any other key is not exact.
+fn exact_key(key: &Val) -> Result<String, NotExact> {
     match key {
-        Val::TStr(s) | Val::BStr(s) => Some(str::from_utf8(s).ok()?.to_owned()),
-        other => Some(val_to_exact_json(other)?.to_string()),
+        Val::TStr(s) | Val::BStr(s) => exact_text(s),
+        _ => Err(NotExact),
     }
 }
 

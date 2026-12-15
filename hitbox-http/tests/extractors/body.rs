@@ -1,3 +1,7 @@
+use std::sync::mpsc;
+use std::thread;
+use std::time::Duration;
+
 use bytes::Bytes;
 use hitbox::Extractor;
 use hitbox_http::extractors::body::{
@@ -10,6 +14,7 @@ use hitbox_http::{BufferedBody, CacheableHttpRequest};
 use http::Request;
 use http_body_util::Full;
 use regex::bytes::Regex;
+use tokio::runtime::Builder;
 
 // --- BodyConfig builder tests ---
 
@@ -552,4 +557,45 @@ async fn jq_string_key_text_is_quoted_json() {
             "{filter} {body}"
         );
     }
+}
+
+/// A filter that fails at run time gives no key: the outputs before the failure,
+/// or none at all, would give requests that differ one key.
+#[tokio::test]
+async fn jq_that_fails_at_run_time_rejects_the_key() {
+    for (filter, body) in [
+        (".items[0]", r#"{"items":"US"}"#),
+        (".items[0]", r#"{"items":"DE"}"#),
+        (".items[0], .items[1][0]", r#"{"items":[1,"x"]}"#),
+        ("error(\"x\")", "{}"),
+        ("nan | hash", "{}"),
+    ] {
+        assert_eq!(
+            jq_key(filter, body).await,
+            Err(format!("the jq expression `{filter}` failed at run time")),
+            "{filter} {body}"
+        );
+    }
+}
+
+/// A filter that keeps failing after its first error still returns: the
+/// extractor stops at the first error.
+#[test]
+fn jq_that_fails_repeatedly_returns() {
+    let (sender, receiver) = mpsc::channel();
+    thread::spawn(move || {
+        let runtime = Builder::new_current_thread().build().unwrap();
+        let key = runtime.block_on(jq_key(".items[1] | tonumber", r#"{"items":[1,"x"]}"#));
+        sender.send(key).ok();
+    });
+    let key = receiver
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the extractor did not return");
+    assert!(key.is_err(), "{key:?}");
+}
+
+/// No output is a valid answer, not a failure: the key has no body parts.
+#[tokio::test]
+async fn jq_without_output_gives_a_key_without_body_parts() {
+    assert_eq!(jq_key("empty", "{}").await, Ok(Vec::new()));
 }
