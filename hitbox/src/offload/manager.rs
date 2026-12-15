@@ -94,6 +94,24 @@ struct OffloadManagerInner {
     task_completed: Notify,
 }
 
+/// Removes an offloaded task from the manager and wakes `wait_all` when the
+/// task ends: when it completes, panics or is cancelled.
+///
+/// Create it inside the spawned future, on its first poll. `register` spawns
+/// while it holds the task's map entry, and a future that tokio drops inside
+/// `spawn` must not remove that entry from the same thread.
+struct TaskEnd {
+    inner: Arc<OffloadManagerInner>,
+    key: CoreOffloadKey,
+}
+
+impl Drop for TaskEnd {
+    fn drop(&mut self) {
+        self.inner.tasks.remove(&self.key);
+        self.inner.task_completed.notify_waiters();
+    }
+}
+
 /// Manager for offloading tasks to background execution.
 ///
 /// Supports task deduplication, timeout policies, and metrics collection.
@@ -298,11 +316,15 @@ impl OffloadManager {
     /// Wait for all currently tracked tasks to complete.
     pub async fn wait_all(&self) {
         loop {
+            // Subscribe before the check: `notify_waiters` stores no permit, so
+            // a task that ends between the check and the subscription would
+            // never wake this loop.
+            let task_completed = self.inner.task_completed.notified();
             self.cleanup_finished();
             if self.inner.tasks.is_empty() {
                 break;
             }
-            self.inner.task_completed.notified().await;
+            task_completed.await;
         }
     }
 
@@ -334,11 +356,10 @@ impl OffloadManager {
         let handle = match timeout_policy {
             TimeoutPolicy::None => tokio::spawn(
                 async move {
+                    let _end = TaskEnd { inner, key };
                     #[cfg(feature = "metrics")]
                     let start = Instant::now();
                     task.await;
-                    inner.tasks.remove(&key);
-                    inner.task_completed.notify_waiters();
                     #[cfg(feature = "metrics")]
                     Self::record_completion(start, &key_kind);
                 }
@@ -346,6 +367,7 @@ impl OffloadManager {
             ),
             TimeoutPolicy::Cancel(duration) => tokio::spawn(
                 async move {
+                    let end = TaskEnd { inner, key };
                     #[cfg(feature = "metrics")]
                     let start = Instant::now();
                     match tokio::time::timeout(duration, task).await {
@@ -354,31 +376,28 @@ impl OffloadManager {
                             Self::record_completion(start, &key_kind);
                         }
                         Err(_) => {
-                            warn!(?key, "Offload task cancelled due to timeout");
+                            warn!(key = ?end.key, "Offload task cancelled due to timeout");
                             #[cfg(feature = "metrics")]
                             Self::record_timeout(start, &key_kind);
                         }
                     }
-                    inner.tasks.remove(&key);
-                    inner.task_completed.notify_waiters();
                 }
                 .instrument(span),
             ),
             TimeoutPolicy::Warn(duration) => tokio::spawn(
                 async move {
+                    let end = TaskEnd { inner, key };
                     let start = Instant::now();
                     task.await;
                     let elapsed = start.elapsed();
                     if elapsed > duration {
                         warn!(
-                            ?key,
+                            key = ?end.key,
                             elapsed_ms = elapsed.as_millis(),
                             threshold_ms = duration.as_millis(),
                             "Offload task exceeded timeout threshold"
                         );
                     }
-                    inner.tasks.remove(&key);
-                    inner.task_completed.notify_waiters();
                     #[cfg(feature = "metrics")]
                     Self::record_completion(start, &key_kind);
                 }
