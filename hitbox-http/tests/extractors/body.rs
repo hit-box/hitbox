@@ -129,7 +129,7 @@ async fn test_body_extractor_jq_mode() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let body_part = key_parts.iter().find(|p| p.key() == "body").unwrap();
-    assert_eq!(body_part.value_str(), Some("alice"));
+    assert_eq!(body_part.value_str(), Some(r#""alice""#));
 }
 
 #[tokio::test]
@@ -345,18 +345,18 @@ async fn body_value(
         .and_then(|part| part.value().map(<[u8]>::to_vec))
 }
 
-/// A JSON string that is not UTF-8 keeps its bytes: a lossy reading would give
-/// both bodies one key.
+/// A JSON string that is not UTF-8 keeps its bytes inside the quotes: a lossy
+/// reading would give both bodies one key.
 #[tokio::test]
 async fn test_jq_string_that_is_not_utf8_keeps_its_bytes() {
     let value = |body| body_value(body, BodyConfig::new().jq(".id").unwrap(), "body");
     assert_eq!(
         value(b"{\"id\":\"\xff\"}").await.as_deref(),
-        Some(&b"\xff"[..])
+        Some(&b"\"\xff\""[..])
     );
     assert_eq!(
         value(b"{\"id\":\"\xfe\"}").await.as_deref(),
-        Some(&b"\xfe"[..])
+        Some(&b"\"\xfe\""[..])
     );
 
     let field = |body| body_value(body, BodyConfig::new().jq("{q: .id}").unwrap(), "q");
@@ -506,6 +506,50 @@ async fn jq_number_that_is_not_finite_rejects_the_key() {
             jq_key(filter, "{}").await,
             Err("the jq output holds a number that is not finite".to_owned()),
             "{filter}"
+        );
+    }
+}
+
+// --- jq values of different types ---
+
+/// Values of different JSON types never share a key or a hash, because a value
+/// is keyed as its JSON text and `hash` digests that text.
+#[tokio::test]
+async fn jq_values_of_different_types_give_different_keys() {
+    for (a, b) in [
+        ("1.0", r#""1""#),
+        ("1e400", r#""1e+400""#),
+        ("1", r#""1""#),
+        ("true", r#""true""#),
+        ("null", r#""null""#),
+        ("[1]", r#""[1]""#),
+        (r#"{"a":1}"#, r#""{\"a\":1}""#),
+    ] {
+        let a = format!(r#"{{"items":{a}}}"#);
+        let b = format!(r#"{{"items":{b}}}"#);
+        for filter in [".items", ".items | hash"] {
+            assert_ne!(
+                jq_key(filter, &a).await.unwrap(),
+                jq_key(filter, &b).await.unwrap(),
+                "{filter} {a} {b}"
+            );
+        }
+    }
+}
+
+/// A string is keyed as its JSON text: quoted, with `"`, `\` and control
+/// characters escaped. A part name stays plain text.
+#[tokio::test]
+async fn jq_string_key_text_is_quoted_json() {
+    for (filter, body, name, text) in [
+        (".s", r#"{"s":"US"}"#, "body", r#""US""#),
+        (".s", r#"{"s":"a\"b\\c\nd"}"#, "body", r#""a\"b\\c\nd""#),
+        ("{country: .s}", r#"{"s":"US"}"#, "country", r#""US""#),
+    ] {
+        assert_eq!(
+            jq_key(filter, body).await.unwrap(),
+            vec![(name.to_owned(), Some(text.as_bytes().to_vec()))],
+            "{filter} {body}"
         );
     }
 }

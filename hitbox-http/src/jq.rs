@@ -27,7 +27,8 @@ type JqData = data::JustLut<Val>;
 ///
 /// Compile once and reuse for every request: cloning is cheap, since clones
 /// share the compiled filter. Besides the jq standard library, expressions can
-/// call `hash`, which replaces a value with the hex SHA-256 of its string form.
+/// call `hash`, which replaces a value with the hex SHA-256 of its JSON text: a
+/// string is digested with its quotes, so `"1"` and `1` get different hashes.
 ///
 /// # Examples
 ///
@@ -206,7 +207,7 @@ fn load_reason(errors: &LoadErrors<&str, ()>) -> String {
 /// Generic over the data type, like jaq's own function tables, so the
 /// function pointers type-check for any data whose values are [`Val`].
 fn hitbox_funs<D: for<'a> DataT<V<'a> = Val>>() -> impl Iterator<Item = Fun<D>> {
-    // hash: hex SHA-256 of the input's string form
+    // hash: hex SHA-256 of the input's JSON text, the text a key holds
     let hash: RunPtr<D> = |cv| {
         bome(
             hash_input(&cv.1)
@@ -217,22 +218,11 @@ fn hitbox_funs<D: for<'a> DataT<V<'a> = Val>>() -> impl Iterator<Item = Fun<D>> 
     std::iter::once(native::run::<D>(("hash", v(0), hash)))
 }
 
-/// The bytes `hash` digests: strings as is, numbers as the text of their
-/// exact decimal value (see [`number_text`]), and other values as compact JSON
-/// (see [`write_json`]). Strings keep their bytes, so two strings that are not
-/// UTF-8 and differ get different hashes.
+/// The bytes `hash` digests: the JSON text of every value, `null` included
+/// (see [`json_text`]). So `null` is digested as `null` and the string "null"
+/// as `"null"`, and values of different JSON types get different hashes.
 fn hash_input(val: &Val) -> Result<Vec<u8>, NoDecimalValue> {
-    match val {
-        Val::TStr(s) | Val::BStr(s) => Ok(s.to_vec()),
-        Val::Num(num) => Ok(number_text(num)?.into_bytes()),
-        Val::Bool(b) => Ok(b.to_string().into_bytes()),
-        Val::Null => Ok(b"null".to_vec()),
-        Val::Arr(_) | Val::Obj(_) => {
-            let mut out = Vec::new();
-            write_json(val, &mut out)?;
-            Ok(out)
-        }
-    }
+    json_text(val)
 }
 
 /// A jq number that has no exact decimal value: NaN or an infinity, which only
@@ -261,31 +251,31 @@ fn number_text(num: &Num) -> Result<String, NoDecimalValue> {
     decimal(num).map(|value| value.to_string())
 }
 
-/// The key value of a jq output: a string as its bytes, other values as compact
-/// JSON (see [`write_json`]); `null` has no value.
+/// The key value of a jq output: its JSON text (see [`json_text`]), so a string
+/// is quoted (`"US"`) and values of different JSON types never share a key. A
+/// top-level `null` has no value.
 pub(crate) fn key_value(val: &Val) -> Result<Option<KeyValue>, NoDecimalValue> {
     match val {
         Val::Null => Ok(None),
-        Val::TStr(s) | Val::BStr(s) => Ok(Some(KeyValue::from(&s[..]))),
-        other => {
-            let mut out = Vec::new();
-            write_json(other, &mut out)?;
-            Ok(Some(KeyValue::from(out)))
-        }
+        other => json_text(other).map(|text| Some(KeyValue::from(text))),
     }
 }
 
-/// The key part name of an object field: the key as text, or `None` for a key
-/// that is not UTF-8, because names are text.
+/// The key part name of an object field: the key as plain text, not quoted, or
+/// `None` for a key that is not UTF-8, because names are text.
 pub(crate) fn key_name(key: &Val) -> Option<String> {
     match key {
         Val::TStr(s) | Val::BStr(s) => String::from_utf8(s.to_vec()).ok(),
-        other => {
-            let mut out = Vec::new();
-            write_json(other, &mut out).ok()?;
-            String::from_utf8(out).ok()
-        }
+        other => String::from_utf8(json_text(other).ok()?).ok(),
     }
+}
+
+/// The JSON text of `val` (see [`write_json`]): the text of key values and of
+/// `hash` input.
+fn json_text(val: &Val) -> Result<Vec<u8>, NoDecimalValue> {
+    let mut out = Vec::new();
+    write_json(val, &mut out)?;
+    Ok(out)
 }
 
 /// Writes `val` as compact JSON: strings with the escapes of `serde_json`, but
@@ -334,7 +324,8 @@ fn write_json(val: &Val, out: &mut Vec<u8>) -> Result<(), NoDecimalValue> {
 }
 
 /// Writes a JSON string with the escapes `serde_json` uses: `"`, `\` and
-/// control characters. Every other byte is written as it is.
+/// control characters. Every other byte is written as it is, so a string that
+/// is not UTF-8 keeps its bytes, and two different strings never give one text.
 fn write_json_string(bytes: &[u8], out: &mut Vec<u8>) {
     out.push(b'"');
     for &byte in bytes {

@@ -76,7 +76,7 @@ Feature: Cache Key Extractor Combinations
     Then cache key exists
       ```
       X-Tenant-Id: "tenant-123"
-      body: "user-456"
+      body: '"user-456"'
       ```
 
   @extractor @combinations
@@ -109,5 +109,5 @@ Feature: Cache Key Extractor Combinations
       book_id: "victim-prime"
       includeDeleted: "false"
       X-Api-Version: "v2"
-      body: "admin"
+      body: '"admin"'
       ```

@@ -46,7 +46,7 @@ Feature: Request Body Cache Key Extractor
       ```
     Then cache key exists
       | user_id | 123   |
-      | role    | admin |
+      | role    | "admin" |
 
   @extractor @body @jq
   Scenario: Jq extract array of objects
@@ -66,9 +66,9 @@ Feature: Request Body Cache Key Extractor
       ```
     Then cache key exists
       | id   | 1 |
-      | name | a |
+      | name | "a" |
       | id   | 2 |
-      | name | b |
+      | name | "b" |
 
   @extractor @body @jq
   Scenario: Jq extract array of primitives
@@ -87,9 +87,9 @@ Feature: Request Body Cache Key Extractor
       {"tags":["rust","cache","http"]}
       ```
     Then cache key exists
-      | body | rust  |
-      | body | cache |
-      | body | http  |
+      | body | "rust"  |
+      | body | "cache" |
+      | body | "http"  |
 
   @extractor @body @jq
   Scenario: Jq extract single primitive
@@ -128,7 +128,7 @@ Feature: Request Body Cache Key Extractor
       {"role":"ADMIN"}
       ```
     Then cache key exists
-      | role | admin |
+      | role | "admin" |
 
   @extractor @body @jq @postprocess
   Scenario: Jq uppercase transformation
@@ -147,7 +147,7 @@ Feature: Request Body Cache Key Extractor
       {"status":"active"}
       ```
     Then cache key exists
-      | status | ACTIVE |
+      | status | "ACTIVE" |
 
   @extractor @body @jq @postprocess
   Scenario: Jq join array to string
@@ -166,7 +166,7 @@ Feature: Request Body Cache Key Extractor
       {"tags":["rust","cache","http"]}
       ```
     Then cache key exists
-      | tags | rust,cache,http |
+      | tags | "rust,cache,http" |
 
   @extractor @body @jq @postprocess
   Scenario: Jq number to string conversion
@@ -185,7 +185,7 @@ Feature: Request Body Cache Key Extractor
       {"version":2}
       ```
     Then cache key exists
-      | version | v2 |
+      | version | "v2" |
 
   @extractor @body @jq @postprocess
   Scenario: Jq trim prefix
@@ -204,7 +204,7 @@ Feature: Request Body Cache Key Extractor
       {"id":"user-12345"}
       ```
     Then cache key exists
-      | id | 12345 |
+      | id | "12345" |
 
   @extractor @body @jq @postprocess
   Scenario: Jq trim suffix
@@ -223,7 +223,7 @@ Feature: Request Body Cache Key Extractor
       {"filename":"config.json"}
       ```
     Then cache key exists
-      | file | config |
+      | file | "config" |
 
   @extractor @body @jq @postprocess
   Scenario: Jq sort and unique array values
@@ -242,9 +242,9 @@ Feature: Request Body Cache Key Extractor
       {"roles":["user","admin","user","guest"]}
       ```
     Then cache key exists
-      | body | admin |
-      | body | guest |
-      | body | user  |
+      | body | "admin" |
+      | body | "guest" |
+      | body | "user"  |
 
   @extractor @body @jq @postprocess
   Scenario: Jq string split and select
@@ -263,7 +263,7 @@ Feature: Request Body Cache Key Extractor
       {"email":"user@example.com"}
       ```
     Then cache key exists
-      | domain | example.com |
+      | domain | "example.com" |
 
   @extractor @body @jq @postprocess
   Scenario: Jq conditional value transformation
@@ -282,7 +282,7 @@ Feature: Request Body Cache Key Extractor
       {"premium":true,"name":"John"}
       ```
     Then cache key exists
-      | tier | premium |
+      | tier | "premium" |
 
   # Jq hash function (custom hitbox extension)
   @extractor @body @jq @hash
@@ -322,8 +322,8 @@ Feature: Request Body Cache Key Extractor
       {"user_id":"user-123","token":"secret-token"}
       ```
     Then cache key exists
-      | user_id | user-123         |
-      | token   | 930bbdc51b6aed5c2a5678fd6e28dee7a05e8a4b643cfc0b4427c3efb86c0d94 |
+      | user_id | "user-123"       |
+      | token   | "9af9b90d3b42906f05fdc1cb7c0301b9e85ab22fd58827946bd9c08fa357ada4" |
 
   @extractor @body @jq @hash
   Scenario: Jq hash with preprocessing (lowercase then hash)
@@ -342,7 +342,7 @@ Feature: Request Body Cache Key Extractor
       {"email":"User@Example.COM"}
       ```
     Then cache key exists
-      | email_hash | b4c9a289323b21a01c3e940f150eb9b8c542587f1abfd8f0e1cc1ffc5e475514 |
+      | email_hash | "9907cf595181af63b69142a04d288800a411c238531e0985a7b9738820d1b4df" |
 
   @extractor @body @jq @hash
   Scenario: Jq hash number value
@@ -361,7 +361,7 @@ Feature: Request Body Cache Key Extractor
       {"id":12345}
       ```
     Then cache key exists
-      | id_hash | 5994471abb01112afcc18159f6cc74b4f511b99806da59b3caf5a9c173cacfc5 |
+      | id_hash | "5994471abb01112afcc18159f6cc74b4f511b99806da59b3caf5a9c173cacfc5" |
 
   @extractor @body @jq @hash
   Scenario: Jq hash object value

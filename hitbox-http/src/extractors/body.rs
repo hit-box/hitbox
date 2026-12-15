@@ -6,7 +6,10 @@
 //! # Extraction Modes
 //!
 //! - **Hash**: Full SHA256 hash of the entire body (64 hex characters)
-//! - **Jq**: Extract values from JSON bodies using jq expressions
+//! - **Jq**: Extract values from JSON bodies using jq expressions. A value is
+//!   keyed as its JSON text, so a string is quoted (`"US"`) and values of
+//!   different JSON types never share a key; a `null` gives a part without a
+//!   value
 //! - **Regex**: Extract values using regular expression capture groups
 //!
 //! # Performance
@@ -472,8 +475,8 @@ fn extract_jq_parts(values: Vec<Val>) -> Result<Vec<KeyPart>, ExtractorRejection
     Ok(parts)
 }
 
-/// One key part per object field: a string value keeps its bytes, a `null`
-/// value gives a part without a value.
+/// One key part per object field: the field name as plain text, the value as
+/// its JSON text, and a `null` value gives a part without a value.
 fn push_jq_fields<'a>(
     parts: &mut Vec<KeyPart>,
     fields: impl Iterator<Item = (&'a Val, &'a Val)>,
