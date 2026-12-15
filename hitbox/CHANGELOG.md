@@ -19,7 +19,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop the unused `hitbox-moka` dev-dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
 
 ### Fixed
-- `OffloadManager::wait_all` returns once its last task ends: it no longer hangs when that task ends during its check on a multi-thread runtime, panics, or is cancelled ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `OffloadManager::wait_all` returns once its last task ends: it no longer hangs when that task ends during its check on a multi-thread runtime, panics, or is cancelled ([#355](https://github.com/hit-box/hitbox/pull/355))
 - A cache write that fails, because the backend can't encode or store the value, is logged at warn level instead of being dropped silently ([#310](https://github.com/hit-box/hitbox/pull/310))
 
 ### Added
