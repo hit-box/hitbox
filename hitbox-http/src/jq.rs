@@ -11,12 +11,13 @@ use std::sync::Arc;
 use http::Extensions;
 use jaq_core::load::{Arena, Error as LoadError, Errors as LoadErrors, File, Loader};
 use jaq_core::native::{self, Fun, bome, v};
-use jaq_core::{Compiler, Ctx, DataT, RunPtr, ValXs, Vars, data};
+use jaq_core::{Compiler, Ctx, DataT, Error, RunPtr, ValXs, Vars, data};
 use jaq_json::{Num, Rc, Val, read};
 use serde_json::{Number, Value};
 
 use hitbox::KeyValue;
 
+use crate::decimal::Decimal;
 use crate::extractors::transform::hash_bytes;
 
 /// Data the filters run on: plain values, no extra context.
@@ -206,41 +207,70 @@ fn load_reason(errors: &LoadErrors<&str, ()>) -> String {
 /// function pointers type-check for any data whose values are [`Val`].
 fn hitbox_funs<D: for<'a> DataT<V<'a> = Val>>() -> impl Iterator<Item = Fun<D>> {
     // hash: hex SHA-256 of the input's string form
-    let hash: RunPtr<D> = |cv| bome(Ok(Val::utf8_str(hash_bytes(&hash_input(&cv.1)))));
+    let hash: RunPtr<D> = |cv| {
+        bome(
+            hash_input(&cv.1)
+                .map(|input| Val::utf8_str(hash_bytes(&input)))
+                .map_err(|NoDecimalValue| Error::str("cannot hash a number that is not finite")),
+        )
+    };
     std::iter::once(native::run::<D>(("hash", v(0), hash)))
 }
 
-/// The bytes `hash` digests.
-///
-/// Matches jaq-json 1, which hitbox used before: strings as is, numbers read
-/// from JSON in `serde_json`'s rendering, computed floats via `Display`, and
-/// arrays and objects as compact JSON. Strings keep their bytes, so two strings
-/// that are not UTF-8 and differ get different hashes.
-fn hash_input(val: &Val) -> Vec<u8> {
+/// The bytes `hash` digests: strings as is, numbers as the text of their
+/// exact decimal value (see [`number_text`]), and other values as compact JSON
+/// (see [`write_json`]). Strings keep their bytes, so two strings that are not
+/// UTF-8 and differ get different hashes.
+fn hash_input(val: &Val) -> Result<Vec<u8>, NoDecimalValue> {
     match val {
-        Val::TStr(s) | Val::BStr(s) => s.to_vec(),
-        Val::Num(Num::Int(n)) => n.to_string().into_bytes(),
-        Val::Num(Num::Float(f)) => f.to_string().into_bytes(),
-        Val::Bool(b) => b.to_string().into_bytes(),
-        Val::Null => b"null".to_vec(),
-        Val::Num(Num::Dec(_) | Num::BigInt(_)) | Val::Arr(_) | Val::Obj(_) => {
+        Val::TStr(s) | Val::BStr(s) => Ok(s.to_vec()),
+        Val::Num(num) => Ok(number_text(num)?.into_bytes()),
+        Val::Bool(b) => Ok(b.to_string().into_bytes()),
+        Val::Null => Ok(b"null".to_vec()),
+        Val::Arr(_) | Val::Obj(_) => {
             let mut out = Vec::new();
-            write_json(val, &mut out);
-            out
+            write_json(val, &mut out)?;
+            Ok(out)
         }
     }
 }
 
+/// A jq number that has no exact decimal value: NaN or an infinity, which only
+/// a computation in the filter can give.
+#[derive(Debug)]
+pub(crate) struct NoDecimalValue;
+
+/// The exact decimal value of a jq number.
+///
+/// jaq keeps every number it reads from JSON exactly (an integer, a big
+/// integer, or the decimal text), so the value does not depend on how
+/// `serde_json` is built: one value gives one key in every build.
+pub(crate) fn decimal(num: &Num) -> Result<Decimal, NoDecimalValue> {
+    match num {
+        Num::Int(i) => Decimal::parse(&i.to_string()),
+        Num::BigInt(i) => Decimal::parse(&i.to_string()),
+        Num::Dec(text) => Decimal::parse(text),
+        Num::Float(f) => Decimal::from_f64(*f),
+    }
+    .ok_or(NoDecimalValue)
+}
+
+/// The key text of a number: one text per exact decimal value, so `1`, `1.0`
+/// and `1e0` give one key and `1e-400` and `0` give two.
+fn number_text(num: &Num) -> Result<String, NoDecimalValue> {
+    decimal(num).map(|value| value.to_string())
+}
+
 /// The key value of a jq output: a string as its bytes, other values as compact
 /// JSON (see [`write_json`]); `null` has no value.
-pub(crate) fn key_value(val: &Val) -> Option<KeyValue> {
+pub(crate) fn key_value(val: &Val) -> Result<Option<KeyValue>, NoDecimalValue> {
     match val {
-        Val::Null => None,
-        Val::TStr(s) | Val::BStr(s) => Some(KeyValue::from(&s[..])),
+        Val::Null => Ok(None),
+        Val::TStr(s) | Val::BStr(s) => Ok(Some(KeyValue::from(&s[..]))),
         other => {
             let mut out = Vec::new();
-            write_json(other, &mut out);
-            Some(KeyValue::from(out))
+            write_json(other, &mut out)?;
+            Ok(Some(KeyValue::from(out)))
         }
     }
 }
@@ -252,21 +282,22 @@ pub(crate) fn key_name(key: &Val) -> Option<String> {
         Val::TStr(s) | Val::BStr(s) => String::from_utf8(s.to_vec()).ok(),
         other => {
             let mut out = Vec::new();
-            write_json(other, &mut out);
+            write_json(other, &mut out).ok()?;
             String::from_utf8(out).ok()
         }
     }
 }
 
-/// Writes `val` as compact JSON, byte for byte as `serde_json` renders
-/// [`val_to_json`] for valid UTF-8, but keeps the bytes of strings that are not
-/// UTF-8 instead of replacing them, so different values give different keys.
-fn write_json(val: &Val, out: &mut Vec<u8>) {
+/// Writes `val` as compact JSON: strings with the escapes of `serde_json`, but
+/// with the bytes of strings that are not UTF-8 kept instead of replaced, and
+/// numbers as the text of their exact decimal value (see [`number_text`]), so
+/// different values give different keys and equal values one key.
+fn write_json(val: &Val, out: &mut Vec<u8>) -> Result<(), NoDecimalValue> {
     match val {
         Val::Null => out.extend_from_slice(b"null"),
         Val::Bool(true) => out.extend_from_slice(b"true"),
         Val::Bool(false) => out.extend_from_slice(b"false"),
-        Val::Num(num) => out.extend_from_slice(num_to_json(num).to_string().as_bytes()),
+        Val::Num(num) => out.extend_from_slice(number_text(num)?.as_bytes()),
         Val::TStr(s) | Val::BStr(s) => write_json_string(s, out),
         Val::Arr(items) => {
             out.push(b'[');
@@ -274,7 +305,7 @@ fn write_json(val: &Val, out: &mut Vec<u8>) {
                 if i > 0 {
                     out.push(b',');
                 }
-                write_json(item, out);
+                write_json(item, out)?;
             }
             out.push(b']');
         }
@@ -286,20 +317,20 @@ fn write_json(val: &Val, out: &mut Vec<u8>) {
                 }
                 match key {
                     Val::TStr(s) | Val::BStr(s) => write_json_string(s, out),
-                    // A key that is not a string becomes the text of its JSON, as
-                    // `val_to_json` makes it
+                    // A key that is not a string becomes the text of its JSON
                     other => {
                         let mut text = Vec::new();
-                        write_json(other, &mut text);
+                        write_json(other, &mut text)?;
                         write_json_string(&text, out);
                     }
                 }
                 out.push(b':');
-                write_json(value, out);
+                write_json(value, out)?;
             }
             out.push(b'}');
         }
     }
+    Ok(())
 }
 
 /// Writes a JSON string with the escapes `serde_json` uses: `"`, `\` and
@@ -355,12 +386,10 @@ impl ParsedBody {
     }
 }
 
-/// Converts a jq value to JSON the way jaq-json 1 did, so cache keys built from
-/// jq output keep their format.
-///
-/// jaq-json 1 stored numbers that do not fit an `isize` as `serde_json`'s
-/// rendering and parsed that back on output; parsing a decimal or big-integer
-/// literal with `serde_json` gives the same number.
+/// Converts a jq value to JSON for [`JqExpression::apply`], the way jaq-json 1
+/// did: numbers that do not fit an `isize` go through `serde_json`, so their
+/// form depends on how `serde_json` is built. Keys do not use this; they read
+/// numbers as exact decimal values (see [`write_json`]).
 fn val_to_json(val: &Val) -> Value {
     match val {
         Val::Null => Value::Null,
@@ -537,10 +566,9 @@ mod tests {
         assert!(response.extensions().get::<ParsedBody>().is_none());
     }
 
-    /// Keys built from jq output keep jaq-json 1's rendering, which went
-    /// through `serde_json`: numbers render as `serde_json` parses them.
+    /// The public `apply` returns numbers as `serde_json` parses them.
     #[test]
-    fn numbers_render_like_serde_json() {
+    fn apply_renders_numbers_like_serde_json() {
         let literals = [
             "0",
             "-1",
@@ -561,13 +589,51 @@ mod tests {
         ];
         for literal in literals {
             let expected: Value = serde_json::from_str(literal).unwrap();
+            assert_eq!(val_to_json(&parse(literal)), expected, "{literal}");
+        }
+    }
+
+    /// Keys and `hash` read a number as its exact decimal value, the same in
+    /// every build: one text per value.
+    #[test]
+    fn numbers_render_as_their_exact_decimal_value() {
+        for (literal, text) in [
+            ("0", "0"),
+            ("-0.0", "0"),
+            ("-1", "-1"),
+            ("42", "42"),
+            ("1.0", "1"),
+            ("1.5", "1.5"),
+            ("1.50", "1.5"),
+            ("1e2", "100"),
+            ("1E-3", "0.001"),
+            ("0.1", "0.1"),
+            ("9223372036854775808", "9223372036854775808"),
+            ("18446744073709551617", "18446744073709551617"),
+            ("1e21", "1e+21"),
+            ("1e400", "1e+400"),
+            ("1e-400", "1e-400"),
+            ("1.00000000000000001", "1.00000000000000001"),
+        ] {
             let val = parse(literal);
-            assert_eq!(val_to_json(&val), expected, "{literal}");
+            assert_eq!(hash_input(&val).unwrap(), text.as_bytes(), "{literal}");
             assert_eq!(
-                hash_input(&val),
-                expected.to_string().into_bytes(),
+                key_value(&val).unwrap(),
+                Some(KeyValue::from(text.as_bytes())),
                 "{literal}"
             );
+        }
+    }
+
+    /// NaN and the infinities have no decimal value: no key text and no hash.
+    #[test]
+    fn numbers_that_are_not_finite_have_no_key_text() {
+        for value in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+            let val = Val::Num(Num::Float(value));
+            assert!(key_value(&val).is_err(), "{value}");
+            assert!(hash_input(&val).is_err(), "{value}");
+            let array = Val::Arr(Rc::new(vec![Val::from(1isize), val]));
+            assert!(key_value(&array).is_err(), "{value}");
         }
     }
 }

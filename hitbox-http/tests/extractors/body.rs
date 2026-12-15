@@ -399,3 +399,113 @@ async fn test_body_regex_capture_keeps_its_bytes() {
         Some(&b"\xfe\x01"[..])
     );
 }
+
+// --- jq numbers in keys ---
+
+/// The body key parts of `body` under the jq filter `filter`, or the message of
+/// the rejection.
+async fn jq_key(filter: &str, body: &str) -> Result<Vec<(String, Option<Vec<u8>>)>, String> {
+    let request = Request::builder()
+        .body(BufferedBody::Passthrough(Full::new(Bytes::from(
+            body.to_owned(),
+        ))))
+        .unwrap();
+    let request = CacheableHttpRequest::from_request(request);
+    let extractor = NeutralExtractor::new().body(BodyConfig::new().jq(filter).unwrap());
+    match extractor.get(request).await {
+        Ok(parts) => {
+            let (_subject, cache_key) = parts.into_cache_key();
+            Ok(cache_key
+                .parts()
+                .map(|part| (part.key().to_owned(), part.value().map(<[u8]>::to_vec)))
+                .collect())
+        }
+        Err(rejected) => Err(rejected.into_parts().1.message().to_owned()),
+    }
+}
+
+/// Numbers with one decimal value give one key, however the body writes them,
+/// in every build of `serde_json`.
+#[tokio::test]
+async fn jq_numbers_with_one_value_give_one_key() {
+    for group in [
+        &[
+            r#"{"n":1}"#,
+            r#"{"n":1.0}"#,
+            r#"{"n":1e0}"#,
+            r#"{"n":10e-1}"#,
+        ][..],
+        &[r#"{"n":1.5}"#, r#"{"n":1.50}"#, r#"{"n":15e-1}"#],
+        &[r#"{"n":100}"#, r#"{"n":1e2}"#],
+        &[r#"{"n":[1,{"m":2.0}]}"#, r#"{"n":[1.0,{"m":2}]}"#],
+    ] {
+        for filter in [".n", ".n | hash"] {
+            let first = jq_key(filter, group[0]).await.unwrap();
+            for body in group {
+                assert_eq!(
+                    jq_key(filter, body).await.unwrap(),
+                    first,
+                    "{filter} {body}"
+                );
+            }
+        }
+    }
+}
+
+/// Numbers with different decimal values give different keys, also where
+/// `serde_json` without `arbitrary_precision` would round them to one value.
+#[tokio::test]
+async fn jq_numbers_with_different_values_give_different_keys() {
+    for (a, b) in [
+        (r#"{"n":1e400}"#, r#"{"n":"null"}"#),
+        (r#"{"n":1e400}"#, r#"{"n":null}"#),
+        (
+            r#"{"n":18446744073709551616}"#,
+            r#"{"n":18446744073709551617}"#,
+        ),
+        (r#"{"n":1e-400}"#, r#"{"n":0}"#),
+        (r#"{"n":1.00000000000000001}"#, r#"{"n":1}"#),
+        (r#"{"n":[1e-400]}"#, r#"{"n":[0]}"#),
+    ] {
+        for filter in [".n", ".n | hash"] {
+            assert_ne!(
+                jq_key(filter, a).await.unwrap(),
+                jq_key(filter, b).await.unwrap(),
+                "{filter} {a} {b}"
+            );
+        }
+    }
+}
+
+/// A key part holds the exact decimal value of a number, one text per value.
+#[tokio::test]
+async fn jq_number_key_text_is_its_exact_decimal_value() {
+    for (body, text) in [
+        (r#"{"n":30}"#, "30"),
+        (r#"{"n":1.50}"#, "1.5"),
+        (r#"{"n":1e400}"#, "1e+400"),
+        (r#"{"n":18446744073709551617}"#, "18446744073709551617"),
+        // An array inside the selected array is one part, as compact JSON
+        (r#"{"n":[[1.0,2e0]]}"#, "[1,2]"),
+    ] {
+        let key = jq_key(".n", body).await.unwrap();
+        assert_eq!(
+            key,
+            vec![("body".to_owned(), Some(text.as_bytes().to_vec()))],
+            "{body}"
+        );
+    }
+}
+
+/// A computed number that is not finite has no decimal value, so the extractor
+/// rejects the key.
+#[tokio::test]
+async fn jq_number_that_is_not_finite_rejects_the_key() {
+    for filter in ["nan", "infinite", "-infinite", "[1, nan]", "{n: infinite}"] {
+        assert_eq!(
+            jq_key(filter, "{}").await,
+            Err("the jq output holds a number that is not finite".to_owned()),
+            "{filter}"
+        );
+    }
+}

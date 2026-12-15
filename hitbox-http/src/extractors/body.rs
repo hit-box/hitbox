@@ -461,11 +461,11 @@ fn extract_jq_parts(values: Vec<Val>) -> Result<Vec<KeyPart>, ExtractorRejection
                 for item in items.iter() {
                     match item {
                         Val::Obj(map) => push_jq_fields(&mut parts, map.iter())?,
-                        other => parts.push(KeyPart::new("body", jq::key_value(other))),
+                        other => parts.push(KeyPart::new("body", jq_key_value(other)?)),
                     }
                 }
             }
-            other => parts.push(KeyPart::new("body", jq::key_value(other))),
+            other => parts.push(KeyPart::new("body", jq_key_value(other)?)),
         }
     }
 
@@ -483,9 +483,17 @@ fn push_jq_fields<'a>(
         let name = jq::key_name(key).ok_or_else(|| {
             ExtractorRejection::new("body", "a key of the jq output is not UTF-8")
         })?;
-        parts.push(KeyPart::new(name, jq::key_value(value)));
+        parts.push(KeyPart::new(name, jq_key_value(value)?));
     }
     Ok(())
+}
+
+/// The key value of a jq output, or a rejection for a number that has no exact
+/// decimal value (NaN or an infinity from a computation in the filter).
+fn jq_key_value(value: &Val) -> Result<Option<KeyValue>, ExtractorRejection> {
+    jq::key_value(value).map_err(|jq::NoDecimalValue| {
+        ExtractorRejection::new("body", "the jq output holds a number that is not finite")
+    })
 }
 
 /// Extract key parts from regex matches.
