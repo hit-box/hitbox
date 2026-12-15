@@ -1,9 +1,12 @@
 //! Integration tests for #[cached] macro with skip(...) attribute and lifetime support.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use hitbox::CacheStatus;
-use hitbox::policy::PolicyConfig;
+use hitbox::offload::OffloadManager;
+use hitbox::policy::{PolicyConfig, StalePolicy};
 use hitbox_derive::{CacheableResponse, cached};
 use hitbox_fn::Cache;
 use hitbox_moka::MokaBackend;
@@ -931,4 +934,169 @@ async fn test_value_skipped_response_field() {
 
     // The skipped field (access_token) is excluded from serialization entirely
     assert!(!ron.contains("access_token"));
+}
+
+// =============================================================================
+// Upstream errors (an `Err` is served and not stored)
+// =============================================================================
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct LookupError;
+
+/// Returns `Err` when `fail` is set, and counts its runs in `calls`. Both are
+/// skipped, so the key depends on `id` only.
+#[cached(prefix = "lookup", skip(calls, fail))]
+pub async fn lookup(calls: Arc<AtomicUsize>, fail: bool, id: i64) -> Result<i64, LookupError> {
+    calls.fetch_add(1, Ordering::SeqCst);
+    if fail { Err(LookupError) } else { Ok(id * 10) }
+}
+
+/// A policy whose entries are stale at once and expire after a minute.
+fn stale_policy(stale: StalePolicy) -> PolicyConfig {
+    PolicyConfig::builder()
+        .ttl(Duration::from_secs(60))
+        .stale(Duration::ZERO)
+        .stale_policy(stale)
+        .build()
+}
+
+#[tokio::test]
+async fn test_err_result_is_not_written() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let cache = Cache::builder()
+        .backend(SpyBackend::new())
+        .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
+        .build();
+
+    // An Ok of the same function is written: the spy sees its writes
+    let ok = lookup(Arc::clone(&calls), false, 1).cache(&cache).await;
+    assert_eq!(ok, Ok(10));
+    assert_eq!(cache.backend().keys(), vec!["fn=lookup|id=1"]);
+
+    let (err, ctx) = lookup(Arc::clone(&calls), true, 2)
+        .cache(&cache)
+        .with_context()
+        .await;
+
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(err, Err(LookupError));
+    assert_eq!(ctx.status, CacheStatus::Miss);
+    // The Err is served and not written
+    assert_eq!(cache.backend().keys(), vec!["fn=lookup|id=1"]);
+}
+
+#[tokio::test]
+async fn test_err_result_runs_function_again() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let cache = create_cache();
+
+    let (first, c1) = lookup(Arc::clone(&calls), true, 3)
+        .cache(&cache)
+        .with_context()
+        .await;
+    assert_eq!(first, Err(LookupError));
+    assert_eq!(c1.status, CacheStatus::Miss);
+
+    // Nothing was stored for the key, so the next call runs the function
+    let (second, c2) = lookup(Arc::clone(&calls), false, 3)
+        .cache(&cache)
+        .with_context()
+        .await;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the function must run again"
+    );
+    assert_eq!(second, Ok(30));
+    assert_eq!(c2.status, CacheStatus::Miss);
+
+    // The Ok is stored: a third call does not run the function
+    let (third, c3) = lookup(Arc::clone(&calls), false, 3)
+        .cache(&cache)
+        .with_context()
+        .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(third, Ok(30));
+    assert_eq!(c3.status, CacheStatus::Hit);
+}
+
+#[tokio::test]
+async fn test_err_refresh_keeps_stale_entry() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    // Two caches on one store: one refreshes a stale entry before it answers,
+    // the other returns the stale entry as it is
+    let backend = MokaBackend::builder().max_entries(100).build();
+    let refreshing = Cache::builder()
+        .backend(backend.clone())
+        .policy(stale_policy(StalePolicy::Revalidate))
+        .build();
+    let reading = Cache::builder()
+        .backend(backend)
+        .policy(stale_policy(StalePolicy::Return))
+        .build();
+
+    let first = lookup(Arc::clone(&calls), false, 4)
+        .cache(&refreshing)
+        .await;
+    assert_eq!(first, Ok(40));
+
+    // The entry is stale: the refresh runs the function, which fails, and its
+    // Err is served
+    let (refreshed, ctx) = lookup(Arc::clone(&calls), true, 4)
+        .cache(&refreshing)
+        .with_context()
+        .await;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the refresh must run the function"
+    );
+    assert_eq!(refreshed, Err(LookupError));
+    assert_eq!(ctx.status, CacheStatus::Miss);
+
+    // The failed refresh left the stale entry in place
+    let (stale, ctx) = lookup(Arc::clone(&calls), true, 4)
+        .cache(&reading)
+        .with_context()
+        .await;
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    assert_eq!(stale, Ok(40));
+    assert_eq!(ctx.status, CacheStatus::Stale);
+}
+
+#[tokio::test]
+async fn test_err_background_refresh_keeps_stale_entry() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let offload = OffloadManager::with_defaults();
+    let cache = Cache::builder()
+        .backend(MokaBackend::builder().max_entries(100).build())
+        .policy(stale_policy(StalePolicy::OffloadRevalidate))
+        .offload(offload.clone())
+        .build();
+
+    let first = lookup(Arc::clone(&calls), false, 5).cache(&cache).await;
+    assert_eq!(first, Ok(50));
+
+    // The entry is stale: it is served, and the refresh runs in the background
+    let (served, ctx) = lookup(Arc::clone(&calls), true, 5)
+        .cache(&cache)
+        .with_context()
+        .await;
+    assert_eq!(served, Ok(50));
+    assert_eq!(ctx.status, CacheStatus::Stale);
+    offload.wait_all().await;
+    assert_eq!(
+        calls.load(Ordering::SeqCst),
+        2,
+        "the refresh must run the function"
+    );
+
+    // The failed refresh left the stale entry in place
+    let (served, ctx) = lookup(Arc::clone(&calls), true, 5)
+        .cache(&cache)
+        .with_context()
+        .await;
+    assert_eq!(served, Ok(50));
+    assert_eq!(ctx.status, CacheStatus::Stale);
+    offload.wait_all().await;
 }
