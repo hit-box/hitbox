@@ -1,0 +1,170 @@
+//! Tests that `OffloadManager` tracks each registered task on its own, from
+//! `register` until the task's future is dropped.
+
+use std::future::pending;
+use std::time::Duration;
+
+use hitbox::offload::{OffloadConfig, OffloadManager};
+use hitbox_core::{CacheKey, OffloadKey};
+use tokio::runtime::Builder;
+use tokio::sync::oneshot;
+use tokio::time::timeout;
+
+/// Long enough for a task that has ended to wake `wait_all`, short enough
+/// for a test that fails.
+const WAIT: Duration = Duration::from_secs(2);
+
+/// How long a test waits to show that `wait_all` keeps waiting.
+const SHORT: Duration = Duration::from_millis(100);
+
+/// The key that the tests register their tasks under.
+fn key() -> OffloadKey {
+    OffloadKey::keyed(CacheKey::from_str("tracking", "key"), "revalidate")
+}
+
+fn without_deduplication() -> OffloadManager {
+    OffloadManager::new(OffloadConfig::builder().deduplicate(false).build())
+}
+
+/// A task started by [`start`].
+struct Started {
+    /// Ends the task.
+    end: oneshot::Sender<()>,
+    /// Resolves, with an error, when the task's future is dropped.
+    dropped: oneshot::Receiver<()>,
+}
+
+/// Registers a task under `key` that runs until it is cancelled or
+/// [`Started::end`] is sent, and returns once the task runs.
+async fn start(manager: &OffloadManager, key: OffloadKey) -> Started {
+    let (runs, has_started) = oneshot::channel();
+    let (end, ends) = oneshot::channel::<()>();
+    let (alive, dropped) = oneshot::channel::<()>();
+    let registered = manager.register(key, async move {
+        let _alive = alive;
+        runs.send(()).unwrap();
+        ends.await.ok();
+    });
+    assert!(registered, "the task was not registered");
+    has_started.await.unwrap();
+    Started { end, dropped }
+}
+
+/// Whether a task's future is dropped within [`WAIT`].
+async fn ended(dropped: oneshot::Receiver<()>) -> bool {
+    timeout(WAIT, dropped).await.is_ok()
+}
+
+/// A task that replaces a cancelled task under the same key stays tracked
+/// after the cancelled task ends.
+#[tokio::test]
+async fn a_task_that_replaces_a_cancelled_task_stays_tracked() {
+    let manager = without_deduplication();
+    let first = start(&manager, key()).await;
+    assert!(manager.cancel(&key()));
+    // Registered before this test yields, so before the cancelled task ends.
+    let second = start(&manager, key()).await;
+    assert!(ended(first.dropped).await, "the cancelled task did not end");
+
+    assert!(
+        !manager.wait_all_timeout(SHORT).await,
+        "wait_all returned while the replacement runs"
+    );
+    assert!(
+        manager.is_in_flight(&key()),
+        "the replacement is not in flight"
+    );
+    assert!(
+        manager.cancel(&key()),
+        "cancel did not find the replacement"
+    );
+    assert!(
+        manager.wait_all_timeout(WAIT).await,
+        "wait_all missed the cancelled replacement"
+    );
+    assert!(ended(second.dropped).await);
+}
+
+/// Without deduplication, `wait_all` waits for every task under a key, not
+/// only for the one registered last.
+#[tokio::test]
+async fn wait_all_waits_for_every_task_under_one_key_without_deduplication() {
+    let manager = without_deduplication();
+    let first = start(&manager, key()).await;
+    let second = start(&manager, key()).await;
+
+    first.end.send(()).unwrap();
+    assert!(ended(first.dropped).await, "the first task did not end");
+
+    assert!(
+        !manager.wait_all_timeout(SHORT).await,
+        "wait_all returned while the second task runs"
+    );
+    assert!(
+        manager.is_in_flight(&key()),
+        "the second task is not in flight"
+    );
+    assert_eq!(manager.active_task_count(), 1);
+    assert_eq!(manager.total_task_count(), 1);
+
+    second.end.send(()).unwrap();
+    assert!(
+        manager.wait_all_timeout(WAIT).await,
+        "wait_all missed the end of the second task"
+    );
+}
+
+/// Without deduplication, `cancel` cancels every task under the key.
+#[tokio::test]
+async fn cancel_cancels_every_task_under_one_key_without_deduplication() {
+    let manager = without_deduplication();
+    let first = start(&manager, key()).await;
+    let second = start(&manager, key()).await;
+    assert_eq!(manager.active_task_count(), 2);
+    assert_eq!(manager.total_task_count(), 2);
+
+    assert!(manager.cancel(&key()));
+
+    assert!(
+        ended(first.dropped).await,
+        "the first task was not cancelled"
+    );
+    assert!(
+        ended(second.dropped).await,
+        "the second task was not cancelled"
+    );
+    assert!(manager.wait_all_timeout(WAIT).await);
+    assert!(!manager.is_in_flight(&key()));
+}
+
+/// Registers a task when it is dropped.
+struct RegisterOnDrop(OffloadManager);
+
+impl Drop for RegisterOnDrop {
+    fn drop(&mut self) {
+        self.0
+            .register(OffloadKey::auto("registered at shutdown"), pending::<()>());
+    }
+}
+
+/// A runtime that shuts down drops a task that was never polled, and drops
+/// a task registered during the shutdown inside `tokio::spawn`; the manager
+/// tracks neither afterwards.
+#[test]
+fn runtime_shutdown_leaves_no_task_tracked() {
+    let manager = OffloadManager::with_defaults();
+    let runtime = Builder::new_current_thread().build().unwrap();
+    let register_on_drop = RegisterOnDrop(manager.clone());
+
+    // `block_on` returns before the runtime polls the task.
+    let registered = runtime.block_on(async {
+        manager.register(OffloadKey::auto("never polled"), async move {
+            let _register_on_drop = register_on_drop;
+            pending::<()>().await;
+        })
+    });
+    assert!(registered);
+    drop(runtime);
+
+    assert_eq!(manager.total_task_count(), 0);
+}

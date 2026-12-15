@@ -43,6 +43,8 @@ tokio = { workspace = true, features = [
 ] }
 futures = { workspace = true }
 metrics-util = "0.20"
+# `std` for `tracing::subscriber::with_default` in `tests/offload_cancel_before_spawn.rs`.
+tracing = { workspace = true, features = ["std"] }
 
 [package.metadata.docs.rs]
 all-features = true

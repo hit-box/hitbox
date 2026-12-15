@@ -11,7 +11,7 @@ use dashmap::mapref::entry::Entry;
 use hitbox_core::OffloadKey as CoreOffloadKey;
 use smol_str::SmolStr;
 use tokio::sync::Notify;
-use tokio::task::JoinHandle;
+use tokio::task::{AbortHandle, JoinHandle};
 use tracing::{Instrument, debug, info_span, warn};
 
 use crate::CacheKey;
@@ -86,28 +86,92 @@ impl OffloadHandle {
 }
 
 /// Internal state shared across clones.
+///
+/// Each call to [`OffloadManager::register`] that accepts a task creates one
+/// registration with its own id. The registration lives in `tasks` from
+/// before the task is spawned until the task's future is dropped:
+///
+/// 1. `register` takes the key in `dedup_index` (deduplicated keys only) and
+///    reserves the registration in `tasks`, without a handle.
+/// 2. It creates the task's [`TaskEnd`] and moves it into the task's future.
+/// 3. It spawns the task with no map lock held, because tokio can drop the
+///    future, and `TaskEnd` with it, inside `spawn`.
+/// 4. It attaches the handle, unless the registration is already gone; a
+///    cancel that came before the handle makes it abort the task instead.
+/// 5. When the future is dropped, `TaskEnd` removes the registration and the
+///    key, and wakes `wait_all`.
+///
+/// No method holds a lock of one map while it takes a lock of the other.
 #[derive(Debug)]
 struct OffloadManagerInner {
     config: OffloadConfig,
-    tasks: DashMap<CoreOffloadKey, OffloadHandle>,
+    /// Every registered task whose future has not been dropped yet.
+    tasks: DashMap<u64, Registration>,
+    /// The registration id that holds each deduplicated key: a `Keyed` key
+    /// when deduplication is on.
+    dedup_index: DashMap<CoreOffloadKey, u64>,
     key_counter: AtomicU64,
+    registration_counter: AtomicU64,
     task_completed: Notify,
 }
 
-/// Removes an offloaded task from the manager and wakes `wait_all` when the
-/// task ends: when it completes, panics or is cancelled.
+/// One registered task.
+#[derive(Debug)]
+struct Registration {
+    key: CoreOffloadKey,
+    /// The task's handle, attached once `register` has spawned the task.
+    handle: Option<OffloadHandle>,
+    /// Set by a cancel; when it comes before the handle, `register` aborts
+    /// the task as soon as it has the handle.
+    cancelled: bool,
+}
+
+impl Registration {
+    /// Whether the task has not finished. A task without a handle is not
+    /// spawned yet, so it has not finished either.
+    fn is_running(&self) -> bool {
+        self.handle
+            .as_ref()
+            .is_none_or(|handle| !handle.is_finished())
+    }
+
+    /// Marks the task cancelled and returns the handle to abort it with.
+    ///
+    /// The caller aborts after it releases its map lock, so that no lock is
+    /// held if the task's future is dropped during the abort.
+    fn cancel(&mut self) -> Option<AbortHandle> {
+        self.cancelled = true;
+        self.handle
+            .as_ref()
+            .map(|handle| handle.handle.abort_handle())
+    }
+}
+
+/// Ends one registration when the task's future is dropped: when the task
+/// completes, panics or is cancelled, and also when tokio drops the future
+/// without a poll (an abort before the first poll, a runtime shutdown, a
+/// spawn on a runtime that is shutting down).
 ///
-/// Create it inside the spawned future, on its first poll. `register` spawns
-/// while it holds the task's map entry, and a future that tokio drops inside
-/// `spawn` must not remove that entry from the same thread.
+/// `register` creates it before it spawns the task and moves it into the
+/// task's future, so it is dropped together with the future.
 struct TaskEnd {
     inner: Arc<OffloadManagerInner>,
+    id: u64,
     key: CoreOffloadKey,
+    /// Whether the registration holds its key in the deduplication index.
+    deduplicated: bool,
 }
 
 impl Drop for TaskEnd {
     fn drop(&mut self) {
-        self.inner.tasks.remove(&self.key);
+        // Free the key before the registration: once `wait_all` sees no
+        // registrations, the same key must be accepted again.
+        if self.deduplicated {
+            self.inner
+                .dedup_index
+                .remove_if(&self.key, |_, id| *id == self.id);
+        }
+        self.inner.tasks.remove(&self.id);
         self.inner.task_completed.notify_waiters();
     }
 }
@@ -127,7 +191,9 @@ impl OffloadManager {
             inner: Arc::new(OffloadManagerInner {
                 config,
                 tasks: DashMap::new(),
+                dedup_index: DashMap::new(),
                 key_counter: AtomicU64::new(0),
+                registration_counter: AtomicU64::new(0),
                 task_completed: Notify::new(),
             }),
         }
@@ -186,42 +252,84 @@ impl OffloadManager {
             other => other,
         };
 
-        // Use entry() for atomic check-and-insert (avoids TOCTOU race in dedup path)
-        match self.inner.tasks.entry(key) {
-            Entry::Occupied(occupied)
-                if self.inner.config.deduplicate
-                    && matches!(occupied.key(), CoreOffloadKey::Keyed { .. }) =>
-            {
-                debug!(key = ?occupied.key(), "Task deduplicated - already in flight");
-                #[cfg(feature = "metrics")]
-                metrics::counter!(*OFFLOAD_TASKS_DEDUPLICATED, "kind" => occupied.key().kind().to_string())
-                    .increment(1);
-                false
-            }
-            entry => {
-                #[cfg(feature = "metrics")]
-                let key_kind = entry.key().kind().clone();
-                let key_clone = entry.key().clone();
-                let handle = self.spawn_inner(task, key_clone);
-                match entry {
-                    Entry::Occupied(mut occupied) => {
-                        occupied.insert(handle);
-                    }
-                    Entry::Vacant(vacant) => {
-                        vacant.insert(handle);
-                    }
-                }
+        let id = self
+            .inner
+            .registration_counter
+            .fetch_add(1, Ordering::Relaxed);
+        let deduplicated = self.is_deduplicated(&key);
+        if deduplicated && !self.take_key(&key, id) {
+            debug!(?key, "Task deduplicated - already in flight");
+            #[cfg(feature = "metrics")]
+            metrics::counter!(*OFFLOAD_TASKS_DEDUPLICATED, "kind" => key.kind().to_string())
+                .increment(1);
+            return false;
+        }
 
-                #[cfg(feature = "metrics")]
-                {
-                    metrics::counter!(*OFFLOAD_TASKS_SPAWNED, "kind" => key_kind.to_string())
-                        .increment(1);
-                    metrics::gauge!(*OFFLOAD_TASKS_ACTIVE, "kind" => key_kind.to_string())
-                        .increment(1.0);
-                }
+        // Reserve the registration first, so that `wait_all` and `cancel` see
+        // the task from now on.
+        self.inner.tasks.insert(
+            id,
+            Registration {
+                key: key.clone(),
+                handle: None,
+                cancelled: false,
+            },
+        );
+        let end = TaskEnd {
+            inner: self.inner.clone(),
+            id,
+            key,
+            deduplicated,
+        };
+
+        #[cfg(feature = "metrics")]
+        let key_kind = end.key.kind().clone();
+        // No map lock is held from here until `attach`.
+        let handle = self.spawn_inner(task, end);
+        self.attach(id, handle);
+
+        #[cfg(feature = "metrics")]
+        {
+            metrics::counter!(*OFFLOAD_TASKS_SPAWNED, "kind" => key_kind.to_string()).increment(1);
+            metrics::gauge!(*OFFLOAD_TASKS_ACTIVE, "kind" => key_kind.to_string()).increment(1.0);
+        }
+        true
+    }
+
+    /// Whether registrations of `key` go through the deduplication index.
+    fn is_deduplicated(&self, key: &CoreOffloadKey) -> bool {
+        self.inner.config.deduplicate && matches!(key, CoreOffloadKey::Keyed { .. })
+    }
+
+    /// Takes `key` in the deduplication index for registration `id`.
+    ///
+    /// Returns `false` if another registration holds the key. Check and
+    /// insert are one atomic step.
+    fn take_key(&self, key: &CoreOffloadKey, id: u64) -> bool {
+        match self.inner.dedup_index.entry(key.clone()) {
+            Entry::Occupied(_) => false,
+            Entry::Vacant(vacant) => {
+                vacant.insert(id);
                 true
             }
         }
+    }
+
+    /// Gives the reserved registration `id` the handle of its spawned task.
+    fn attach(&self, id: u64, handle: JoinHandle<()>) {
+        let handle = OffloadHandle { handle };
+        match self.inner.tasks.get_mut(&id) {
+            Some(mut registration) if !registration.cancelled => {
+                registration.handle = Some(handle);
+                return;
+            }
+            // Cancelled before it had a handle: abort the task below, once
+            // the map lock is released.
+            Some(_) => {}
+            // The task has already ended and removed its registration.
+            None => return,
+        }
+        handle.abort();
     }
 
     /// Spawn a task with auto-generated key and specified kind.
@@ -278,39 +386,99 @@ impl OffloadManager {
 
     /// Get the number of currently active tasks.
     pub fn active_task_count(&self) -> usize {
-        self.inner.tasks.iter().filter(|e| !e.is_finished()).count()
+        self.inner
+            .tasks
+            .iter()
+            .filter(|registration| registration.is_running())
+            .count()
     }
 
-    /// Get the total number of tracked tasks (including finished).
+    /// Get the total number of tracked tasks: registered tasks whose future
+    /// has not been dropped yet.
     pub fn total_task_count(&self) -> usize {
         self.inner.tasks.len()
     }
 
     /// Clean up finished task handles.
+    ///
+    /// A task removes itself when its future is dropped, so this rarely
+    /// finds a finished one.
     pub fn cleanup_finished(&self) {
-        self.inner.tasks.retain(|_, handle| !handle.is_finished());
+        self.inner
+            .tasks
+            .retain(|_, registration| registration.is_running());
     }
 
     /// Cancel all running tasks.
     pub fn cancel_all(&self) {
-        for entry in self.inner.tasks.iter() {
-            entry.abort();
-        }
+        self.cancel_where(|_| true);
     }
 
-    /// Cancel a specific task by key.
+    /// Cancel every task registered under `key`.
+    ///
+    /// Returns `true` if there was one. With deduplication off, several
+    /// tasks can share a key.
     pub fn cancel(&self, key: &CoreOffloadKey) -> bool {
-        if let Some(entry) = self.inner.tasks.get(key) {
-            entry.abort();
-            true
-        } else {
-            false
+        if self.is_deduplicated(key) {
+            // A deduplicated key has one registration, named by the index.
+            return self
+                .registration_of(key)
+                .is_some_and(|id| self.cancel_registration(id));
         }
+        self.cancel_where(|registration| registration.key == *key)
     }
 
     /// Check if a task with the given key is in flight.
+    ///
+    /// With deduplication off, several tasks can share a key; this is `true`
+    /// while any of them runs.
     pub fn is_in_flight(&self, key: &CoreOffloadKey) -> bool {
-        self.inner.tasks.get(key).is_some_and(|h| !h.is_finished())
+        if self.is_deduplicated(key) {
+            return self.registration_of(key).is_some_and(|id| {
+                self.inner
+                    .tasks
+                    .get(&id)
+                    .is_some_and(|registration| registration.is_running())
+            });
+        }
+        self.inner
+            .tasks
+            .iter()
+            .any(|registration| registration.key == *key && registration.is_running())
+    }
+
+    /// The id of the registration that holds a deduplicated `key`.
+    fn registration_of(&self, key: &CoreOffloadKey) -> Option<u64> {
+        self.inner.dedup_index.get(key).map(|id| *id)
+    }
+
+    /// Cancels registration `id`. Returns `false` if it has already ended.
+    fn cancel_registration(&self, id: u64) -> bool {
+        let abort_handle = match self.inner.tasks.get_mut(&id) {
+            Some(mut registration) => registration.cancel(),
+            None => return false,
+        };
+        if let Some(abort_handle) = abort_handle {
+            abort_handle.abort();
+        }
+        true
+    }
+
+    /// Cancels every registration that `matches` accepts. Returns `true` if
+    /// there was one.
+    fn cancel_where(&self, matches: impl Fn(&Registration) -> bool) -> bool {
+        let mut found = false;
+        let mut abort_handles = Vec::new();
+        for mut registration in self.inner.tasks.iter_mut() {
+            if matches(registration.value()) {
+                found = true;
+                abort_handles.extend(registration.cancel());
+            }
+        }
+        for abort_handle in abort_handles {
+            abort_handle.abort();
+        }
+        found
     }
 
     /// Wait for all currently tracked tasks to complete.
@@ -339,24 +507,29 @@ impl OffloadManager {
         }
     }
 
-    fn spawn_inner<F>(&self, task: F, key: CoreOffloadKey) -> OffloadHandle
+    /// Spawns `task` together with its end guard.
+    ///
+    /// The caller must hold no map lock: tokio can drop the future, and `end`
+    /// with it, inside `spawn`, and `end` takes map locks when it is dropped.
+    fn spawn_inner<F>(&self, task: F, end: TaskEnd) -> JoinHandle<()>
     where
         F: Future<Output = ()> + Send + 'static,
     {
         let timeout_policy = self.inner.config.timeout_policy.clone();
-        let inner = self.inner.clone();
-        let key_kind = key.kind().clone();
+        let key_kind = end.key.kind().clone();
 
         let span = info_span!(
             "offload_task",
             kind = %key_kind,
-            key = ?key,
+            key = ?end.key,
         );
 
-        let handle = match timeout_policy {
+        // Each future owns `end` from its creation, not from its first poll,
+        // so `end` is dropped even when the future never runs.
+        match timeout_policy {
             TimeoutPolicy::None => tokio::spawn(
                 async move {
-                    let _end = TaskEnd { inner, key };
+                    let _end = end;
                     #[cfg(feature = "metrics")]
                     let start = Instant::now();
                     task.await;
@@ -367,7 +540,7 @@ impl OffloadManager {
             ),
             TimeoutPolicy::Cancel(duration) => tokio::spawn(
                 async move {
-                    let end = TaskEnd { inner, key };
+                    let end = end;
                     #[cfg(feature = "metrics")]
                     let start = Instant::now();
                     match tokio::time::timeout(duration, task).await {
@@ -386,7 +559,7 @@ impl OffloadManager {
             ),
             TimeoutPolicy::Warn(duration) => tokio::spawn(
                 async move {
-                    let end = TaskEnd { inner, key };
+                    let end = end;
                     let start = Instant::now();
                     task.await;
                     let elapsed = start.elapsed();
@@ -403,9 +576,7 @@ impl OffloadManager {
                 }
                 .instrument(span),
             ),
-        };
-
-        OffloadHandle { handle }
+        }
     }
 
     #[cfg(feature = "metrics")]

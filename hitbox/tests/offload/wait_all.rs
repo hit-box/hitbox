@@ -5,7 +5,7 @@ use std::future::pending;
 use std::time::Duration;
 
 use hitbox::offload::OffloadManager;
-use hitbox_core::OffloadKey;
+use hitbox_core::{CacheKey, OffloadKey};
 use tokio::sync::oneshot;
 use tokio::task::{JoinHandle, yield_now};
 use tokio::time::sleep;
@@ -60,6 +60,28 @@ async fn wait_all_returns_when_its_tasks_are_cancelled() {
 
     assert!(waiter.await.unwrap(), "wait_all missed a cancelled task");
     assert_eq!(manager.total_task_count(), 0);
+}
+
+/// A task cancelled before its first poll still ends the wait, and its key
+/// can be registered again.
+#[tokio::test]
+async fn wait_all_returns_when_a_task_is_cancelled_before_its_first_poll() {
+    let manager = OffloadManager::with_defaults();
+    let key = OffloadKey::keyed(CacheKey::from_str("wait_all", "unpolled"), "revalidate");
+    assert!(manager.register(key.clone(), pending::<()>()));
+
+    // A current-thread runtime can't poll the task before this test yields.
+    manager.cancel_all();
+
+    assert!(
+        manager.wait_all_timeout(WAIT).await,
+        "wait_all missed a task cancelled before its first poll"
+    );
+    assert_eq!(manager.total_task_count(), 0);
+    assert!(
+        manager.register(key, async {}),
+        "the key of the cancelled task is still taken"
+    );
 }
 
 /// On a multi-thread runtime the last task can end while `wait_all` checks
