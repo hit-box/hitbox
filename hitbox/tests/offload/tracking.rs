@@ -5,11 +5,11 @@ use std::future::pending;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use hitbox::offload::{OffloadConfig, OffloadManager};
+use hitbox::offload::{OffloadConfig, OffloadManager, TimeoutPolicy};
 use hitbox_core::{CacheKey, OffloadKey};
 use tokio::runtime::Builder;
 use tokio::sync::oneshot;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 /// Long enough for a task that has ended to wake `wait_all`, short enough
 /// for a test that fails.
@@ -21,6 +21,11 @@ const SHORT: Duration = Duration::from_millis(100);
 /// The key that the tests register their tasks under.
 fn key() -> OffloadKey {
     OffloadKey::keyed(CacheKey::from_str("tracking", "key"), "revalidate")
+}
+
+/// A second key, for tasks that a cancel of [`key`] must not reach.
+fn other_key() -> OffloadKey {
+    OffloadKey::keyed(CacheKey::from_str("tracking", "other"), "revalidate")
 }
 
 fn without_deduplication() -> OffloadManager {
@@ -229,4 +234,95 @@ async fn a_task_stays_tracked_until_its_future_is_dropped() {
             "polled before the cancel: {polled}"
         );
     }
+}
+
+/// `cancel` stops a deduplicated task, and its key can be registered again.
+#[tokio::test]
+async fn cancel_cancels_a_deduplicated_task() {
+    let manager = OffloadManager::with_defaults();
+    let task = start(&manager, key()).await;
+
+    assert!(manager.cancel(&key()));
+
+    assert!(ended(task.dropped).await, "the cancelled task did not end");
+    assert!(manager.wait_all_timeout(WAIT).await);
+    assert!(!manager.cancel(&key()), "cancel found the ended task");
+    assert!(manager.register(key(), async {}), "the key is still taken");
+}
+
+/// Without deduplication, `cancel` stops only the tasks under its own key.
+#[tokio::test]
+async fn cancel_leaves_tasks_under_other_keys_running() {
+    let manager = without_deduplication();
+    let cancelled = start(&manager, key()).await;
+    let other = start(&manager, other_key()).await;
+
+    assert!(manager.cancel(&key()));
+
+    assert!(
+        ended(cancelled.dropped).await,
+        "the cancelled task did not end"
+    );
+    assert!(manager.is_in_flight(&other_key()));
+    assert!(
+        !manager.wait_all_timeout(SHORT).await,
+        "wait_all returned while the other task runs"
+    );
+    other.end.send(()).unwrap();
+    assert!(manager.wait_all_timeout(WAIT).await);
+}
+
+/// The timeout of the tests for timeout policies: short, so that a task that
+/// waits a few times as long is past it.
+const TIMEOUT: Duration = Duration::from_millis(20);
+
+fn with_timeout_policy(policy: TimeoutPolicy) -> OffloadManager {
+    OffloadManager::new(OffloadConfig::builder().timeout_policy(policy).build())
+}
+
+/// Under `TimeoutPolicy::Cancel`, a task past its timeout is dropped and is no
+/// longer tracked.
+#[tokio::test]
+async fn a_cancel_timeout_drops_a_task_that_runs_too_long() {
+    let manager = with_timeout_policy(TimeoutPolicy::Cancel(TIMEOUT));
+    let task = start(&manager, key()).await;
+
+    assert!(
+        ended(task.dropped).await,
+        "the timeout did not drop the task"
+    );
+    assert!(manager.wait_all_timeout(WAIT).await);
+    assert_eq!(manager.total_task_count(), 0);
+}
+
+/// Under `TimeoutPolicy::Cancel`, a task within its timeout runs to the end.
+#[tokio::test]
+async fn a_task_within_its_cancel_timeout_completes() {
+    let manager = with_timeout_policy(TimeoutPolicy::Cancel(WAIT));
+    let (done, completed) = oneshot::channel();
+
+    assert!(manager.register(key(), async move {
+        done.send(()).unwrap();
+    }));
+
+    assert_eq!(completed.await, Ok(()), "the task did not complete");
+    assert!(manager.wait_all_timeout(WAIT).await);
+    assert_eq!(manager.total_task_count(), 0);
+}
+
+/// Under `TimeoutPolicy::Warn`, a task past its threshold still runs to the
+/// end.
+#[tokio::test]
+async fn a_warn_timeout_lets_a_slow_task_complete() {
+    let manager = with_timeout_policy(TimeoutPolicy::Warn(TIMEOUT));
+    let (done, completed) = oneshot::channel();
+
+    assert!(manager.register(key(), async move {
+        sleep(TIMEOUT * 3).await;
+        done.send(()).unwrap();
+    }));
+
+    assert_eq!(completed.await, Ok(()), "the task did not complete");
+    assert!(manager.wait_all_timeout(WAIT).await);
+    assert_eq!(manager.total_task_count(), 0);
 }
