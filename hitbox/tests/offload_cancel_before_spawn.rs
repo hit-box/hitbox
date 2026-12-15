@@ -6,12 +6,13 @@
 //! span, and another test creating the first `offload_task` span on another
 //! thread would cache "no" for this one.
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use hitbox::offload::OffloadManager;
 use hitbox_core::{CacheKey, OffloadKey};
+use tokio::runtime::Builder;
 use tracing::span::{Attributes, Id, Record};
 use tracing::subscriber::with_default;
 use tracing::{Event, Metadata, Subscriber};
@@ -89,4 +90,75 @@ async fn a_cancel_before_the_task_is_spawned_aborts_the_task() {
         "the task ran though it was cancelled"
     );
     assert_eq!(manager.total_task_count(), 0);
+}
+
+/// How many tasks [`a_task_cancelled_before_spawn_never_runs_on_worker_threads`]
+/// registers. Without the cancel check on the first poll, a worker ran about
+/// 1 in 2,000 of them.
+const ROUNDS: usize = 20_000;
+
+/// Like [`CancelOnSpan`], for many registrations: records each cancel.
+struct CancelEachSpan {
+    manager: OffloadManager,
+    found: Arc<Mutex<Option<bool>>>,
+}
+
+impl Subscriber for CancelEachSpan {
+    fn enabled(&self, _: &Metadata<'_>) -> bool {
+        true
+    }
+
+    fn new_span(&self, span: &Attributes<'_>) -> Id {
+        if span.metadata().name() == "offload_task" {
+            *self.found.lock().unwrap() = Some(self.manager.cancel(&key()));
+        }
+        Id::from_u64(1)
+    }
+
+    fn record(&self, _: &Id, _: &Record<'_>) {}
+
+    fn record_follows_from(&self, _: &Id, _: &Id) {}
+
+    fn event(&self, _: &Event<'_>) {}
+
+    fn enter(&self, _: &Id) {}
+
+    fn exit(&self, _: &Id) {}
+}
+
+/// On a multi-thread runtime a worker can poll a task before `register` has
+/// its handle; a task cancelled before that still never runs.
+#[test]
+fn a_task_cancelled_before_spawn_never_runs_on_worker_threads() {
+    let runtime = Builder::new_multi_thread()
+        .worker_threads(3)
+        .enable_all()
+        .build()
+        .unwrap();
+    let _runtime = runtime.enter();
+    let manager = OffloadManager::with_defaults();
+    let found = Arc::new(Mutex::new(None));
+    let ran = Arc::new(AtomicUsize::new(0));
+    let canceller = CancelEachSpan {
+        manager: manager.clone(),
+        found: found.clone(),
+    };
+
+    with_default(canceller, || {
+        for _ in 0..ROUNDS {
+            *found.lock().unwrap() = None;
+            let ran = ran.clone();
+            assert!(manager.register(key(), async move {
+                ran.fetch_add(1, Ordering::SeqCst);
+            }));
+            assert_eq!(
+                *found.lock().unwrap(),
+                Some(true),
+                "the cancel did not find the reserved task"
+            );
+            assert!(runtime.block_on(manager.wait_all_timeout(WAIT)));
+        }
+    });
+
+    assert_eq!(ran.load(Ordering::SeqCst), 0, "cancelled tasks ran");
 }

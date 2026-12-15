@@ -2,17 +2,20 @@
 
 use std::future::Future;
 use std::hash::Hash;
+use std::pin::Pin;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
 use std::time::Instant;
 
 use dashmap::DashMap;
 use dashmap::mapref::entry::Entry;
 use hitbox_core::OffloadKey as CoreOffloadKey;
+use pin_project::pin_project;
 use smol_str::SmolStr;
 use tokio::sync::Notify;
 use tokio::task::{AbortHandle, JoinHandle};
-use tracing::{Instrument, debug, info_span, warn};
+use tracing::{Instrument, Span, debug, info_span, warn};
 
 use crate::CacheKey;
 
@@ -93,13 +96,16 @@ impl OffloadHandle {
 ///
 /// 1. `register` takes the key in `dedup_index` (deduplicated keys only) and
 ///    reserves the registration in `tasks`, without a handle.
-/// 2. It creates the task's [`TaskEnd`] and moves it into the task's future.
-/// 3. It spawns the task with no map lock held, because tokio can drop the
-///    future, and `TaskEnd` with it, inside `spawn`.
+/// 2. It creates the task's [`TaskEnd`] and puts it with the task's future
+///    in a [`Tracked`] wrapper.
+/// 3. It spawns the wrapper with no map lock held, because tokio can drop
+///    the wrapper, and `TaskEnd` with it, inside `spawn`.
 /// 4. It attaches the handle, unless the registration is already gone; a
 ///    cancel that came before the handle makes it abort the task instead.
-/// 5. When the future is dropped, `TaskEnd` removes the registration and the
-///    key, and wakes `wait_all`.
+///    A task cancelled before its first poll never starts: the wrapper checks
+///    the cancel before it polls the task.
+/// 5. When the wrapper is dropped, the task's future is dropped first; then
+///    `TaskEnd` removes the registration and the key, and wakes `wait_all`.
 ///
 /// No method holds a lock of one map while it takes a lock of the other.
 #[derive(Debug)]
@@ -152,8 +158,8 @@ impl Registration {
 /// without a poll (an abort before the first poll, a runtime shutdown, a
 /// spawn on a runtime that is shutting down).
 ///
-/// `register` creates it before it spawns the task and moves it into the
-/// task's future, so it is dropped together with the future.
+/// `register` creates it before it spawns the task and puts it in the task's
+/// [`Tracked`] wrapper, which drops it after the task's future.
 struct TaskEnd {
     inner: Arc<OffloadManagerInner>,
     id: u64,
@@ -173,6 +179,48 @@ impl Drop for TaskEnd {
         }
         self.inner.tasks.remove(&self.id);
         self.inner.task_completed.notify_waiters();
+    }
+}
+
+impl TaskEnd {
+    /// Whether the registration was cancelled.
+    fn is_cancelled(&self) -> bool {
+        self.inner
+            .tasks
+            .get(&self.id)
+            .is_none_or(|registration| registration.cancelled)
+    }
+}
+
+/// A spawned task: its future and its end guard.
+///
+/// Fields drop in declaration order, so the task's future is dropped before
+/// `end`: `wait_all` and a new registration of the key see the end only once
+/// the task's state is gone, also when the task never ran.
+#[pin_project]
+struct Tracked<F> {
+    #[pin]
+    task: F,
+    end: TaskEnd,
+    started: bool,
+}
+
+impl<F: Future<Output = ()>> Future for Tracked<F> {
+    type Output = ();
+
+    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.project();
+        if !*this.started {
+            // A cancel can come after the spawn but before `register` has the
+            // handle to abort with, and a worker can poll the task in that
+            // time. A task cancelled before this point never starts; a cancel
+            // after it aborts the task like any running task.
+            if this.end.is_cancelled() {
+                return Poll::Ready(());
+            }
+            *this.started = true;
+        }
+        this.task.poll(cx)
     }
 }
 
@@ -524,59 +572,81 @@ impl OffloadManager {
             key = ?end.key,
         );
 
-        // Each future owns `end` from its creation, not from its first poll,
-        // so `end` is dropped even when the future never runs.
         match timeout_policy {
-            TimeoutPolicy::None => tokio::spawn(
+            TimeoutPolicy::None => Self::spawn_tracked(
                 async move {
-                    let _end = end;
                     #[cfg(feature = "metrics")]
                     let start = Instant::now();
                     task.await;
                     #[cfg(feature = "metrics")]
                     Self::record_completion(start, &key_kind);
-                }
-                .instrument(span),
+                },
+                end,
+                span,
             ),
-            TimeoutPolicy::Cancel(duration) => tokio::spawn(
-                async move {
-                    let end = end;
-                    #[cfg(feature = "metrics")]
-                    let start = Instant::now();
-                    match tokio::time::timeout(duration, task).await {
-                        Ok(()) => {
-                            #[cfg(feature = "metrics")]
-                            Self::record_completion(start, &key_kind);
+            TimeoutPolicy::Cancel(duration) => {
+                let key = end.key.clone();
+                Self::spawn_tracked(
+                    async move {
+                        #[cfg(feature = "metrics")]
+                        let start = Instant::now();
+                        match tokio::time::timeout(duration, task).await {
+                            Ok(()) => {
+                                #[cfg(feature = "metrics")]
+                                Self::record_completion(start, &key_kind);
+                            }
+                            Err(_) => {
+                                warn!(?key, "Offload task cancelled due to timeout");
+                                #[cfg(feature = "metrics")]
+                                Self::record_timeout(start, &key_kind);
+                            }
                         }
-                        Err(_) => {
-                            warn!(key = ?end.key, "Offload task cancelled due to timeout");
-                            #[cfg(feature = "metrics")]
-                            Self::record_timeout(start, &key_kind);
+                    },
+                    end,
+                    span,
+                )
+            }
+            TimeoutPolicy::Warn(duration) => {
+                let key = end.key.clone();
+                Self::spawn_tracked(
+                    async move {
+                        let start = Instant::now();
+                        task.await;
+                        let elapsed = start.elapsed();
+                        if elapsed > duration {
+                            warn!(
+                                ?key,
+                                elapsed_ms = elapsed.as_millis(),
+                                threshold_ms = duration.as_millis(),
+                                "Offload task exceeded timeout threshold"
+                            );
                         }
-                    }
-                }
-                .instrument(span),
-            ),
-            TimeoutPolicy::Warn(duration) => tokio::spawn(
-                async move {
-                    let end = end;
-                    let start = Instant::now();
-                    task.await;
-                    let elapsed = start.elapsed();
-                    if elapsed > duration {
-                        warn!(
-                            key = ?end.key,
-                            elapsed_ms = elapsed.as_millis(),
-                            threshold_ms = duration.as_millis(),
-                            "Offload task exceeded timeout threshold"
-                        );
-                    }
-                    #[cfg(feature = "metrics")]
-                    Self::record_completion(start, &key_kind);
-                }
-                .instrument(span),
-            ),
+                        #[cfg(feature = "metrics")]
+                        Self::record_completion(start, &key_kind);
+                    },
+                    end,
+                    span,
+                )
+            }
         }
+    }
+
+    /// Spawns `task` in a [`Tracked`] wrapper with its end guard.
+    ///
+    /// The wrapper polls `task` first after its cancel check, so a timeout in
+    /// `task` starts only once the task starts.
+    fn spawn_tracked<T>(task: T, end: TaskEnd, span: Span) -> JoinHandle<()>
+    where
+        T: Future<Output = ()> + Send + 'static,
+    {
+        tokio::spawn(
+            Tracked {
+                task,
+                end,
+                started: false,
+            }
+            .instrument(span),
+        )
     }
 
     #[cfg(feature = "metrics")]

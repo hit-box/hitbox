@@ -2,6 +2,7 @@
 //! `register` until the task's future is dropped.
 
 use std::future::pending;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use hitbox::offload::{OffloadConfig, OffloadManager};
@@ -167,4 +168,65 @@ fn runtime_shutdown_leaves_no_task_tracked() {
     drop(runtime);
 
     assert_eq!(manager.total_task_count(), 0);
+}
+
+/// What [`RecordOnDrop`] saw while the task's future was dropped.
+#[derive(Debug, PartialEq)]
+struct SeenOnDrop {
+    in_flight: bool,
+    tracked: usize,
+    key_registered_again: bool,
+}
+
+/// Records what the manager reports while the task's future is dropped.
+struct RecordOnDrop {
+    manager: OffloadManager,
+    seen: Arc<Mutex<Option<SeenOnDrop>>>,
+}
+
+impl Drop for RecordOnDrop {
+    fn drop(&mut self) {
+        let seen = SeenOnDrop {
+            in_flight: self.manager.is_in_flight(&key()),
+            tracked: self.manager.total_task_count(),
+            key_registered_again: self.manager.register(key(), async {}),
+        };
+        *self.seen.lock().unwrap() = Some(seen);
+    }
+}
+
+/// A cancelled task stays tracked, and keeps its key, until its future has
+/// been dropped: whether it was cancelled before its first poll or while it
+/// waited.
+#[tokio::test]
+async fn a_task_stays_tracked_until_its_future_is_dropped() {
+    for polled in [false, true] {
+        let manager = OffloadManager::with_defaults();
+        let seen = Arc::new(Mutex::new(None));
+        let record_on_drop = RecordOnDrop {
+            manager: manager.clone(),
+            seen: seen.clone(),
+        };
+        assert!(manager.register(key(), async move {
+            let _record_on_drop = record_on_drop;
+            pending::<()>().await;
+        }));
+        if polled {
+            // A current-thread runtime polls the task while this test yields.
+            tokio::task::yield_now().await;
+        }
+
+        manager.cancel_all();
+        assert!(manager.wait_all_timeout(WAIT).await);
+
+        assert_eq!(
+            seen.lock().unwrap().take(),
+            Some(SeenOnDrop {
+                in_flight: true,
+                tracked: 1,
+                key_registered_again: false,
+            }),
+            "polled before the cancel: {polled}"
+        );
+    }
 }
