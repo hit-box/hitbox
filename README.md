@@ -698,10 +698,10 @@ Cache keys can be serialized as Bitcode (compact) or UrlEncoded (readable):
 
 | Key Complexity | Bitcode | UrlEncoded | Savings |
 |----------------|---------|------------|---------|
-| Simple (method + path) | 33 bytes | 58 bytes | 43% |
-| Complex (9 parts) | 303 bytes | 353 bytes | 14% |
+| Simple (method + path) | 44 bytes | 51 bytes | 14% |
+| Complex (9 parts) | 315 bytes | 346 bytes | 9% |
 
-Bitcode is the default. Use UrlEncoded if you need to inspect keys in Redis.
+Bitcode is the default. Use UrlEncoded if you need to inspect keys in Redis, such as `_h=1:data:pos.0:0::0:1.1&method=GET&path=/api/users`.
 
 ### Running Benchmarks
 

@@ -7,7 +7,7 @@
 use bitcode::{Decode, Encode};
 use hitbox_core::{CacheKey, KeyKind, KeyPart, KeyScope};
 
-use super::{malformed, unknown};
+use super::{split_groups, unknown};
 use crate::format::FormatError;
 
 #[derive(Encode, Decode)]
@@ -82,21 +82,12 @@ impl TryFrom<KeyLayout<'_>> for CacheKey {
     type Error = FormatError;
 
     fn try_from(layout: KeyLayout<'_>) -> Result<Self, Self::Error> {
-        let total = layout
-            .groups
-            .iter()
-            .try_fold(0usize, |sum, &len| sum.checked_add(len as usize));
-        if total != Some(layout.parts.len()) {
-            return Err(malformed("the group lengths do not add up to the parts"));
-        }
-        let mut parts = layout
+        let parts = layout
             .parts
             .into_iter()
-            .map(|part| KeyPart::new(part.name, part.value));
-        let groups = layout
-            .groups
-            .iter()
-            .map(|&len| parts.by_ref().take(len as usize).collect());
+            .map(|part| KeyPart::new(part.name, part.value))
+            .collect();
+        let groups = split_groups(parts, &layout.groups)?;
         let scope = match layout.scope {
             ScopeLayout::None => KeyScope::None,
             ScopeLayout::Position(index) => KeyScope::Position(index),

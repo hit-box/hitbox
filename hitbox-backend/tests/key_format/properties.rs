@@ -53,15 +53,19 @@ impl Input {
 /// is not UTF-8, the delimiters of the text format, a group boundary, an empty
 /// name, a scope name that reads like a position, or the kind.
 fn part() -> impl Strategy<Value = Part> {
-    let name = select(vec!["", "a", "b", "a&b", "a=", "%", "é"]).prop_map(str::to_owned);
+    let name = select(vec![
+        "", "a", "b", "a&b", "a=", "a:", "_h", "+", " ", "%", "é",
+    ])
+    .prop_map(str::to_owned);
     let byte = select(vec![
-        b'a', b'b', b'&', b'=', b'%', b'+', b' ', 0x00, 0xC3, 0xFF,
+        b'a', b'b', b'&', b'=', b'%', b'+', b' ', b':', b'/', 0x00, 0xC3, 0xFF,
     ]);
     (name, option::of(vec(byte, 0..3)))
 }
 
 fn input() -> impl Strategy<Value = Input> {
-    let prefix = select(vec!["", "0", "1", "users", "a&b=c"]).prop_map(str::to_owned);
+    let prefix =
+        select(vec!["", "0", "1", "users", "a&b=c", "a:0", ":", "+ "]).prop_map(str::to_owned);
     let scope = select(vec![
         KeyScope::None,
         KeyScope::Position(0),
@@ -69,6 +73,8 @@ fn input() -> impl Strategy<Value = Input> {
         KeyScope::name(""),
         KeyScope::name("1"),
         KeyScope::name("pos.1"),
+        KeyScope::name("1:0"),
+        KeyScope::name(":"),
         KeyScope::name("users"),
     ]);
     let kind = select(vec![KeyKind::Data, KeyKind::Tag]);
