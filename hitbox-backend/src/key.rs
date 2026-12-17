@@ -19,6 +19,9 @@
 //! Keys written by hitbox 0.2 carry no version, and in rare cases one has the same bytes as a key
 //! of this version: flush the store when upgrading from 0.2.
 
+use std::cell::RefCell;
+
+use bitcode::Buffer;
 use hitbox_core::{CacheKey, KeyPart};
 use thiserror::Error;
 
@@ -38,6 +41,15 @@ use layout::KeyLayout;
 /// stored layout changes; golden-bytes tests under `tests/golden/v{WIRE_VERSION}/` fail when one
 /// does.
 pub const WIRE_VERSION: u8 = 1;
+
+thread_local! {
+    /// Reused between keys: a new bitcode encoder takes more than ten allocations.
+    static BUFFER: RefCell<Buffer> = RefCell::new(Buffer::new());
+}
+
+/// The largest key, by its size in memory, that uses [`BUFFER`]. A buffer never shrinks, and keys
+/// can hold client input of any size.
+const MAX_BUFFERED_KEY: usize = 16 * 1024;
 
 /// A key written by a hitbox version with another storage layout.
 #[derive(Debug, Error)]
@@ -78,11 +90,18 @@ impl CacheKeyFormat {
     pub fn serialize(&self, key: &CacheKey) -> Result<Vec<u8>, FormatError> {
         match self {
             CacheKeyFormat::Bitcode => {
-                let encoded = bitcode::encode(&KeyLayout::try_from(key)?);
-                let mut bytes = Vec::with_capacity(1 + encoded.len());
-                bytes.push(WIRE_VERSION);
-                bytes.extend_from_slice(&encoded);
-                Ok(bytes)
+                let layout = KeyLayout::try_from(key)?;
+                let versioned = |encoded: &[u8]| {
+                    let mut bytes = Vec::with_capacity(1 + encoded.len());
+                    bytes.push(WIRE_VERSION);
+                    bytes.extend_from_slice(encoded);
+                    bytes
+                };
+                Ok(if key.memory_size() > MAX_BUFFERED_KEY {
+                    versioned(&bitcode::encode(&layout))
+                } else {
+                    BUFFER.with_borrow_mut(|buffer| versioned(buffer.encode(&layout)))
+                })
             }
             CacheKeyFormat::UrlEncoded => url::serialize(key),
         }
@@ -427,6 +446,20 @@ mod tests {
                 assert_eq!(&format.deserialize(&bytes).unwrap(), key, "{format:?}");
                 assert!(seen.insert(bytes), "{format:?}: {key} is not unique");
             }
+        }
+    }
+
+    /// The buffer is shared by the keys of a thread, so no key may leave anything behind in it. A
+    /// key that is too large for the buffer is written in the same way.
+    #[test]
+    fn a_reused_buffer_does_not_change_key_bytes() {
+        let large = CacheKey::from_str("body", &"x".repeat(MAX_BUFFERED_KEY));
+        assert!(large.memory_size() > MAX_BUFFERED_KEY);
+        let keys = [common_key(), full_key(), large, key(), grouped_key()];
+        for key in keys.iter().chain(keys.iter().rev()) {
+            let bytes = CacheKeyFormat::Bitcode.serialize(key).unwrap();
+            let fresh = bitcode::encode(&KeyLayout::try_from(key).unwrap());
+            assert_eq!(bytes[1..], fresh);
         }
     }
 

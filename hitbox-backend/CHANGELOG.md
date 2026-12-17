@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 - **Breaking:** `Bitcode` keys store the prefix, the versions and the kind only when they are set, and need no group lengths for one part per extractor: GET + id takes 26 bytes, not 34 ([#362](https://github.com/hit-box/hitbox/pull/362))
+- Writing a `Bitcode` key reuses one buffer per thread, which saves most of its allocations ([#362](https://github.com/hit-box/hitbox/pull/362))
 - **Breaking:** `UrlEncoded` keys hold their metadata in one short header, such as `_h=1:data:pos.0:0::0:1.1&method=GET&id=42`, write a space as `+` and keep `/`, `:`, `,` and `@` ([#361](https://github.com/hit-box/hitbox/pull/361))
 - The `Bitcode` key format uses the derive macros of bitcode in place of its private API; key bytes do not change ([#360](https://github.com/hit-box/hitbox/pull/360))
 - The test response types follow the new `CacheableResponse::cache_policy` of hitbox-core; no API change ([#352](https://github.com/hit-box/hitbox/pull/352))
