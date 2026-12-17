@@ -4,7 +4,7 @@
 //! implementation, regardless of the protocol.
 //!
 //! A combinator passes a [`PredicateFailed`] of an inner predicate on: a failure
-//! is not a "no", so [`Not`] does not turn it into "cacheable".
+//! is not a "no", so [`Not`] does not turn it into a match.
 //!
 //! ## Extension Trait
 //!
@@ -91,7 +91,7 @@ where
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         match self.left.check(subject).await? {
             PredicateResult::Match(s) => self.right.check(s).await,
-            non_cacheable => Ok(non_cacheable),
+            no_match => Ok(no_match),
         }
     }
 }
@@ -129,7 +129,7 @@ where
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         match self.left.check(subject).await? {
             PredicateResult::NoMatch(s) => self.right.check(s).await,
-            cacheable => Ok(cacheable),
+            matched => Ok(matched),
         }
     }
 }

@@ -101,7 +101,7 @@ where
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         let subject = match self.inner.check(subject).await? {
             PredicateResult::Match(subject) => subject,
-            non_cacheable => return Ok(non_cacheable),
+            no_match => return Ok(no_match),
         };
 
         let (mut parts, body) = subject.into_parts();

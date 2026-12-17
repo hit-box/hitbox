@@ -8,14 +8,18 @@ use std::vec;
 use bytes::Bytes;
 use futures::StreamExt;
 use futures::stream::{self, Chain, Iter, Pending};
-use hitbox::predicate::{Neutral, Never, Predicate};
+use hitbox::predicate::{Neutral, Never, Predicate, PredicateExt};
 use hitbox::tag::NeutralTagExtractor;
 use hitbox::{CacheableResponse, EntityPolicyConfig, ResponseCachePolicy};
 use hitbox_http::predicates::NeutralResponsePredicate;
 use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation};
+use hitbox_http::predicates::header::Operation as HeaderOperation;
 use hitbox_http::predicates::response::status::Operation as StatusOp;
-use hitbox_http::predicates::response::{BodyPredicate, StatusCodePredicate};
+use hitbox_http::predicates::response::{
+    self, BodyPredicate, HeaderPredicate, StatusCodePredicate,
+};
 use hitbox_http::{BufferedBody, CacheableHttpResponse};
+use http::header::CONTENT_TYPE;
 use http::{Response, StatusCode};
 use http_body::Frame;
 use http_body_util::{BodyExt, Full, StreamBody};
@@ -132,6 +136,67 @@ async fn response_that_error_predicates_cannot_evaluate_is_an_error() {
         panic!("a response that the error predicates cannot evaluate must not be stored");
     };
     assert_eq!(body_of(response).await, "<html>error</html>");
+}
+
+/// The error predicates of the "Upstream Errors" example in the README.
+#[tokio::test]
+async fn readme_example_marks_only_failures() {
+    let json = "application/json; charset=utf-8";
+    let large = format!(r#"{{"errors": ["{}"]}}"#, "x".repeat(64 * 1024));
+    let cases = [
+        // (status, content type, body, is an error)
+        (429, "text/plain", "slow down", true),
+        (500, "text/plain", "down", true),
+        (200, json, r#"{"errors": ["timeout"]}"#, true),
+        (
+            200,
+            json,
+            r#"{"data": 1, "errors": [{"message": "no"}]}"#,
+            true,
+        ),
+        (200, json, "{broken", true),
+        (200, json, r#"{"data": 1}"#, false),
+        (200, json, r#"{"data": 1, "errors": []}"#, false),
+        (200, json, r#"{"data": 1, "errors": null}"#, false),
+        (200, json, "[1, 2]", false),
+        (200, json, "\"text\"", false),
+        (200, json, "", false),
+        (200, json, &large, false),
+        (200, "text/html", "<html>page</html>", false),
+        (404, "text/html", "<html>not found</html>", false),
+    ];
+    for (status, content_type, body, is_error) in cases {
+        let response = Response::builder()
+            .status(status)
+            .header(CONTENT_TYPE, content_type)
+            .body(BufferedBody::Passthrough(Full::new(Bytes::from(
+                body.to_owned(),
+            ))))
+            .unwrap();
+        let error_predicates = response::predicate()
+            .status(StatusCode::TOO_MANY_REQUESTS)
+            .or(response::predicate()
+                .header(HeaderOperation::contains(CONTENT_TYPE, "json"))
+                .body(Operation::limit(64 * 1024))
+                .body(Operation::jq(".errors?[]?", JqOperation::Exist).unwrap()));
+
+        let policy = policy(
+            CacheableHttpResponse::from_response(response),
+            error_predicates,
+        )
+        .await;
+        let start = &body[..body.len().min(40)];
+        assert_eq!(
+            matches!(policy, ResponseCachePolicy::Error(_)),
+            is_error,
+            "{status} {content_type} {start}"
+        );
+        assert_eq!(
+            matches!(policy, ResponseCachePolicy::Cacheable(_)),
+            !is_error,
+            "{status} {content_type} {start}"
+        );
+    }
 }
 
 // A body that fails to read

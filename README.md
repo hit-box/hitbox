@@ -225,22 +225,23 @@ A response is an upstream error when:
 - the error predicates of the config match it;
 - the error predicates cannot evaluate it, such as a jq check on an HTML error page.
 
-Error predicates add to the 5xx check; there are none by default.
+Error predicates add to the 5xx check; there are none by default. Use them for failures, which traces then show as `upstream.error`. To only keep a response out of the cache, a response predicate is enough.
 
 **Code example**
 
 ```rust
-// A 429, or a JSON body with an `errors` field, is an upstream error too
+// A 429, or a JSON body with a non-empty `errors` list, is an upstream error too.
+// jq reads the whole body and fails on other content, so check the type and the size first
 let config = Config::builder()
     .request_predicate(request::predicate().method(http::Method::GET))
     .response_predicate(response::predicate().status(StatusClass::Success))
     .error_predicate(
         response::predicate()
             .status(http::StatusCode::TOO_MANY_REQUESTS)
-            .or(response::predicate().body(Operation::Jq {
-                filter: JqExpression::compile(".errors")?,
-                operation: JqOperation::Exist,
-            })),
+            .or(response::predicate()
+                .header(HeaderOperation::contains(http::header::CONTENT_TYPE, "json"))
+                .body(Operation::limit(64 * 1024))
+                .body(Operation::jq(".errors?[]?", JqOperation::Exist)?)),
     )
     .extractor(request::extractor().method(MethodConfig::new()))
     .build();

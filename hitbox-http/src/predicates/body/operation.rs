@@ -190,7 +190,7 @@ impl Operation {
                             // The size of the rest is unknown
                             Err(read_failed(body))
                         } else {
-                            // Within limit, no error - cacheable
+                            // Within limit, no error: a match
                             Ok(PredicateResult::Match(body))
                         }
                     }

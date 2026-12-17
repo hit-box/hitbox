@@ -386,8 +386,9 @@ impl<ReqPred, ResPred, Ext, ReqTagExt, ResTagExt, ErrPred>
     ///
     /// It runs before the response predicate, so a body size limit in the
     /// response predicate does not bound it. An error predicate that reads the
-    /// body, such as a jq check in hitbox-http, reads all of it: start the error
-    /// predicate with its own size limit.
+    /// body, such as a jq check in hitbox-http, reads all of it, and a body that
+    /// is not JSON counts as an error: start the error predicate with its own
+    /// content type check and size limit.
     pub fn error_predicate<NewErrPred>(
         self,
         predicate: NewErrPred,

@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop the unused `hitbox-moka` dev-dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
 
 ### Fixed
+- `ConfigBuilder::error_predicate()` docs: a jq check needs a content type check and a size limit before it ([#358](https://github.com/hit-box/hitbox/pull/358))
 - `OffloadManager` tracks each registered task until its future is dropped: `wait_all` no longer hangs when its last task ends during the check, panics, or is cancelled before its first poll, a task cancelled before its first poll never runs and frees its key only once its future is dropped, and with deduplication off every task under one key is waited for, counted and cancelled ([#355](https://github.com/hit-box/hitbox/pull/355))
 - A cache write that fails, because the backend can't encode or store the value, is logged at warn level instead of being dropped silently ([#310](https://github.com/hit-box/hitbox/pull/310))
 

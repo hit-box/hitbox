@@ -47,7 +47,7 @@ pub use never::Never;
 /// Why a predicate could not evaluate its input.
 ///
 /// A predicate returns it, inside [`PredicateFailed`], when it cannot say whether the
-/// subject is cacheable: a body that fails to read, a body that is not JSON for a jq
+/// subject matches: a body that fails to read, a body that is not JSON for a jq
 /// expression, a jq expression that fails at run time.
 ///
 /// Input that the predicate can evaluate and declines is not a failure: it is

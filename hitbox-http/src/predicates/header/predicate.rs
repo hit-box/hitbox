@@ -107,8 +107,8 @@ where
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         Ok(match self.inner.check(subject).await? {
             PredicateResult::Match(subject) => {
-                let is_cacheable = self.operation.check(subject.headers());
-                if is_cacheable {
+                let matches = self.operation.check(subject.headers());
+                if matches {
                     PredicateResult::Match(subject)
                 } else {
                     PredicateResult::NoMatch(subject)
