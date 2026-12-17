@@ -146,10 +146,21 @@ pub struct ConfigEndpoint {
     /// response. Defaults to 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     pub version: u32,
+    /// Request predicates. They run in the order they are written, and the
+    /// first one that does not match ends the list.
+    ///
+    /// Put the cheap ones, such as `Method` and `Path`, before a `Body`
+    /// predicate. A `Body` predicate that cannot evaluate the body, such as
+    /// `jq` on a body that is not JSON, sends the request to the upstream
+    /// without trying the next endpoints.
     #[serde(default)]
     pub request: MaybeUndefined<Request>,
+    /// Response predicates. They run in the order they are written.
     #[serde(default)]
     pub response: MaybeUndefined<Response>,
+    /// Key extractors. They run in the order they are written, which is the
+    /// order of the parts in the cache key: a reorder makes the stored entries
+    /// of the endpoint miss.
     #[serde(default)]
     pub extractors: MaybeUndefined<Vec<Extractor>>,
     /// Per-side tag extractor configuration. See [`TagsConfig`] for the
@@ -177,7 +188,7 @@ impl ConfigEndpoint {
                     .method(MethodConfig::new())
                     .path("{*path}"),
             )),
-            MaybeUndefined::Value(extractors) => extractors.iter().cloned().try_rfold(
+            MaybeUndefined::Value(extractors) => extractors.iter().cloned().try_fold(
                 Box::new(NeutralExtractor::<ReqBody>::new()) as RequestExtractor<ReqBody>,
                 |inner, item| item.into_extractors(inner),
             ),

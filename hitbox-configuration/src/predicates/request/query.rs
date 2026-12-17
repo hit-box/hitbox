@@ -87,7 +87,7 @@ impl QueryOperation {
         Ok(self
             .params
             .into_iter()
-            .rfold(inner, |inner, (key, param_op)| {
+            .fold(inner, |inner, (key, param_op)| {
                 let op = param_op.to_operation();
                 match op {
                     Operation::Eq(value) => Box::new(inner.query(QueryOp::eq(key, value))),

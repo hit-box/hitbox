@@ -44,7 +44,7 @@ impl Request {
         let neutral_predicate: RequestPredicate<Req> =
             Box::new(NeutralRequestPredicate::<Req>::new());
         match self {
-            Request::Flat(predicates) => predicates.into_iter().try_rfold(
+            Request::Flat(predicates) => predicates.into_iter().try_fold(
                 neutral_predicate,
                 |inner, predicate| -> Result<RequestPredicate<Req>, ConfigError> {
                     predicate.into_predicates(inner)
