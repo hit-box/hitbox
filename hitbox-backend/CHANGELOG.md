@@ -15,7 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MessagePackFormat`: self-describing MessagePack with named fields through rmp-serde, so `flatten`, `untagged`, tagged enums, `skip_serializing_if` and `serde_json::Value` work, called directly through `FormatSerializer::MessagePack` and `FormatDeserializer::MessagePack`; rejects input with bytes left after the value ([#322](https://github.com/hit-box/hitbox/pull/322))
 
 ### Changed
-- **Breaking:** `UrlEncoded` keys hold their metadata in one short header, such as `_h=1:data:pos.0:0::0:1.1&method=GET&id=42`, write a space as `+` and keep `/`, `:`, `,` and `@` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** `UrlEncoded` keys hold their metadata in one short header, such as `_h=1:data:pos.0:0::0:1.1&method=GET&id=42`, write a space as `+` and keep `/`, `:`, `,` and `@` ([#361](https://github.com/hit-box/hitbox/pull/361))
 - The `Bitcode` key format uses the derive macros of bitcode in place of its private API; key bytes do not change ([#360](https://github.com/hit-box/hitbox/pull/360))
 - The test response types follow the new `CacheableResponse::cache_policy` of hitbox-core; no API change ([#352](https://github.com/hit-box/hitbox/pull/352))
 - **Breaking:** both key formats store group lengths, byte values, the key kind and the config scope; `UrlEncoded` writes a part without a value as `name` and keeps a part with an empty name; both reject group lengths that do not add up, and `serde_urlencoded` is replaced by `percent-encoding` ([#349](https://github.com/hit-box/hitbox/pull/349))
