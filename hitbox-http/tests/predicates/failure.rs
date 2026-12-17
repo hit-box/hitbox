@@ -6,9 +6,11 @@ use std::io::{Error, ErrorKind};
 
 use bytes::Bytes;
 use futures::stream::{self, Iter};
-use hitbox::predicate::{Predicate, PredicateExt, PredicateFailed, PredicateResult};
+use hitbox::predicate::{Never, Predicate, PredicateExt, PredicateFailed, PredicateResult};
 use hitbox::tag::NeutralTagExtractor;
-use hitbox::{CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig};
+use hitbox::{
+    CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig, ResponseCachePolicy,
+};
 use hitbox::{NonCacheableReason, PredicateFailure};
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation, PlainOperation};
@@ -318,8 +320,11 @@ async fn jq_on_a_body_that_fails_to_read_fails() {
     let (request, failure) = failed.into_parts();
     assert_eq!(failure.source(), "body");
     assert_eq!(failure.message(), "the body failed to read");
-    // The upstream gets the body in its error state, as a rejected key leaves it
+    // The upstream gets the body as the stream gave it, as a rejected key leaves
+    // it: the bytes read, then the error
     let mut body = request.into_request().into_body();
+    let read = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(read, Bytes::from_static(b"{\"scope\""));
     assert!(body.frame().await.unwrap().is_err());
 }
 
@@ -452,12 +457,13 @@ async fn response_that_a_predicate_fails_on_is_served_and_not_stored() {
     let (policy, tags) = CacheableHttpResponse::from_response(response)
         .cache_policy(
             predicate,
+            Never::new(),
             Some(NeutralTagExtractor::default()),
             &EntityPolicyConfig::default(),
         )
         .await;
 
-    let CachePolicy::NonCacheable(response) = policy else {
+    let ResponseCachePolicy::NonCacheable(response) = policy else {
         panic!("a response that a predicate fails on must not be stored");
     };
     assert!(tags.is_empty());

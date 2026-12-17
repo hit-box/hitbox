@@ -71,9 +71,9 @@ pub struct CacheBehaviorPolicy {
 
 impl From<CacheBehaviorPolicy> for policy::CacheBehaviorPolicy {
     fn from(s: CacheBehaviorPolicy) -> Self {
-        policy::CacheBehaviorPolicy {
-            stale: s.stale.into(),
-        }
+        let mut policy = policy::CacheBehaviorPolicy::default();
+        policy.stale = s.stale.into();
+        policy
     }
 }
 
@@ -92,13 +92,13 @@ pub struct EnabledCacheConfig {
 
 impl From<EnabledCacheConfig> for policy::EnabledCacheConfig {
     fn from(s: EnabledCacheConfig) -> Self {
-        policy::EnabledCacheConfig {
-            ttl: s.ttl,
-            stale: s.stale,
-            policy: s.policy.into(),
-            concurrency: s.concurrency,
-            tag_invalidation: s.tag_invalidation.into(),
-        }
+        let mut config = policy::EnabledCacheConfig::default();
+        config.ttl = s.ttl;
+        config.stale = s.stale;
+        config.policy = s.policy.into();
+        config.concurrency = s.concurrency;
+        config.tag_invalidation = s.tag_invalidation.into();
+        config
     }
 }
 
@@ -239,6 +239,8 @@ impl ConfigEndpoint {
             extractors,
             request_predicates,
             response_predicates,
+            // Only a 5xx is an upstream error; YAML has no error predicates yet
+            error_predicates: Arc::new(hitbox::Never::<CacheableHttpResponse<ResBody>>::new()),
             request_tag_extractors,
             response_tag_extractors,
             policy: Arc::new(self.policy.into()),

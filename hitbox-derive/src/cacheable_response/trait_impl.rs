@@ -41,9 +41,10 @@ impl<'a> CacheableResponseImpl<'a> {
                 type IntoCachedFuture = std::future::Ready<hitbox::CachePolicy<Self, Self>>;
                 type FromCachedFuture = std::future::Ready<Self>;
 
-                async fn cache_policy<__P, __TE>(
+                async fn cache_policy<__P, __EP, __TE>(
                     self,
                     predicates: __P,
+                    error_predicates: __EP,
                     tag_extractor: ::std::option::Option<__TE>,
                     config: &hitbox::EntityPolicyConfig,
                 ) -> (
@@ -52,9 +53,20 @@ impl<'a> CacheableResponseImpl<'a> {
                 )
                 where
                     __P: hitbox::predicate::Predicate<Subject = Self::Subject> + Send + Sync,
+                    __EP: hitbox::predicate::Predicate<Subject = Self::Subject> + Send + Sync,
                     __TE: hitbox::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
                 {
-                    match predicates.check(self).await {
+                    // An upstream error is served and not stored
+                    let data = match hitbox::check_error(self, &error_predicates).await {
+                        ::std::result::Result::Ok(data) => data,
+                        ::std::result::Result::Err(data) => {
+                            return (
+                                hitbox::ResponseCachePolicy::Error(data),
+                                ::std::vec::Vec::new(),
+                            );
+                        }
+                    };
+                    match predicates.check(data).await {
                         ::std::result::Result::Ok(
                             hitbox::predicate::PredicateResult::Cacheable(data),
                         ) => {
@@ -67,7 +79,7 @@ impl<'a> CacheableResponseImpl<'a> {
                                         ::std::result::Result::Err(rejected) => {
                                             let (data, _rejection) = rejected.into_parts();
                                             return (
-                                                hitbox::CachePolicy::NonCacheable(data),
+                                                hitbox::ResponseCachePolicy::NonCacheable(data),
                                                 ::std::vec::Vec::new(),
                                             );
                                         }
@@ -79,7 +91,7 @@ impl<'a> CacheableResponseImpl<'a> {
                             };
                             let cached = data.clone();
                             (
-                                hitbox::CachePolicy::Cacheable(
+                                hitbox::ResponseCachePolicy::Cacheable(
                                     hitbox::CacheValue::from_config(cached, config),
                                 ),
                                 tags,
@@ -88,7 +100,7 @@ impl<'a> CacheableResponseImpl<'a> {
                         ::std::result::Result::Ok(
                             hitbox::predicate::PredicateResult::NonCacheable(data),
                         ) => {
-                            (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
+                            (hitbox::ResponseCachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }
                         // The predicate could not evaluate the response: serve
                         // it, do not store it
@@ -99,7 +111,7 @@ impl<'a> CacheableResponseImpl<'a> {
                                 reason = failure.message(),
                                 "Response predicate failed, the response is not stored"
                             );
-                            (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
+                            (hitbox::ResponseCachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }
                     }
                 }
@@ -138,9 +150,10 @@ impl<'a> CacheableResponseImpl<'a> {
                 type IntoCachedFuture = std::future::Ready<hitbox::CachePolicy<Self::Cached, Self>>;
                 type FromCachedFuture = std::future::Ready<Self>;
 
-                async fn cache_policy<__P, __TE>(
+                async fn cache_policy<__P, __EP, __TE>(
                     self,
                     predicates: __P,
+                    error_predicates: __EP,
                     tag_extractor: ::std::option::Option<__TE>,
                     config: &hitbox::EntityPolicyConfig,
                 ) -> (
@@ -149,9 +162,20 @@ impl<'a> CacheableResponseImpl<'a> {
                 )
                 where
                     __P: hitbox::predicate::Predicate<Subject = Self::Subject> + Send + Sync,
+                    __EP: hitbox::predicate::Predicate<Subject = Self::Subject> + Send + Sync,
                     __TE: hitbox::tag::TagExtractor<Subject = Self::Subject> + Send + Sync,
                 {
-                    match predicates.check(self).await {
+                    // An upstream error is served and not stored
+                    let data = match hitbox::check_error(self, &error_predicates).await {
+                        ::std::result::Result::Ok(data) => data,
+                        ::std::result::Result::Err(data) => {
+                            return (
+                                hitbox::ResponseCachePolicy::Error(data),
+                                ::std::vec::Vec::new(),
+                            );
+                        }
+                    };
+                    match predicates.check(data).await {
                         ::std::result::Result::Ok(
                             hitbox::predicate::PredicateResult::Cacheable(data),
                         ) => {
@@ -164,7 +188,7 @@ impl<'a> CacheableResponseImpl<'a> {
                                         ::std::result::Result::Err(rejected) => {
                                             let (data, _rejection) = rejected.into_parts();
                                             return (
-                                                hitbox::CachePolicy::NonCacheable(data),
+                                                hitbox::ResponseCachePolicy::NonCacheable(data),
                                                 ::std::vec::Vec::new(),
                                             );
                                         }
@@ -178,7 +202,7 @@ impl<'a> CacheableResponseImpl<'a> {
                                 #(#field_idents: data.#field_idents,)*
                             };
                             (
-                                hitbox::CachePolicy::Cacheable(
+                                hitbox::ResponseCachePolicy::Cacheable(
                                     hitbox::CacheValue::from_config(cached, config),
                                 ),
                                 tags,
@@ -187,7 +211,7 @@ impl<'a> CacheableResponseImpl<'a> {
                         ::std::result::Result::Ok(
                             hitbox::predicate::PredicateResult::NonCacheable(data),
                         ) => {
-                            (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
+                            (hitbox::ResponseCachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }
                         // The predicate could not evaluate the response: serve
                         // it, do not store it
@@ -198,7 +222,7 @@ impl<'a> CacheableResponseImpl<'a> {
                                 reason = failure.message(),
                                 "Response predicate failed, the response is not stored"
                             );
-                            (hitbox::CachePolicy::NonCacheable(data), ::std::vec::Vec::new())
+                            (hitbox::ResponseCachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }
                     }
                 }

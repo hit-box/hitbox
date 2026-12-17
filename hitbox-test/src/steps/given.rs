@@ -65,9 +65,9 @@ struct CacheBehaviorPolicy {
 
 impl From<CacheBehaviorPolicy> for policy::CacheBehaviorPolicy {
     fn from(s: CacheBehaviorPolicy) -> Self {
-        policy::CacheBehaviorPolicy {
-            stale: s.stale.into(),
-        }
+        let mut policy = policy::CacheBehaviorPolicy::default();
+        policy.stale = s.stale.into();
+        policy
     }
 }
 
@@ -98,13 +98,13 @@ impl Default for EnabledCacheConfig {
 
 impl From<EnabledCacheConfig> for policy::EnabledCacheConfig {
     fn from(s: EnabledCacheConfig) -> Self {
-        policy::EnabledCacheConfig {
-            ttl: s.ttl,
-            stale: s.stale,
-            policy: s.policy.into(),
-            concurrency: s.concurrency,
-            tag_invalidation: s.tag_invalidation.into(),
-        }
+        let mut config = policy::EnabledCacheConfig::default();
+        config.ttl = s.ttl;
+        config.stale = s.stale;
+        config.policy = s.policy.into();
+        config.concurrency = s.concurrency;
+        config.tag_invalidation = s.tag_invalidation.into();
+        config
     }
 }
 

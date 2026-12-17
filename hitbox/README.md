@@ -88,6 +88,11 @@ Predicates implement the [`Predicate`] trait, which takes a request or response 
 request then bypasses the cache, and a response is not stored. They can be combined using
 AND (chaining), OR, and NOT logic; NOT keeps a failure a failure.
 
+**Error predicates** detect an upstream error, such as a JSON body with an `errors` field. A
+response they match or cannot evaluate, or one that reports an error itself (an HTTP 5xx, a
+Rust `Err`), is served and never stored, so a refresh that gets an error keeps the cached
+entry. A config has none by default ([`Never`]); set them with `ConfigBuilder::error_predicate`.
+
 #### Extractor
 
 An [`Extractor`] creates the cache key from request components.

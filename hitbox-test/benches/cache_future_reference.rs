@@ -20,7 +20,7 @@ use hitbox::CacheableResponse;
 use hitbox::concurrency::NoopConcurrencyManager;
 use hitbox::fsm::CacheFuture;
 use hitbox::offload::OffloadManager;
-use hitbox::policy::{EnabledCacheConfig, PolicyConfig};
+use hitbox::policy::PolicyConfig;
 use hitbox::predicate::Predicate;
 use hitbox_backend::composition::policy::{
     CompositionPolicy, OptimisticParallelWritePolicy, RaceReadPolicy, RefillPolicy,
@@ -213,13 +213,11 @@ fn create_extractors() -> impl hitbox::Extractor<Subject = BenchRequest> + Send 
 
 /// Create cache policy (enabled with 5 min TTL)
 fn create_policy() -> Arc<PolicyConfig> {
-    Arc::new(PolicyConfig::Enabled(EnabledCacheConfig {
-        ttl: Some(Duration::from_secs(300)),
-        stale: None,
-        policy: Default::default(),
-        concurrency: None,
-        tag_invalidation: Default::default(),
-    }))
+    Arc::new(
+        PolicyConfig::builder()
+            .ttl(Duration::from_secs(300))
+            .build(),
+    )
 }
 
 /// Extend request predicates with body jq predicate

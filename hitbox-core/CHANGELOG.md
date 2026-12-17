@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `CacheableResponse::is_error` (`false` by default), `check_error` and the `Never` predicate: a response that reports an error itself, or that the error predicates of a config match or cannot evaluate, is an upstream error ([#352](https://github.com/hit-box/hitbox/pull/352))
 - `PredicateFailed` and `PredicateFailure`, the error of `Predicate::check`; `NonCacheableReason::PredicateFailed` and `NonCacheableRequest::predicate_failed` ([#351](https://github.com/hit-box/hitbox/pull/351))
 - `KeyValue`, the byte value of a key part; `KeyParts::extend()`, `CacheKey::from_groups()` and `CacheKey::groups()` ([#349](https://github.com/hit-box/hitbox/pull/349))
 - `KeyScope` and `KeyKind`: a key holds the scope of its config (a name or a position, never equal) and its version apart from the prefix and version of the request, and a tag key never equals a data key; `CacheKey::scoped()`, `scope()`, `scope_version()`, `kind()` and `with_kind()` ([#349](https://github.com/hit-box/hitbox/pull/349))
@@ -17,6 +18,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CacheValue` carries its creation time and optional tags: `with_created()`, `created()`, `with_creation_time()`, `with_tags()`, `with_optional_tags()`, `tags()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
+- **Breaking:** `ResponseCachePolicy` is an enum with `Cacheable`, `NonCacheable` and `Error`, and `CacheableResponse::cache_policy` takes the error predicates: an upstream error (a Rust `Err` too) is served and not stored, so an entry that the key has stays ([#352](https://github.com/hit-box/hitbox/pull/352))
+- **Breaking:** `CacheConfig` gains the `ErrorPredicate` associated type and `error_predicates()`: predicates that detect an upstream error, in addition to `CacheableResponse::is_error` ([#352](https://github.com/hit-box/hitbox/pull/352))
+- **Breaking:** `CacheStatus`, `StalePolicy`, `CacheBehaviorPolicy` and `EnabledCacheConfig` are `#[non_exhaustive]`; build the structs with `PolicyConfig::builder()` or from `Default` ([#352](https://github.com/hit-box/hitbox/pull/352))
 - **Breaking:** `Predicate::check` returns `Result<PredicateResult<Subject>, PredicateFailed<Subject>>`: a predicate that cannot evaluate its input fails, the request bypasses the cache and a response is not stored; `Not`, `And` and `Or` pass a failure on, so `Not` cannot turn it into cacheable; `PredicateResult::and_then` returns the `Result` ([#351](https://github.com/hit-box/hitbox/pull/351))
 - `CacheableRequest::cache_policy` documents the order of its checks: the predicates first, then the extractors, only for a request that the predicates accept ([#350](https://github.com/hit-box/hitbox/pull/350))
 - **Breaking:** key part values are bytes: `KeyPart::new` takes `impl Into<KeyValue>`, `KeyPart::value()` returns `Option<&[u8]>` (`value_str()` for text) ([#349](https://github.com/hit-box/hitbox/pull/349))

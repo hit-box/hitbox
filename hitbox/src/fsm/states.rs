@@ -601,16 +601,18 @@ impl PollUpstream {
     /// *started*, not when its response was processed. Otherwise a tag
     /// invalidated while the upstream was still reading the old data would
     /// predate the entry and never expire it.
-    pub fn transition<Res, ResP, ResTE>(
+    pub fn transition<Res, ResP, ErrP, ResTE>(
         self,
         upstream_result: Res,
         predicates: ResP,
+        error_predicates: ErrP,
         response_tag_extractor: ResTE,
         policy: &PolicyConfig,
     ) -> PollUpstreamTransition<Res>
     where
         Res: CacheableResponse + Send + 'static,
         ResP: Predicate<Subject = Res::Subject> + Send + Sync + 'static,
+        ErrP: Predicate<Subject = Res::Subject> + Send + Sync + 'static,
         ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync + 'static,
     {
         // Record upstream duration metric
@@ -634,13 +636,20 @@ impl PollUpstream {
                 PollUpstreamTransition::CheckResponseCachePolicy {
                     cache_policy_future: Box::pin(async move {
                         let (policy, tags) = upstream_result
-                            .cache_policy(predicates, response_tag_extractor, &entity_config)
+                            .cache_policy(
+                                predicates,
+                                error_predicates,
+                                response_tag_extractor,
+                                &entity_config,
+                            )
                             .await;
                         let policy = match policy {
-                            CachePolicy::Cacheable(value) => CachePolicy::Cacheable(
-                                value.with_creation_time(upstream_started_at),
-                            ),
-                            non_cacheable => non_cacheable,
+                            ResponseCachePolicy::Cacheable(value) => {
+                                ResponseCachePolicy::Cacheable(
+                                    value.with_creation_time(upstream_started_at),
+                                )
+                            }
+                            not_stored => not_stored,
                         };
                         (policy, Some(tags))
                     }),
@@ -704,7 +713,8 @@ impl CheckResponseCachePolicy {
                 "fsm.CheckResponseCachePolicy",
                 cache.key = %cache_key,
                 concurrency.permit = has_permit,
-                cache.cacheable = field::Empty
+                cache.cacheable = field::Empty,
+                upstream.error = field::Empty
             ),
         }
     }
@@ -715,9 +725,12 @@ impl CheckResponseCachePolicy {
     /// the response tag extractor (if configured). When `Some`, the tags are
     /// attached to the `CacheValue` before write so they can be checked for
     /// invalidation on future reads.
+    ///
+    /// An upstream error is served and not written, as a non-cacheable response
+    /// is: an entry that the key already has stays as it is.
     pub fn transition<Res, B, C>(
         self,
-        policy: CachePolicy<CacheValue<Res::Cached>, Res>,
+        policy: ResponseCachePolicy<Res>,
         response_tags: Option<Vec<CacheTag>>,
         backend: Arc<B>,
         concurrency_manager: &C,
@@ -731,11 +744,11 @@ impl CheckResponseCachePolicy {
         // Record cacheable decision to span
         self.span.record(
             "cache.cacheable",
-            matches!(&policy, CachePolicy::Cacheable(_)),
+            matches!(&policy, ResponseCachePolicy::Cacheable(_)),
         );
 
         match policy {
-            CachePolicy::Cacheable(cache_value) => {
+            ResponseCachePolicy::Cacheable(cache_value) => {
                 if self.permit.is_some() {
                     concurrency_manager.resolve(&self.cache_key, &cache_value);
                 }
@@ -758,7 +771,23 @@ impl CheckResponseCachePolicy {
                     update_cache_future,
                 }
             }
-            CachePolicy::NonCacheable(response) => {
+            ResponseCachePolicy::NonCacheable(response) => {
+                if self.permit.is_some() {
+                    concurrency_manager.cleanup(&self.cache_key);
+                }
+                CheckResponseCachePolicyTransition::Response(Response {
+                    response,
+                    ctx: self.ctx,
+                    span: Span::none(),
+                })
+            }
+            ResponseCachePolicy::Error(response) => {
+                self.span.record("upstream.error", true);
+                debug!(
+                    parent: &self.span,
+                    cache.key = %self.cache_key,
+                    "Upstream error, the response is not stored"
+                );
                 if self.permit.is_some() {
                     concurrency_manager.cleanup(&self.cache_key);
                 }
@@ -1247,18 +1276,6 @@ impl<Req, U> HandleStale<Req, U> {
         };
 
         match stale_policy {
-            StalePolicy::Return => {
-                self.span.record("stale.policy", "return");
-                ctx.set_status(CacheStatus::Stale);
-                HandleStaleResult {
-                    transition: HandleStaleTransition::Response(Response {
-                        response,
-                        ctx,
-                        span: Span::none(),
-                    }),
-                    offload_data: None,
-                }
-            }
             StalePolicy::Revalidate => {
                 self.span.record("stale.policy", "revalidate");
                 ctx.set_status(CacheStatus::Miss);
@@ -1286,6 +1303,20 @@ impl<Req, U> HandleStale<Req, U> {
                         cache_key: self.cache_key,
                         upstream: self.upstream,
                     }),
+                }
+            }
+            // `StalePolicy::Return`, and a policy that this version does not know:
+            // return the stale value, as the default policy does
+            _ => {
+                self.span.record("stale.policy", "return");
+                ctx.set_status(CacheStatus::Stale);
+                HandleStaleResult {
+                    transition: HandleStaleTransition::Response(Response {
+                        response,
+                        ctx,
+                        span: Span::none(),
+                    }),
+                    offload_data: None,
                 }
             }
         }

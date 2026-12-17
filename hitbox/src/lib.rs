@@ -45,9 +45,9 @@ pub use hitbox_core::{
     And, BackendLabel, CacheKey, CachePolicy, CacheState, CacheValue, Cacheable,
     CacheablePolicyData, CacheableRequest, CacheableResponse, DisabledOffload, EntityPolicyConfig,
     Extractor, ExtractorRejected, ExtractorRejection, KeyKind, KeyPart, KeyParts, KeyScope,
-    KeyValue, Neutral, NonCacheableReason, NonCacheableRequest, Not, Offload, OffloadKey, Or,
-    Predicate, PredicateExt, PredicateFailed, PredicateFailure, Raw, RequestCachePolicy,
-    ResponseCachePolicy, Upstream,
+    KeyValue, Neutral, Never, NonCacheableReason, NonCacheableRequest, Not, Offload, OffloadKey,
+    Or, Predicate, PredicateExt, PredicateFailed, PredicateFailure, Raw, RequestCachePolicy,
+    ResponseCachePolicy, Upstream, check_error,
 };
 
 /// Hidden re-export of serde for derive macro generated code.
@@ -98,10 +98,11 @@ pub mod policy;
 /// - [`Predicate`] trait — determines if a request/response should be cached
 /// - [`And`], [`Or`], [`Not`] — logical combinators for composing predicates
 /// - [`Neutral`] — a predicate that always returns `Cacheable`
+/// - [`Never`] — a predicate that never matches, the default error predicate
 pub mod predicate {
     pub use hitbox_core::predicate::{
-        And, Neutral, Not, Or, Predicate, PredicateExt, PredicateFailed, PredicateFailure,
-        PredicateResult, combinators, neutral,
+        And, Neutral, Never, Not, Or, Predicate, PredicateExt, PredicateFailed, PredicateFailure,
+        PredicateResult, combinators, neutral, never,
     };
 }
 

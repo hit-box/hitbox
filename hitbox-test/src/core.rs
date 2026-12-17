@@ -20,7 +20,7 @@ use anyhow::Error;
 use axum_test::{TestResponse, TestServer};
 use cucumber::World;
 use cucumber::gherkin::Step;
-use hitbox::{Extractor, Predicate};
+use hitbox::{Extractor, Never, Predicate};
 use hurl::http::{Body, RequestSpec, Url};
 
 /// The query of a hurl URL, as written in the scenario.
@@ -56,6 +56,7 @@ pub type TestCacheConfig = Config<
     Arc<BoxExtractor>,
     Arc<BoxRequestTagExtractor>,
     Arc<BoxResponseTagExtractor>,
+    Never<CacheableHttpResponse<axum::body::Body>>,
 >;
 
 /// Holds cache configuration components that can be modified by test steps.

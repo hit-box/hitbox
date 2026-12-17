@@ -105,6 +105,7 @@ pub type ConcurrencyLimit = NonZeroU8;
 
 /// Policy for handling stale cache entries.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, Default)]
+#[non_exhaustive]
 pub enum StalePolicy {
     /// Return stale data without any revalidation.
     #[default]
@@ -146,14 +147,22 @@ pub enum TagInvalidation {
 }
 
 /// Cache behavior policy configuration.
+///
+/// Build it from [`Default`] and set its fields: it is `#[non_exhaustive]`, so
+/// later versions can add fields.
 #[derive(Debug, Clone, Eq, PartialEq, Default)]
+#[non_exhaustive]
 pub struct CacheBehaviorPolicy {
     /// How to handle stale cache entries.
     pub stale: StalePolicy,
 }
 
 /// Enabled cache configuration with TTL, stale window, and behavior settings.
+///
+/// Build it with [`PolicyConfig::builder`], or from [`Default`] and set its
+/// fields: it is `#[non_exhaustive]`, so later versions can add fields.
 #[derive(Debug, Clone, Eq, PartialEq)]
+#[non_exhaustive]
 pub struct EnabledCacheConfig {
     /// Total time-to-live for the cache entry.
     /// After this duration the entry expires and becomes invalid.

@@ -258,6 +258,17 @@ Feature: Selective Cache FSM Behavior
     And all responses should equal 100
     And cache should be empty
 
+  @selective @upstream-error
+  Scenario: Upstream error in the matched config - upstream called but not cached
+    Given 1 selective configs
+    And config 1 request is cacheable
+    And config 1 upstream response is an error
+    And cache is empty
+    When 1 selective request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+
   @selective @multi-config @response-non-cacheable
   Scenario: Second config matches but response non-cacheable
     Given 2 selective configs

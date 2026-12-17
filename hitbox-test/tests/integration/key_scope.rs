@@ -18,8 +18,8 @@ use hitbox::fsm::{CacheFuture, SelectiveCacheFuture};
 use hitbox::policy::PolicyConfig;
 use hitbox::{
     CacheKey, CacheValue, CacheablePolicyData, CacheableRequest, Config, ConfigBuilder, Extractor,
-    ExtractorRejected, KeyPart, KeyParts, KeyScope, Neutral, Predicate, RequestCachePolicy,
-    SelectiveConfig, Upstream,
+    ExtractorRejected, KeyPart, KeyParts, KeyScope, Neutral, Never, NotSet, Predicate,
+    RequestCachePolicy, SelectiveConfig, Upstream,
 };
 use hitbox_core::DisabledOffload;
 use hitbox_core::tag::{CacheTag, NeutralTagExtractor, TagExtractor};
@@ -40,6 +40,7 @@ fn config(
     FixedKeyExtractor,
     FixedRequestTags,
     FixedResponseTags,
+    NotSet,
 > {
     Config::builder()
         .request_predicate(ConfigurableRequestPredicate {
@@ -306,6 +307,7 @@ async fn a_refresh_writes_its_key_in_its_scope() {
             cacheable: true,
             fails: false,
         },
+        Never::new(),
         NeutralTagExtractor::default(),
         Arc::new(policy()),
     );

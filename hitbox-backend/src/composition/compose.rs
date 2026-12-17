@@ -139,7 +139,7 @@ mod tests {
     use hitbox_core::tag::{CacheTag, TagExtractor};
     use hitbox_core::{
         BoxContext, CacheContext, CacheKey, CachePolicy, CacheValue, CacheableResponse,
-        EntityPolicyConfig, Predicate, Raw,
+        EntityPolicyConfig, Predicate, Raw, ResponseCachePolicy,
     };
     use serde::{Deserialize, Serialize};
     use smol_str::SmolStr;
@@ -227,14 +227,16 @@ mod tests {
         type IntoCachedFuture = std::future::Ready<CachePolicy<Self::Cached, Self>>;
         type FromCachedFuture = std::future::Ready<Self>;
 
-        async fn cache_policy<P, TE>(
+        async fn cache_policy<P, EP, TE>(
             self,
             _predicate: P,
+            _error_predicates: EP,
             _tag_extractor: Option<TE>,
             _config: &EntityPolicyConfig,
-        ) -> (CachePolicy<CacheValue<Self::Cached>, Self>, Vec<CacheTag>)
+        ) -> (ResponseCachePolicy<Self>, Vec<CacheTag>)
         where
             P: Predicate<Subject = Self::Subject> + Send + Sync,
+            EP: Predicate<Subject = Self::Subject> + Send + Sync,
             TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
         {
             unimplemented!()

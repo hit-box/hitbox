@@ -5,8 +5,9 @@ use std::fmt::Debug;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
+use hitbox::predicate::Never;
 use hitbox::tag::NeutralTagExtractor;
-use hitbox::{CachePolicy, CacheableResponse, EntityPolicyConfig};
+use hitbox::{CacheableResponse, EntityPolicyConfig, ResponseCachePolicy};
 use hitbox_http::predicates::NeutralResponsePredicate;
 use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation};
 use hitbox_http::predicates::response::BodyPredicate;
@@ -65,12 +66,13 @@ async fn a_failed_jq_response_predicate_logs_no_body_values() {
         let (policy, _) = CacheableHttpResponse::from_response(response)
             .cache_policy(
                 predicate,
+                Never::new(),
                 Some(NeutralTagExtractor::default()),
                 &EntityPolicyConfig::default(),
             )
             .await;
 
-        assert!(matches!(policy, CachePolicy::NonCacheable(_)));
+        assert!(matches!(policy, ResponseCachePolicy::NonCacheable(_)));
     }
 
     let events = events.0.lock().unwrap();

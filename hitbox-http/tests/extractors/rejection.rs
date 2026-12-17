@@ -7,11 +7,11 @@ use std::marker::PhantomData;
 use async_trait::async_trait;
 use bytes::Bytes;
 use futures::stream::{self, Iter};
-use hitbox::predicate::{Neutral, Not};
+use hitbox::predicate::{Neutral, Never, Not};
 use hitbox::tag::{CacheTag, ExtractorExt, NeutralTagExtractor, TagExtractor};
 use hitbox::{
     CacheKey, CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig, Extractor,
-    ExtractorRejected, ExtractorRejection, NonCacheableReason,
+    ExtractorRejected, ExtractorRejection, NonCacheableReason, ResponseCachePolicy,
 };
 use hitbox_http::extractors::NeutralExtractor;
 use hitbox_http::extractors::body::{BodyConfig, BodyExtractor};
@@ -62,12 +62,14 @@ async fn body_that_fails_to_read_rejects_the_key() {
     );
     assert!(rejection.message().contains("connection reset"));
 
-    // The request comes back for the upstream: its head, and the body in its error
-    // state
+    // The request comes back for the upstream: its head, and the body as the stream
+    // gave it, the bytes read and then the error
     let request = request.into_request();
     assert_eq!(request.method(), "POST");
     assert_eq!(request.uri().path(), "/upload");
     let mut body = request.into_body();
+    let read = body.frame().await.unwrap().unwrap().into_data().unwrap();
+    assert_eq!(read, Bytes::from_static(b"partial"));
     assert!(body.frame().await.unwrap().is_err());
 }
 
@@ -390,12 +392,13 @@ async fn response_with_rejected_tags_is_not_stored() {
     let (policy, tags) = CacheableHttpResponse::from_response(response)
         .cache_policy(
             Neutral::new(),
+            Never::new(),
             Some(RejectingTags(PhantomData)),
             &EntityPolicyConfig::default(),
         )
         .await;
 
-    let CachePolicy::NonCacheable(response) = policy else {
+    let ResponseCachePolicy::NonCacheable(response) = policy else {
         panic!("a response with rejected tags must not be stored");
     };
     // The response is still served as it came

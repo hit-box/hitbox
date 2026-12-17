@@ -44,6 +44,10 @@ where
     pub version: u32,
     pub request_predicates: ArcRequestPredicate<ReqBody>,
     pub response_predicates: ArcResponsePredicate<ResBody>,
+    /// Predicates that detect an upstream error in a response, in addition to a
+    /// 5xx ([`CacheConfig::error_predicates`]). [`Never`](hitbox::Never) by default: only a 5xx
+    /// is an error.
+    pub error_predicates: ArcResponsePredicate<ResBody>,
     pub extractors: ArcRequestExtractor<ReqBody>,
     pub request_tag_extractors: ArcRequestTagExtractor<ReqBody>,
     pub response_tag_extractors: ArcResponseTagExtractor<ResBody>,
@@ -61,6 +65,7 @@ where
             .field("version", &self.version)
             .field("request_predicates", &"...")
             .field("response_predicates", &"...")
+            .field("error_predicates", &"...")
             .field("extractors", &"...")
             .field("policy", &self.policy)
             .finish()
@@ -78,6 +83,7 @@ where
             version: self.version,
             request_predicates: Arc::clone(&self.request_predicates),
             response_predicates: Arc::clone(&self.response_predicates),
+            error_predicates: Arc::clone(&self.error_predicates),
             extractors: Arc::clone(&self.extractors),
             request_tag_extractors: Arc::clone(&self.request_tag_extractors),
             response_tag_extractors: Arc::clone(&self.response_tag_extractors),
@@ -114,6 +120,7 @@ where
 {
     type RequestPredicate = ArcRequestPredicate<ReqBody>;
     type ResponsePredicate = ArcResponsePredicate<ResBody>;
+    type ErrorPredicate = ArcResponsePredicate<ResBody>;
     type Extractor = ArcRequestExtractor<ReqBody>;
     type RequestTagExtractor = ArcRequestTagExtractor<ReqBody>;
     type ResponseTagExtractor = ArcResponseTagExtractor<ResBody>;
@@ -124,6 +131,10 @@ where
 
     fn response_predicates(&self) -> Self::ResponsePredicate {
         Arc::clone(&self.response_predicates)
+    }
+
+    fn error_predicates(&self) -> Self::ErrorPredicate {
+        Arc::clone(&self.error_predicates)
     }
 
     fn extractors(&self) -> Self::Extractor {
@@ -189,6 +200,7 @@ where
     version: u32,
     request_predicates: Option<ArcRequestPredicate<ReqBody>>,
     response_predicates: Option<ArcResponsePredicate<ResBody>>,
+    error_predicates: Option<ArcResponsePredicate<ResBody>>,
     extractors: Option<ArcRequestExtractor<ReqBody>>,
     request_tag_extractors: Option<ArcRequestTagExtractor<ReqBody>>,
     response_tag_extractors: Option<ArcResponseTagExtractor<ResBody>>,
@@ -207,6 +219,7 @@ where
             version: 0,
             request_predicates: None,
             response_predicates: None,
+            error_predicates: None,
             extractors: None,
             request_tag_extractors: None,
             response_tag_extractors: None,
@@ -247,6 +260,42 @@ where
     {
         Self {
             response_predicates: Some(Arc::new(predicate)),
+            ..self
+        }
+    }
+
+    /// Set the error predicates: they detect an upstream error in a response, in
+    /// addition to a 5xx. An error is served and not stored.
+    ///
+    /// Error predicates run before the response predicates, so a body size limit
+    /// among the response predicates does not bound them: a jq check here reads
+    /// the whole body, and waits on a stream that stays open. Put a size limit
+    /// first in the error chain. Over the limit it says no, which means "not an
+    /// error", and the jq check does not read the body:
+    ///
+    /// ```
+    /// use bytes::Bytes;
+    /// use hitbox_configuration::Endpoint;
+    /// use hitbox_http::predicates::NeutralResponsePredicate;
+    /// use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation};
+    /// use hitbox_http::predicates::response::BodyPredicate;
+    /// use http_body_util::Full;
+    ///
+    /// let errors = NeutralResponsePredicate::new()
+    ///     .body(Operation::limit(64 * 1024))
+    ///     .body(Operation::Jq {
+    ///         filter: JqExpression::compile(".errors").unwrap(),
+    ///         operation: JqOperation::Exist,
+    ///     });
+    /// let endpoint: Endpoint<Full<Bytes>, Full<Bytes>> =
+    ///     Endpoint::builder().error_predicate(errors).build();
+    /// ```
+    pub fn error_predicate<P>(self, predicate: P) -> Self
+    where
+        P: Predicate<Subject = CacheableHttpResponse<ResBody>> + Send + Sync + 'static,
+    {
+        Self {
+            error_predicates: Some(Arc::new(predicate)),
             ..self
         }
     }
@@ -312,6 +361,7 @@ where
             response_predicates: self
                 .response_predicates
                 .unwrap_or(default.response_predicates),
+            error_predicates: self.error_predicates.unwrap_or(default.error_predicates),
             extractors: self.extractors.unwrap_or(default.extractors),
             request_tag_extractors: self
                 .request_tag_extractors

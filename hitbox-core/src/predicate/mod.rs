@@ -31,6 +31,7 @@
 
 pub mod combinators;
 pub mod neutral;
+pub mod never;
 
 use std::borrow::Cow;
 use std::fmt;
@@ -41,6 +42,7 @@ use async_trait::async_trait;
 
 pub use combinators::{And, Not, Or, PredicateExt};
 pub use neutral::Neutral;
+pub use never::Never;
 
 /// Why a predicate could not evaluate its input.
 ///

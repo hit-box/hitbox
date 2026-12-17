@@ -310,6 +310,7 @@ impl ExtractKey {
         let upstream = upstream.take().expect(TAKE_ERROR);
         let config = &configs.configs()[self.config_index];
         let response_predicates = config.response_predicates();
+        let error_predicates = config.error_predicates();
         let response_tag_extractor = config.response_tag_extractors();
         let policy = config.policy();
         let offload = offload.take().expect(TAKE_ERROR);
@@ -326,7 +327,8 @@ impl ExtractKey {
             policy,
             offload,
             concurrency_manager,
-        );
+        )
+        .with_error_predicates(error_predicates);
 
         ExtractKeyTransition::RunCacheFuture { inner }
     }

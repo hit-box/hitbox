@@ -1149,3 +1149,71 @@ mod partial_buffered_body {
         assert!(matches!(remaining, Remaining::Error(Some(_))));
     }
 }
+
+// ---------------------------------------------------------------------------
+// collect() on a stream error keeps every byte read before the error
+// ---------------------------------------------------------------------------
+
+mod collect_error {
+    use super::*;
+    use std::io::{Error, ErrorKind};
+
+    fn reset() -> Error {
+        Error::new(ErrorKind::ConnectionReset, "reset")
+    }
+
+    /// The data frames of `body` up to its first error, and whether an error came.
+    async fn frames_until_error(mut body: BufferedBody<IoErrorStream>) -> (Vec<u8>, bool) {
+        let mut data = Vec::new();
+        while let Some(frame) = body.frame().await {
+            match frame {
+                Ok(frame) => {
+                    if let Ok(chunk) = frame.into_data() {
+                        data.extend_from_slice(&chunk);
+                    }
+                }
+                Err(_) => return (data, true),
+            }
+        }
+        (data, false)
+    }
+
+    #[tokio::test]
+    async fn passthrough_keeps_the_bytes_read_before_the_error() {
+        let body = BufferedBody::Passthrough(make_stream_with_error(&["first", "second"], reset()));
+
+        let Err(body) = body.collect().await else {
+            panic!("a stream that fails must not collect");
+        };
+
+        assert_eq!(
+            frames_until_error(body).await,
+            (b"firstsecond".to_vec(), true)
+        );
+    }
+
+    #[tokio::test]
+    async fn partial_keeps_its_prefix_and_the_bytes_read_before_the_error() {
+        let partial = PartialBufferedBody::new(
+            Some(Bytes::from("ab")),
+            Remaining::Body(make_stream_with_error(&["cd"], reset())),
+        );
+
+        let Err(body) = BufferedBody::Partial(partial).collect().await else {
+            panic!("a stream that fails must not collect");
+        };
+
+        assert_eq!(frames_until_error(body).await, (b"abcd".to_vec(), true));
+    }
+
+    #[tokio::test]
+    async fn an_error_before_any_byte_gives_the_error_alone() {
+        let body = BufferedBody::Passthrough(make_stream_with_error(&[], reset()));
+
+        let Err(body) = body.collect().await else {
+            panic!("a stream that fails must not collect");
+        };
+
+        assert_eq!(frames_until_error(body).await, (Vec::new(), true));
+    }
+}

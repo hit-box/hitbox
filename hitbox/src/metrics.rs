@@ -249,11 +249,16 @@ pub fn record_context_metrics(ctx: &CacheContext, duration: Duration, revalidate
 
     // Record cache status counter
     let counter = match ctx.status {
-        crate::context::CacheStatus::Hit => *CACHE_HIT_COUNTER,
-        crate::context::CacheStatus::Miss => *CACHE_MISS_COUNTER,
-        crate::context::CacheStatus::Stale => *CACHE_STALE_COUNTER,
+        crate::context::CacheStatus::Hit => Some(*CACHE_HIT_COUNTER),
+        crate::context::CacheStatus::Miss => Some(*CACHE_MISS_COUNTER),
+        crate::context::CacheStatus::Stale => Some(*CACHE_STALE_COUNTER),
+        // A status that this version does not know has no counter of its own; the
+        // duration histogram above still carries it as a label
+        _ => None,
     };
-    metrics::counter!(counter, "backend" => backend.to_string()).increment(1);
+    if let Some(counter) = counter {
+        metrics::counter!(counter, "backend" => backend.to_string()).increment(1);
+    }
 
     // Record revalidation completion
     if revalidate {
