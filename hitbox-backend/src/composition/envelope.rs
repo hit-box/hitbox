@@ -230,6 +230,31 @@ pub(crate) enum CompositionEnvelope {
 }
 
 impl CompositionEnvelope {
+    /// Gives the value of each layer the creation time, expiry, stale time and tags
+    /// of `value`, the value that carries this envelope. The payloads stay.
+    ///
+    /// A format packs the payloads before the entry has its metadata, so the values
+    /// in a fresh envelope have none of their own.
+    pub(crate) fn with_metadata_of(self, value: &CacheValue<Raw>) -> Self {
+        let layer = |payload: CacheValue<Raw>| {
+            CacheValue::with_created(
+                payload.into_inner(),
+                value.created(),
+                value.expire(),
+                value.stale(),
+            )
+            .with_optional_tags(value.tags().cloned())
+        };
+        match self {
+            CompositionEnvelope::L1(l1) => CompositionEnvelope::L1(layer(l1)),
+            CompositionEnvelope::L2(l2) => CompositionEnvelope::L2(layer(l2)),
+            CompositionEnvelope::Both { l1, l2 } => CompositionEnvelope::Both {
+                l1: layer(l1),
+                l2: layer(l2),
+            },
+        }
+    }
+
     /// Serialize envelope to bytes using zero-copy repr(C) format.
     ///
     /// This avoids re-serializing the already-serialized payload data.

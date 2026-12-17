@@ -503,8 +503,9 @@ where
 
     #[tracing::instrument(skip(self, value), level = "trace")]
     async fn write(&self, key: &CacheKey, value: CacheValue<Raw>) -> BackendResult<()> {
-        // Unpack CompositionEnvelope using zero-copy format
-        let composition = CompositionEnvelope::deserialize(value.data())?;
+        // Unpack CompositionEnvelope using zero-copy format. The metadata of the entry is on
+        // the outer value: each layer stores it with its payload.
+        let composition = CompositionEnvelope::deserialize(value.data())?.with_metadata_of(&value);
 
         // Write to appropriate layers
         // In normal usage via CacheBackend::set, this is always Both variant
@@ -1086,8 +1087,9 @@ mod tests {
     use crate::format::{Format, JsonFormat};
     use crate::{Backend, CacheKeyFormat, Compressor, PassthroughCompressor};
     use async_trait::async_trait;
+    use bytes::Bytes;
     use chrono::Utc;
-    use hitbox_core::tag::{CacheTag, TagExtractor};
+    use hitbox_core::tag::{CacheTag, CacheTags, TagExtractor};
     use hitbox_core::{
         BoxContext, CacheContext, CachePolicy, CacheStatus, CacheValue, CacheableResponse,
         EntityPolicyConfig, Predicate, Raw, ResponseCachePolicy, ResponseSource,
@@ -1661,5 +1663,44 @@ mod tests {
             ctx.source(),
             &ResponseSource::Backend("outer.inner.moka".into())
         );
+    }
+
+    /// An envelope for one layer holds a payload without metadata of its own: the
+    /// layer gets the metadata of the value that carries the envelope.
+    #[tokio::test]
+    async fn single_layer_envelope_takes_the_metadata_of_its_value() {
+        let now = Utc::now();
+        let tags = CacheTags::new(Vec::new(), vec![CacheTag::new("product=8")]);
+        let payload = || CacheValue::new(Bytes::from_static(b"payload"), None, None);
+        let key = CacheKey::from_str("id", "1");
+
+        for (envelope, layer) in [
+            (CompositionEnvelope::L1(payload()), CompositionLayer::L1),
+            (CompositionEnvelope::L2(payload()), CompositionLayer::L2),
+        ] {
+            let l1 = TestBackend::new();
+            let l2 = TestBackend::new();
+            let backend = CompositionBackend::new(l1.clone(), l2.clone(), TestOffload);
+            let value = CacheValue::with_created(
+                envelope.serialize().unwrap(),
+                now - chrono::Duration::seconds(30),
+                Some(now + chrono::Duration::seconds(60)),
+                Some(now + chrono::Duration::seconds(20)),
+            )
+            .with_tags(tags.clone());
+            Backend::write(&backend, &key, value.clone()).await.unwrap();
+
+            let (written, skipped) = match layer {
+                CompositionLayer::L1 => (l1, l2),
+                CompositionLayer::L2 => (l2, l1),
+            };
+            let stored = written.read(&key).await.unwrap().unwrap();
+            assert_eq!(stored.data().as_ref(), b"payload");
+            assert_eq!(stored.created(), value.created());
+            assert_eq!(stored.expire(), value.expire());
+            assert_eq!(stored.stale(), value.stale());
+            assert_eq!(stored.tags(), value.tags());
+            assert!(skipped.read(&key).await.unwrap().is_none());
+        }
     }
 }
