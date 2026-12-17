@@ -72,4 +72,5 @@ criterion = "0.8"
 
 # SmallBox for inline trait objects
 smallbox = "0.8"
+smallvec = { version = "1.13", features = ["union"] }
 

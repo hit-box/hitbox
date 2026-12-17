@@ -233,6 +233,8 @@ async fn main() {
                 .query("limit")
                 .query("status"),
         )
+        // Both layers share one backend, so each gets its own key namespace
+        .namespace("task-list")
         .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
         .build();
 
@@ -254,6 +256,7 @@ async fn main() {
                 .method(MethodConfig::new())
                 .path("/tasks/{task_id}"),
         )
+        .namespace("task-details")
         .policy(
             PolicyConfig::builder()
                 .ttl(Duration::from_secs(300))

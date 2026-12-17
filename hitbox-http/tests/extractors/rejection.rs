@@ -10,7 +10,7 @@ use futures::stream::{self, Iter};
 use hitbox::predicate::{Neutral, Not};
 use hitbox::tag::{CacheTag, ExtractorExt, NeutralTagExtractor, TagExtractor};
 use hitbox::{
-    CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig, Extractor,
+    CacheKey, CachePolicy, CacheableRequest, CacheableResponse, EntityPolicyConfig, Extractor,
     ExtractorRejected, ExtractorRejection, NonCacheableReason,
 };
 use hitbox_http::extractors::NeutralExtractor;
@@ -138,37 +138,48 @@ fn request_with_uri(uri: &str) -> CacheableHttpRequest<Empty<Bytes>> {
 }
 
 #[tokio::test]
-async fn selected_query_parameter_that_is_not_utf8_rejects_the_key() {
-    // Lossy decoding would read `%FF` and `%FE` as one character, and the two
-    // requests would get one key. Any value of a repeated name counts
-    let cases = [
-        (NeutralExtractor::new().query("q"), "/search?q=%FF"),
-        (NeutralExtractor::new().query("q"), "/search?q=%FE"),
-        (
-            NeutralExtractor::new().query("q"),
-            "/search?q=rust&q=%C3%28",
-        ),
-        // A prefix selects names, so a name can hold the bytes
-        (
-            NeutralExtractor::new().query(QueryConfig::name(NameSelector::starts("filter"))),
-            "/search?filter%FF=1",
-        ),
-    ];
-    for (extractor, uri) in cases {
-        let rejected = extractor
+async fn selected_query_value_that_is_not_utf8_is_keyed_as_bytes() {
+    // A lossy reading would give `%FF` and `%FE` one key. The values keep their
+    // bytes, and every value of a repeated name counts
+    let mut keys = Vec::new();
+    for uri in ["/search?q=%FF", "/search?q=%FE", "/search?q=rust&q=%C3%28"] {
+        let parts = NeutralExtractor::new()
+            .query("q")
             .get(request_with_uri(uri))
             .await
-            .expect_err("a selected parameter that is not UTF-8 has no key");
-
-        let (request, rejection) = rejected.into_parts();
-        assert_eq!(rejection.source(), "query");
-        assert_eq!(
-            rejection.message(),
-            "a selected query parameter is not UTF-8 after percent-decoding"
-        );
-        // The request comes back unchanged for the upstream
-        assert_eq!(request.into_request().uri(), uri);
+            .unwrap_or_else(|_| panic!("{uri} has a key"));
+        let (_, key) = parts.into_cache_key();
+        keys.push(key);
     }
+    let values = |key: &CacheKey| -> Vec<Vec<u8>> {
+        key.parts()
+            .filter_map(|part| part.value().map(<[u8]>::to_vec))
+            .collect()
+    };
+    assert_eq!(values(&keys[0]), [b"\xff".to_vec()]);
+    assert_eq!(values(&keys[1]), [b"\xfe".to_vec()]);
+    assert_eq!(values(&keys[2]), [b"rust".to_vec(), b"\xc3(".to_vec()]);
+    assert_ne!(keys[0], keys[1]);
+}
+
+#[tokio::test]
+async fn selected_query_name_that_is_not_utf8_rejects_the_key() {
+    // A prefix selects names, so a name can hold the bytes. Names are text
+    let uri = "/search?filter%FF=1";
+    let rejected = NeutralExtractor::new()
+        .query(QueryConfig::name(NameSelector::starts("filter")))
+        .get(request_with_uri(uri))
+        .await
+        .expect_err("a selected name that is not UTF-8 has no key");
+
+    let (request, rejection) = rejected.into_parts();
+    assert_eq!(rejection.source(), "query");
+    assert_eq!(
+        rejection.message(),
+        "a selected query parameter name is not UTF-8 after percent-decoding"
+    );
+    // The request comes back unchanged for the upstream
+    assert_eq!(request.into_request().uri(), uri);
 }
 
 #[tokio::test]
@@ -185,7 +196,7 @@ async fn query_parameter_that_is_not_selected_does_not_reject_the_key() {
             .await
             .expect("the selected parameter is UTF-8")
             .into_cache_key();
-        let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value())).collect();
+        let parts: Vec<_> = key.parts().map(|p| (p.key(), p.value_str())).collect();
         assert_eq!(parts, [("q", Some("rust"))], "{uri}");
     }
 }
@@ -207,7 +218,7 @@ async fn query_with_nested_or_repeated_names_is_not_rejected() {
         let (_, key) = parts.into_cache_key();
         let q: Vec<_> = key.parts().filter(|part| part.key() == "q").collect();
         assert_eq!(q.len(), 1, "{uri}");
-        assert_eq!(q[0].value(), Some("rust"), "{uri}");
+        assert_eq!(q[0].value_str(), Some("rust"), "{uri}");
     }
 }
 
@@ -238,7 +249,7 @@ async fn request_with_a_key_is_cacheable() {
     let parts: Vec<_> = cacheable.key.parts().collect();
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "q");
-    assert_eq!(parts[0].value(), Some("rust"));
+    assert_eq!(parts[0].value_str(), Some("rust"));
     assert_eq!(cacheable.request.into_request().uri(), "/search?q=rust");
     assert!(tags.is_empty());
 }

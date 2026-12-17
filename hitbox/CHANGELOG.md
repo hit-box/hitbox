@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `ConfigBuilder::namespace()` and `version()`, and `CacheFuture::with_key_scope(KeyScope, version)`: configs that share a backend keep their keys apart, the prefix and version that a request set stay, and a version bump makes old entries miss ([#349](https://github.com/hit-box/hitbox/pull/349))
 - A request whose request tags a tag extractor rejects goes to the upstream like a request with a rejected key, in `CacheFuture` and in `SelectiveCacheFuture`, and is visible as the `cache.tag_rejected` span field, a debug event and the `hitbox_tag_rejected_total` counter with a `source` label; a response whose tags are rejected is served but not stored ([#348](https://github.com/hit-box/hitbox/pull/348))
 - A request whose cache key an extractor rejects goes to the upstream without a cache read or write, in `CacheFuture` and in `SelectiveCacheFuture` (later configs are not tried); both count it as a miss from the upstream, and it is visible as the `cache.key_rejected` span field, a debug event and the `hitbox_key_rejected_total` counter with a `source` label ([#344](https://github.com/hit-box/hitbox/pull/344))
 - Tag invalidation in the cache FSM: request tags are looked up concurrently with the cache read, response tags stored on an entry are checked after a hit, and an entry whose tag was invalidated after it was created is treated as a miss, as is any entry whose tag lookup fails. Entries are stamped with the time their upstream call started, so an invalidation issued during that call still expires them ([#280](https://github.com/hit-box/hitbox/pull/280))
@@ -13,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hitbox::tag` module re-exporting the tag primitives, and `TagInvalidation` in `hitbox::policy` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
+- `SelectiveCacheFuture` scopes each key to its config; a config without a name uses its position (never equal to a name), so tower and reqwest layers key under position `0` by default ([#349](https://github.com/hit-box/hitbox/pull/349))
 - **Breaking:** re-exports the new `Extractor::get` signature and `RequestCachePolicy` of hitbox-core, with `ExtractorRejected`, `ExtractorRejection`, `NonCacheableRequest` and `NonCacheableReason` ([#344](https://github.com/hit-box/hitbox/pull/344))
 - **Breaking:** `Config` and `ConfigBuilder` gain type parameters for the request and response tag extractors ([#280](https://github.com/hit-box/hitbox/pull/280))
 - **Breaking:** `CacheFuture::revalidate` takes the response tag extractor, so background revalidation re-tags the refreshed entry ([#280](https://github.com/hit-box/hitbox/pull/280))

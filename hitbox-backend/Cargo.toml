@@ -24,7 +24,7 @@ postcard = { workspace = true }
 rmp-serde = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true, features = ["attributes"] }
-serde_urlencoded = { version = "0.7.1", default-features = false }
+percent-encoding = "2"
 erased-serde = "0.4"
 bytes = { workspace = true }
 bytemuck = { version = "1.19", features = ["derive"] }
@@ -64,6 +64,7 @@ metrics-util = "0.20"
 smol_str = { workspace = true }
 chrono = { workspace = true }
 futures = { workspace = true }
+proptest = { version = "1.12", default-features = false, features = ["std"] }
 
 [[bench]]
 name = "key_size"

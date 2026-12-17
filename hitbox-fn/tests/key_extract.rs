@@ -49,7 +49,7 @@ fn test_newtype_struct() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "0"); // Default name for tuple field
-    assert_eq!(parts[0].value(), Some("42"));
+    assert_eq!(parts[0].value_str(), Some("42"));
 }
 
 #[test]
@@ -59,7 +59,7 @@ fn test_newtype_with_custom_name() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "tenant");
-    assert_eq!(parts[0].value(), Some("acme"));
+    assert_eq!(parts[0].value_str(), Some("acme"));
 }
 
 #[test]
@@ -84,9 +84,9 @@ fn test_struct_with_skip() {
 
     // Same key parts despite different request_id
     assert_eq!(parts1[0].key(), parts2[0].key());
-    assert_eq!(parts1[0].value(), parts2[0].value());
+    assert_eq!(parts1[0].value_str(), parts2[0].value_str());
     assert_eq!(parts1[1].key(), parts2[1].key());
-    assert_eq!(parts1[1].value(), parts2[1].value());
+    assert_eq!(parts1[1].value_str(), parts2[1].value_str());
 }
 
 #[test]
@@ -99,9 +99,9 @@ fn test_custom_field_names() {
 
     assert_eq!(parts.len(), 2);
     assert_eq!(parts[0].key(), "user");
-    assert_eq!(parts[0].value(), Some("1"));
+    assert_eq!(parts[0].value_str(), Some("1"));
     assert_eq!(parts[1].key(), "org");
-    assert_eq!(parts[1].value(), Some("2"));
+    assert_eq!(parts[1].value_str(), Some("2"));
 }
 
 #[test]
@@ -114,7 +114,7 @@ fn test_all_fields_skipped() {
     // When all fields are skipped, should return struct name marker
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "AllSkipped");
-    assert_eq!(parts[0].value(), None);
+    assert_eq!(parts[0].value_str(), None);
 }
 
 // =============================================================================
@@ -199,7 +199,7 @@ fn test_scalar_u64() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "u64");
-    assert_eq!(parts[0].value(), Some("42"));
+    assert_eq!(parts[0].value_str(), Some("42"));
 }
 
 #[test]
@@ -209,7 +209,7 @@ fn test_scalar_i32() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "i32");
-    assert_eq!(parts[0].value(), Some("-123"));
+    assert_eq!(parts[0].value_str(), Some("-123"));
 }
 
 #[test]
@@ -219,7 +219,7 @@ fn test_scalar_string() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "str");
-    assert_eq!(parts[0].value(), Some("hello"));
+    assert_eq!(parts[0].value_str(), Some("hello"));
 }
 
 #[test]
@@ -229,7 +229,7 @@ fn test_scalar_str() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "str");
-    assert_eq!(parts[0].value(), Some("world"));
+    assert_eq!(parts[0].value_str(), Some("world"));
 }
 
 #[test]
@@ -238,37 +238,37 @@ fn test_scalar_bool() {
     let parts_false = false.extract();
 
     assert_eq!(parts_true[0].key(), "bool");
-    assert_eq!(parts_true[0].value(), Some("true"));
-    assert_eq!(parts_false[0].value(), Some("false"));
+    assert_eq!(parts_true[0].value_str(), Some("true"));
+    assert_eq!(parts_false[0].value_str(), Some("false"));
 }
 
 #[test]
 fn test_scalar_remaining_numeric_types() {
     // u8, u16, u128, usize
     assert_eq!(42u8.extract()[0].key(), "u8");
-    assert_eq!(42u8.extract()[0].value(), Some("42"));
+    assert_eq!(42u8.extract()[0].value_str(), Some("42"));
 
     assert_eq!(1000u16.extract()[0].key(), "u16");
-    assert_eq!(1000u16.extract()[0].value(), Some("1000"));
+    assert_eq!(1000u16.extract()[0].value_str(), Some("1000"));
 
     assert_eq!(1u128.extract()[0].key(), "u128");
-    assert_eq!(1u128.extract()[0].value(), Some("1"));
+    assert_eq!(1u128.extract()[0].value_str(), Some("1"));
 
     assert_eq!(99usize.extract()[0].key(), "usize");
-    assert_eq!(99usize.extract()[0].value(), Some("99"));
+    assert_eq!(99usize.extract()[0].value_str(), Some("99"));
 
     // i8, i16, i128, isize
     assert_eq!((-1i8).extract()[0].key(), "i8");
-    assert_eq!((-1i8).extract()[0].value(), Some("-1"));
+    assert_eq!((-1i8).extract()[0].value_str(), Some("-1"));
 
     assert_eq!((-500i16).extract()[0].key(), "i16");
-    assert_eq!((-500i16).extract()[0].value(), Some("-500"));
+    assert_eq!((-500i16).extract()[0].value_str(), Some("-500"));
 
     assert_eq!(1i128.extract()[0].key(), "i128");
-    assert_eq!(1i128.extract()[0].value(), Some("1"));
+    assert_eq!(1i128.extract()[0].value_str(), Some("1"));
 
     assert_eq!(0isize.extract()[0].key(), "isize");
-    assert_eq!(0isize.extract()[0].value(), Some("0"));
+    assert_eq!(0isize.extract()[0].value_str(), Some("0"));
 }
 
 #[test]
@@ -280,7 +280,7 @@ fn test_key_extract_for_ref() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "u64");
-    assert_eq!(parts[0].value(), Some("42"));
+    assert_eq!(parts[0].value_str(), Some("42"));
 }
 
 #[test]
@@ -290,7 +290,7 @@ fn test_scalar_option_some() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "u64");
-    assert_eq!(parts[0].value(), Some("42"));
+    assert_eq!(parts[0].value_str(), Some("42"));
 }
 
 #[test]
@@ -300,7 +300,7 @@ fn test_scalar_option_none() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "none");
-    assert_eq!(parts[0].value(), None);
+    assert_eq!(parts[0].value_str(), None);
 }
 
 #[tokio::test]
@@ -356,7 +356,7 @@ fn test_reference_to_derived_struct() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "0");
-    assert_eq!(parts[0].value(), Some("42"));
+    assert_eq!(parts[0].value_str(), Some("42"));
 }
 
 #[test]
@@ -368,7 +368,7 @@ fn test_reference_to_scalar() {
 
     assert_eq!(parts.len(), 1);
     assert_eq!(parts[0].key(), "u64");
-    assert_eq!(parts[0].value(), Some("123"));
+    assert_eq!(parts[0].value_str(), Some("123"));
 }
 
 // =============================================================================
@@ -403,9 +403,9 @@ fn test_nested_single_part_fields() {
     // TenantId returns 1 part → key replaced with "tenant"
     assert_eq!(parts.len(), 2);
     assert_eq!(parts[0].key(), "user_id");
-    assert_eq!(parts[0].value(), Some("42"));
+    assert_eq!(parts[0].value_str(), Some("42"));
     assert_eq!(parts[1].key(), "tenant");
-    assert_eq!(parts[1].value(), Some("acme"));
+    assert_eq!(parts[1].value_str(), Some("acme"));
 }
 
 #[test]
@@ -423,11 +423,11 @@ fn test_nested_multi_part_field() {
     // u32 returns 1 part → key replaced with "page"
     assert_eq!(parts.len(), 3);
     assert_eq!(parts[0].key(), "req.user_id");
-    assert_eq!(parts[0].value(), Some("7"));
+    assert_eq!(parts[0].value_str(), Some("7"));
     assert_eq!(parts[1].key(), "req.tenant");
-    assert_eq!(parts[1].value(), Some("corp"));
+    assert_eq!(parts[1].value_str(), Some("corp"));
     assert_eq!(parts[2].key(), "page");
-    assert_eq!(parts[2].value(), Some("3"));
+    assert_eq!(parts[2].value_str(), Some("3"));
 }
 
 /// Three levels of nesting.
@@ -456,11 +456,11 @@ fn test_deeply_nested_structs() {
     // String returns 1 part → key replaced with "method"
     assert_eq!(parts.len(), 4);
     assert_eq!(parts[0].key(), "request.req.user_id");
-    assert_eq!(parts[0].value(), Some("1"));
+    assert_eq!(parts[0].value_str(), Some("1"));
     assert_eq!(parts[1].key(), "request.req.tenant");
-    assert_eq!(parts[1].value(), Some("t"));
+    assert_eq!(parts[1].value_str(), Some("t"));
     assert_eq!(parts[2].key(), "request.page");
-    assert_eq!(parts[2].value(), Some("5"));
+    assert_eq!(parts[2].value_str(), Some("5"));
     assert_eq!(parts[3].key(), "method");
-    assert_eq!(parts[3].value(), Some("GET"));
+    assert_eq!(parts[3].value_str(), Some("GET"));
 }

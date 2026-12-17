@@ -6,6 +6,7 @@ use hitbox_http::extractors::transform::Transform;
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
 use http::Request;
 use http_body_util::Empty;
+use regex::bytes::Regex;
 
 #[tokio::test]
 async fn test_request_query_extractor_some() {
@@ -23,7 +24,7 @@ async fn test_request_query_extractor_some() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let query_part = key_parts.iter().find(|p| p.key() == "key").unwrap();
-    assert_eq!(query_part.value(), Some("value"));
+    assert_eq!(query_part.value_str(), Some("value"));
 }
 
 #[tokio::test]
@@ -79,7 +80,7 @@ async fn test_request_query_extractor_from_string() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let page_part = key_parts.iter().find(|p| p.key() == "page").unwrap();
-    assert_eq!(page_part.value(), Some("5"));
+    assert_eq!(page_part.value_str(), Some("5"));
 }
 
 #[tokio::test]
@@ -117,13 +118,13 @@ async fn test_request_query_extractor_with_regex_value() {
     let request = CacheableHttpRequest::from_request(request);
     let extractor = NeutralExtractor::new().query(
         QueryConfig::name(NameSelector::exact("version"))
-            .value(ValueExtractor::Regex(regex::Regex::new(r"v(\d+)").unwrap())),
+            .value(ValueExtractor::Regex(Regex::new(r"v(\d+)").unwrap())),
     );
     let parts = extractor.get(request).await.unwrap();
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let version_part = key_parts.iter().find(|p| p.key() == "version").unwrap();
-    assert_eq!(version_part.value(), Some("3"));
+    assert_eq!(version_part.value_str(), Some("3"));
 }
 
 #[tokio::test]
@@ -143,7 +144,7 @@ async fn test_request_query_extractor_with_transform() {
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
     let search_part = key_parts.iter().find(|p| p.key() == "search").unwrap();
-    assert_eq!(search_part.value(), Some("hello"));
+    assert_eq!(search_part.value_str(), Some("hello"));
 }
 
 /// The key parts that `extractor` gives for a request with `uri`, as `(name, value)`.
@@ -162,7 +163,7 @@ where
     let (_subject, cache_key) = parts.into_cache_key();
     cache_key
         .parts()
-        .map(|part| (part.key().to_owned(), part.value().map(str::to_owned)))
+        .map(|part| (part.key().to_owned(), part.value_str().map(str::to_owned)))
         .collect()
 }
 
@@ -270,14 +271,16 @@ async fn test_request_query_extractor_regex_miss_rejects_the_key() {
     // Dropping `beta` would give these requests the key of `?v=v1`, while an
     // upstream that reads the last value sees `beta`
     let exact = || {
-        NeutralExtractor::new().query(QueryConfig::name(NameSelector::exact("v")).value(
-            ValueExtractor::Regex(regex::Regex::new(r"^v([0-9]+)$").unwrap()),
-        ))
+        NeutralExtractor::new().query(
+            QueryConfig::name(NameSelector::exact("v"))
+                .value(ValueExtractor::Regex(Regex::new(r"^v([0-9]+)$").unwrap())),
+        )
     };
     let prefix = || {
-        NeutralExtractor::new().query(QueryConfig::name(NameSelector::starts("v")).value(
-            ValueExtractor::Regex(regex::Regex::new(r"^v([0-9]+)$").unwrap()),
-        ))
+        NeutralExtractor::new().query(
+            QueryConfig::name(NameSelector::starts("v"))
+                .value(ValueExtractor::Regex(Regex::new(r"^v([0-9]+)$").unwrap())),
+        )
     };
     for uri in ["/p?v=v1&v=beta", "/p?v=beta&v=v1", "/p?v=beta"] {
         for extractor in [exact(), prefix()] {

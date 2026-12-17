@@ -38,6 +38,30 @@ pub trait CacheConfig<Req, Res> {
     fn response_tag_extractors(&self) -> Self::ResponseTagExtractor;
     /// Returns TTL and behavior policy for cached entries.
     fn policy(&self) -> Arc<PolicyConfig>;
+
+    /// Returns the name of this config: the scope of its cache keys
+    /// ([`KeyScope::Name`](crate::KeyScope::Name)).
+    ///
+    /// Configs that share a backend need different scopes, or two of them can
+    /// build the same key for different requests. The scope is a field of the key
+    /// of its own: the prefix and the version that a request sets stay.
+    ///
+    /// Empty by default: the selective state machine then scopes the keys by the
+    /// config's position ([`KeyScope::Position`](crate::KeyScope::Position)),
+    /// which never equals a name. A position belongs to the place in the list:
+    /// after a reorder, a config can read the entries that another config stored
+    /// at its place, for requests with the same key parts, until they expire.
+    /// Name the configs, or raise their versions, when unnamed configs change
+    /// order.
+    fn namespace(&self) -> &str {
+        ""
+    }
+
+    /// Returns the version of this config's cache keys. Raising it makes every
+    /// entry this config stored before miss. `0` by default.
+    fn version(&self) -> u32 {
+        0
+    }
 }
 
 /// Trait for providing one or more cache configurations.
@@ -85,5 +109,13 @@ where
 
     fn policy(&self) -> Arc<PolicyConfig> {
         self.as_ref().policy()
+    }
+
+    fn namespace(&self) -> &str {
+        self.as_ref().namespace()
+    }
+
+    fn version(&self) -> u32 {
+        self.as_ref().version()
     }
 }

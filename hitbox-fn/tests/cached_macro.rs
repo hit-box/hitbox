@@ -844,7 +844,7 @@ async fn test_key_with_skip() {
 
     let keys = cache.backend().keys();
     assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0], "fn=compute&value=10");
+    assert_eq!(keys[0], "fn=compute|value=10");
 }
 
 #[tokio::test]
@@ -860,7 +860,7 @@ async fn test_key_multiple_params_with_skip() {
 
     let keys = cache.backend().keys();
     assert_eq!(keys.len(), 1);
-    assert_eq!(keys[0], "fn=multi&a=1&b=2");
+    assert_eq!(keys[0], "fn=multi|a=1|b=2");
 }
 
 // =============================================================================
@@ -889,7 +889,7 @@ async fn test_value_computed() {
 
     compute_with_skip("req-1".into(), 10).cache(&cache).await;
 
-    let ron = cache.backend().value_as_ron("fn=compute&value=10").unwrap();
+    let ron = cache.backend().value_as_ron("fn=compute|value=10").unwrap();
     assert_eq!(ron, "20");
 }
 
@@ -906,7 +906,7 @@ async fn test_value_string() {
 
     let ron = cache
         .backend()
-        .value_as_ron("fn=with_db&user_id=42")
+        .value_as_ron("fn=with_db|user_id=42")
         .unwrap();
     assert_eq!(ron, "\"user_42\"");
 }
@@ -922,7 +922,7 @@ async fn test_value_skipped_response_field() {
 
     let ron = cache
         .backend()
-        .value_as_ron("fn=authenticate&user_id=1")
+        .value_as_ron("fn=authenticate|user_id=1")
         .unwrap();
 
     // The cached value should contain user_id and permissions

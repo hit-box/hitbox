@@ -44,6 +44,15 @@
 //! }
 //! ```
 //!
+//! ## Adding parts
+//!
+//! An extractor adds its parts with one call: [`KeyParts::push`] for one part,
+//! [`KeyParts::extend`] for any number of parts (none included). The key keeps
+//! one group per call, so the parts of two extractors cannot pass for each
+//! other: with a header and a query extractor, `x=json, x=xml` from the header
+//! and `x=json` from the header plus `x=xml` from the query are different keys.
+//! Values are bytes ([`KeyValue`](crate::KeyValue)); names are text.
+//!
 //! ## Rejecting the input
 //!
 //! An extractor that cannot build a correct key returns [`ExtractorRejected`] with the
@@ -338,9 +347,7 @@ where
 
     async fn get(&self, subject: S) -> Result<KeyParts<S>, ExtractorRejected<S>> {
         let mut key_parts = KeyParts::new(subject);
-        for part in &self.parts {
-            key_parts.push(part.clone());
-        }
+        key_parts.extend(self.parts.iter().cloned());
         Ok(key_parts)
     }
 }
@@ -364,9 +371,9 @@ mod tests {
         let parts: Vec<_> = key.parts().collect();
         assert_eq!(parts.len(), 2);
         assert_eq!(parts[0].key(), "env");
-        assert_eq!(parts[0].value(), Some("prod"));
+        assert_eq!(parts[0].value_str(), Some("prod"));
         assert_eq!(parts[1].key(), "region");
-        assert_eq!(parts[1].value(), Some("eu"));
+        assert_eq!(parts[1].value_str(), Some("eu"));
     }
 
     #[tokio::test]

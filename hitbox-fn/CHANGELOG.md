@@ -12,6 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `Args<T>` implements the tag-aware `CacheableRequest::cache_policy`; `#[cached]` users need no changes ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Added
+- `KeyExtract::extract_groups()`: `FnExtractor` keys one group per argument, and a skipped argument adds none ([#349](https://github.com/hit-box/hitbox/pull/349))
 - `CacheAccess` trait for `#[cached]` macro — supports `Cache<B,CM,O>`, `&Cache`, and `Arc<Cache>` ([#206](https://github.com/hit-box/hitbox/pull/206))
 
 ### Changed

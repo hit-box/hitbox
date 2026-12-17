@@ -188,6 +188,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .request_predicate(request::predicate().method(http::Method::GET).path("/"))
         .response_predicate(NeutralResponsePredicate::new())
         .extractor(request::extractor().method(MethodConfig::new()).path("/"))
+        // The layers share one backend: each needs its own key namespace, or
+        // `/` and `/health` (keyed by method only) would share entries
+        .namespace("root")
         .policy(
             PolicyConfig::builder()
                 .ttl(Duration::from_secs(60))
@@ -212,6 +215,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .method(MethodConfig::new())
                 .path("/greet/{name}"),
         )
+        .namespace("greet")
         .policy(
             PolicyConfig::builder()
                 .ttl(Duration::from_secs(10))
@@ -235,6 +239,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                 .method(MethodConfig::new())
                 .path("/health"),
         )
+        .namespace("health")
         .policy(PolicyConfig::disabled())
         .build();
 

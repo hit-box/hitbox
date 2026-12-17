@@ -318,9 +318,9 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let mut matched_parts = self.source.key_parts(subject.parts().uri.path());
+        let matched_parts = self.source.key_parts(subject.parts().uri.path());
         let mut parts = self.inner.get(subject).await?;
-        parts.append(&mut matched_parts);
+        parts.extend(matched_parts);
         Ok(parts)
     }
 }

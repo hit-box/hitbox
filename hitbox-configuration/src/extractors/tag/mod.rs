@@ -122,7 +122,10 @@ mod tests {
     /// Project a [`Static`] form's key parts into tags the same way the
     /// runtime `StaticExtractor::into_tag_extractor()` path does.
     fn static_tags(s: Static) -> Vec<CacheTag> {
-        s.into_key_parts().iter().map(CacheTag::from).collect()
+        s.into_key_parts()
+            .iter()
+            .map(|part| CacheTag::try_from(part).unwrap())
+            .collect()
     }
 
     #[test]

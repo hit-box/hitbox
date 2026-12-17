@@ -6,7 +6,10 @@
 //! # Extraction Modes
 //!
 //! - **Hash**: Full SHA256 hash of the entire body (64 hex characters)
-//! - **Jq**: Extract values from JSON bodies using jq expressions
+//! - **Jq**: Extract values from JSON bodies using jq expressions. A value is
+//!   keyed as its JSON text, so a string is quoted (`"US"`) and values of
+//!   different JSON types never share a key; a `null` gives a part without a
+//!   value
 //! - **Regex**: Extract values using regular expression capture groups
 //!
 //! # Performance
@@ -18,16 +21,16 @@ use std::collections::HashMap;
 use std::fmt::Debug;
 
 use async_trait::async_trait;
-use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts};
+use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts, KeyValue};
 use hyper::body::Body as HttpBody;
-use regex::Regex;
-use serde_json::Value;
+use jaq_json::Val;
+use regex::bytes::Regex;
 use tracing::warn;
 
 pub use super::transform::Transform;
 use super::transform::{apply_transform_chain, hash_bytes};
 use crate::CacheableHttpRequest;
-use crate::jq::ParsedBody;
+use crate::jq::{self, ParsedBody};
 pub use crate::jq::{JqExpression, JqExpressionError};
 
 /// Body extraction mode for generating cache key parts.
@@ -56,7 +59,7 @@ pub enum BodyExtraction {
 ///
 /// ```
 /// use hitbox_http::extractors::body::{RegexExtraction, Transforms};
-/// use regex::Regex;
+/// use regex::bytes::Regex;
 ///
 /// // Extract order ID from body
 /// let extraction = RegexExtraction {
@@ -68,7 +71,9 @@ pub enum BodyExtraction {
 /// ```
 #[derive(Debug, Clone)]
 pub struct RegexExtraction {
-    /// The regular expression pattern.
+    /// The regular expression pattern. It matches the bytes of the body, so a
+    /// body that is not UTF-8 can match; a Unicode class such as `.` matches
+    /// UTF-8 characters only, and `(?-u:.)` matches any byte.
     pub regex: Regex,
     /// Key name for unnamed captures. Defaults to `"body"` if `None`.
     pub key: Option<String>,
@@ -449,57 +454,54 @@ where
 }
 
 /// Extract key parts from jq result.
-fn extract_jq_parts(values: Vec<Value>) -> Vec<KeyPart> {
+fn extract_jq_parts(values: Vec<Val>) -> Result<Vec<KeyPart>, ExtractorRejection> {
     let mut parts = Vec::new();
 
     for value in values {
-        match value {
-            Value::Object(map) => {
-                for (key, val) in map {
-                    let value_str = value_to_string(&val);
-                    parts.push(KeyPart::new(key, value_str));
-                }
-            }
-            Value::Array(arr) => {
-                for item in arr {
+        match &value {
+            Val::Obj(map) => push_jq_fields(&mut parts, map.iter())?,
+            Val::Arr(items) => {
+                for item in items.iter() {
                     match item {
-                        Value::Object(map) => {
-                            for (key, val) in map {
-                                let value_str = value_to_string(&val);
-                                parts.push(KeyPart::new(key, value_str));
-                            }
-                        }
-                        other => {
-                            let value_str = value_to_string(&other);
-                            parts.push(KeyPart::new("body", value_str));
-                        }
+                        Val::Obj(map) => push_jq_fields(&mut parts, map.iter())?,
+                        other => parts.push(KeyPart::new("body", jq_key_value(other)?)),
                     }
                 }
             }
-            other => {
-                let value_str = value_to_string(&other);
-                parts.push(KeyPart::new("body", value_str));
-            }
+            other => parts.push(KeyPart::new("body", jq_key_value(other)?)),
         }
     }
 
-    parts
+    Ok(parts)
 }
 
-/// Convert JSON value to string for cache key.
-fn value_to_string(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => None,
-        Value::String(s) => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        Value::Bool(b) => Some(b.to_string()),
-        other => Some(other.to_string()),
+/// One key part per object field: the field name as plain text, the value as
+/// its JSON text, and a `null` value gives a part without a value.
+fn push_jq_fields<'a>(
+    parts: &mut Vec<KeyPart>,
+    fields: impl Iterator<Item = (&'a Val, &'a Val)>,
+) -> Result<(), ExtractorRejection> {
+    for (key, value) in fields {
+        // Names are text: a key that is not UTF-8 has no exact name
+        let name = jq::key_name(key).ok_or_else(|| {
+            ExtractorRejection::new("body", "a key of the jq output is not UTF-8")
+        })?;
+        parts.push(KeyPart::new(name, jq_key_value(value)?));
     }
+    Ok(())
+}
+
+/// The key value of a jq output, or a rejection for a number that has no exact
+/// decimal value (NaN or an infinity from a computation in the filter).
+fn jq_key_value(value: &Val) -> Result<Option<KeyValue>, ExtractorRejection> {
+    jq::key_value(value).map_err(|jq::NoDecimalValue| {
+        ExtractorRejection::new("body", "the jq output holds a number that is not finite")
+    })
 }
 
 /// Extract key parts from regex matches.
 fn extract_regex_parts(
-    body: &str,
+    body: &[u8],
     regex: &Regex,
     key: &Option<String>,
     global: bool,
@@ -509,7 +511,7 @@ fn extract_regex_parts(
     let capture_names: Vec<_> = regex.capture_names().flatten().collect();
     let has_named_groups = !capture_names.is_empty();
 
-    let apply_transforms = |key_name: &str, value: String| -> String {
+    let apply_transforms = |key_name: &str, value: KeyValue| -> KeyValue {
         match transforms {
             Transforms::None => value,
             Transforms::FullBody(chain) => apply_transform_chain(value, chain),
@@ -528,13 +530,13 @@ fn extract_regex_parts(
             if has_named_groups {
                 for name in &capture_names {
                     if let Some(m) = caps.name(name) {
-                        let value = apply_transforms(name, m.as_str().to_string());
+                        let value = apply_transforms(name, KeyValue::from(m.as_bytes()));
                         parts.push(KeyPart::new(*name, Some(value)));
                     }
                 }
             } else if let Some(m) = caps.get(1).or_else(|| caps.get(0)) {
                 let key_name = key.as_deref().unwrap_or("body");
-                let value = apply_transforms(key_name, m.as_str().to_string());
+                let value = apply_transforms(key_name, KeyValue::from(m.as_bytes()));
                 parts.push(KeyPart::new(key_name, Some(value)));
             }
         }
@@ -542,13 +544,13 @@ fn extract_regex_parts(
         if has_named_groups {
             for name in &capture_names {
                 if let Some(m) = caps.name(name) {
-                    let value = apply_transforms(name, m.as_str().to_string());
+                    let value = apply_transforms(name, KeyValue::from(m.as_bytes()));
                     parts.push(KeyPart::new(*name, Some(value)));
                 }
             }
         } else if let Some(m) = caps.get(1).or_else(|| caps.get(0)) {
             let key_name = key.as_deref().unwrap_or("body");
-            let value = apply_transforms(key_name, m.as_str().to_string());
+            let value = apply_transforms(key_name, KeyValue::from(m.as_bytes()));
             parts.push(KeyPart::new(key_name, Some(value)));
         }
     }
@@ -599,25 +601,25 @@ where
         let extracted_parts = match &self.extraction {
             BodyExtraction::Hash => {
                 let hash = hash_bytes(&payload);
-                vec![KeyPart::new("body", Some(hash))]
+                Ok(vec![KeyPart::new("body", Some(hash))])
             }
-            BodyExtraction::Jq(jq) => {
+            BodyExtraction::Jq(expression) => {
                 match ParsedBody::get_or_parse(&mut parts.extensions, &payload) {
-                    Some(input) => extract_jq_parts(jq.outputs(input)),
+                    Some(input) => extract_jq_parts(expression.outputs(input)),
                     None => {
                         warn!("Jq body extraction failed: invalid JSON, falling back to body hash");
                         let hash = hash_bytes(&payload);
-                        vec![KeyPart::new("body", Some(hash))]
+                        Ok(vec![KeyPart::new("body", Some(hash))])
                     }
                 }
             }
-            BodyExtraction::Regex(regex_ext) => extract_regex_parts(
-                &String::from_utf8_lossy(&payload),
+            BodyExtraction::Regex(regex_ext) => Ok(extract_regex_parts(
+                &payload,
                 &regex_ext.regex,
                 &regex_ext.key,
                 regex_ext.global,
                 &regex_ext.transforms,
-            ),
+            )),
         };
 
         let body = crate::BufferedBody::Complete {
@@ -626,10 +628,12 @@ where
         };
         let request = CacheableHttpRequest::from_request(http::Request::from_parts(parts, body));
 
+        let extracted_parts = match extracted_parts {
+            Ok(extracted_parts) => extracted_parts,
+            Err(rejection) => return Err(ExtractorRejected::new(request, rejection)),
+        };
         let mut key_parts = self.inner.get(request).await?;
-        for part in extracted_parts {
-            key_parts.push(part);
-        }
+        key_parts.extend(extracted_parts);
         Ok(key_parts)
     }
 }

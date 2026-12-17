@@ -4,6 +4,7 @@
 pub mod body;
 mod cache_status;
 mod cacheable;
+mod decimal;
 pub mod extractors;
 pub mod jq;
 pub mod path;

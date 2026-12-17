@@ -36,8 +36,8 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use smol_str::SmolStr;
 
-use crate::key::{CacheKey, KeyPart};
-use crate::{Extractor, ExtractorRejected};
+use crate::key::{CacheKey, KeyKind, KeyPart};
+use crate::{Extractor, ExtractorRejected, ExtractorRejection};
 
 /// A cache tag for group invalidation.
 ///
@@ -76,11 +76,11 @@ impl CacheTag {
     /// Converts this tag into a [`CacheKey`] for storing invalidation timestamps.
     ///
     /// Uses the given prefix as the key namespace. The tag value is stored
-    /// as a key part.
-    /// Converts this tag into a [`CacheKey`] for storing
-    /// invalidation timestamps.
+    /// as a key part. The key has the kind [`KeyKind::Tag`], so it never equals
+    /// the key of a cached response, whatever the prefix and the parts of that key.
     pub fn to_cache_key(&self, prefix: &str) -> CacheKey {
         CacheKey::new(prefix, 0, vec![KeyPart::new("tag", Some(self.as_str()))])
+            .with_kind(KeyKind::Tag)
     }
 }
 
@@ -90,14 +90,28 @@ impl std::fmt::Display for CacheTag {
     }
 }
 
-impl From<&crate::KeyPart> for CacheTag {
+impl TryFrom<&KeyPart> for CacheTag {
+    type Error = ExtractorRejection;
+
     /// Converts a [`KeyPart`] into a [`CacheTag`].
     ///
     /// Format: `"key=value"` or `"key"` (if value is `None`).
-    fn from(part: &crate::KeyPart) -> Self {
-        match part.value() {
-            Some(value) => CacheTag::new(format!("{}={}", part.key(), value)),
-            None => CacheTag::new(part.key()),
+    ///
+    /// # Errors
+    ///
+    /// A tag is text that a user types to invalidate, so a value that is not
+    /// UTF-8 has no tag: the conversion returns an [`ExtractorRejection`] with the
+    /// source `"tag"`.
+    fn try_from(part: &KeyPart) -> Result<Self, Self::Error> {
+        match part.key_value() {
+            None => Ok(CacheTag::new(part.key())),
+            Some(value) => match value.as_str() {
+                Some(text) => Ok(CacheTag::new(format!("{}={}", part.key(), text))),
+                None => Err(ExtractorRejection::new(
+                    "tag",
+                    format!("the value of the tag `{}` is not UTF-8", part.key()),
+                )),
+            },
         }
     }
 }
@@ -259,9 +273,11 @@ where
 /// Adapter that wraps an [`Extractor`] to use it as a [`TagExtractor`].
 ///
 /// Converts each [`KeyPart`] produced by the extractor into a [`CacheTag`]. A
-/// rejection of the extractor ([`ExtractorRejected`]) is passed on unchanged. This
-/// allows reusing existing extractor implementations (e.g., HTTP method, path
-/// extractors) for tag-based invalidation.
+/// rejection of the extractor ([`ExtractorRejected`]) is passed on unchanged, and
+/// a value that is not UTF-8 rejects the tags (see
+/// [`CacheTag::try_from`](CacheTag#impl-TryFrom%3C%26KeyPart%3E-for-CacheTag)).
+/// This allows reusing existing extractor implementations (e.g., HTTP method,
+/// path extractors) for tag-based invalidation.
 ///
 /// # Example
 ///
@@ -294,8 +310,10 @@ where
         subject: E::Subject,
     ) -> Result<(E::Subject, Vec<CacheTag>), ExtractorRejected<E::Subject>> {
         let (subject, cache_key) = self.0.get(subject).await?.into_cache_key();
-        let tags = cache_key.parts().map(CacheTag::from).collect();
-        Ok((subject, tags))
+        match cache_key.parts().map(CacheTag::try_from).collect() {
+            Ok(tags) => Ok((subject, tags)),
+            Err(rejection) => Err(ExtractorRejected::new(subject, rejection)),
+        }
     }
 }
 
@@ -440,6 +458,21 @@ mod tests {
                 ExtractorRejection::new("test", "bad input"),
             ))
         }
+    }
+
+    #[test]
+    fn key_part_value_that_is_not_utf8_has_no_tag() {
+        let tag = CacheTag::try_from(&KeyPart::new("user", Some("тенант"))).unwrap();
+        assert_eq!(tag.as_str(), "user=тенант");
+        assert_eq!(
+            CacheTag::try_from(&KeyPart::new("flag", None::<&str>))
+                .unwrap()
+                .as_str(),
+            "flag"
+        );
+
+        let rejection = CacheTag::try_from(&KeyPart::new("user", Some(&b"\xff"[..]))).unwrap_err();
+        assert_eq!(rejection.source(), "tag");
     }
 
     #[tokio::test]

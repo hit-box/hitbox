@@ -212,9 +212,10 @@ Feature: Request Query Cache Key Extractor
     Then cache key exists
       | page[number] | 2 |
 
-  # The route does not read the query, so the upstream answers 200 for each request
-  @extractor @query @key-rejected
-  Scenario: A selected query parameter that is not UTF-8 is not cached
+  # The route does not read the query, so the upstream answers 200 for each request.
+  # A value is keyed as its bytes: `%FF` and `%FE` get different entries
+  @extractor @query
+  Scenario: A selected query value that is not UTF-8 is keyed as its bytes
     Given request predicates
       ```yaml
       - Method: GET
@@ -228,10 +229,40 @@ Feature: Request Query Cache Key Extractor
       GET http://localhost/echo?page=%FF
       ```
     Then response status is 200
-    And cache has 0 records
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records
     When execute request
       ```hurl
       GET http://localhost/echo?page=%FE
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 2 records
+    When execute request
+      ```hurl
+      GET http://localhost/echo?page=%FF
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "HIT"
+    And cache has 2 records
+
+  # Names are text: a prefix can select a name that is not UTF-8, which
+  # rejects the key
+  @extractor @query @key-rejected
+  Scenario: A selected query name that is not UTF-8 is not cached
+    Given request predicates
+      ```yaml
+      - Method: GET
+      ```
+    And key extractors
+      ```yaml
+      - Query:
+          name:
+            starts: page
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/echo?page%FF=1
       ```
     Then response status is 200
     And cache has 0 records

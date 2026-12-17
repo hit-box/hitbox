@@ -83,7 +83,12 @@ impl From<&CacheKey> for FlatCacheKey {
     fn from(key: &CacheKey) -> Self {
         let parts = key
             .parts()
-            .map(|part| (part.key().to_string(), part.value().map(str::to_string)))
+            .map(|part| {
+                (
+                    part.key().to_string(),
+                    part.key_value().map(ToString::to_string),
+                )
+            })
             .collect();
 
         FlatCacheKey {

@@ -313,14 +313,36 @@ async fn check_cache_key_exists(world: &mut HitboxWorld, step: &Step) -> Result<
         return Err(anyhow!("Expected table or docstring for cache key"));
     };
 
-    let exists = world.backend.cache.get(&cache_key).is_some();
+    // The scenario lists the parts of the key. The groups and the namespace
+    // depend on the extractor chain and the layer, so they count only when the
+    // scenario gives them (`__p`, `__v`)
+    let exists = world
+        .backend
+        .cache
+        .iter()
+        .any(|entry| key_matches(entry.key(), &cache_key));
 
     if !exists {
+        let stored: Vec<String> = world
+            .backend
+            .cache
+            .iter()
+            .map(|entry| entry.key().to_string())
+            .collect();
         return Err(anyhow!(
-            "Expected cache key '{:?}' to exist, but it was not found",
-            cache_key
+            "Expected cache key '{}' to exist, but it was not found; stored keys: {:?}",
+            cache_key,
+            stored
         ));
     }
 
     Ok(())
+}
+
+/// Whether `actual` has the parts of `expected`, in order, and its prefix and
+/// version when `expected` sets them.
+fn key_matches(actual: &hitbox_core::CacheKey, expected: &hitbox_core::CacheKey) -> bool {
+    actual.parts().eq(expected.parts())
+        && (expected.prefix().is_empty() || actual.prefix() == expected.prefix())
+        && (expected.version() == 0 || actual.version() == expected.version())
 }

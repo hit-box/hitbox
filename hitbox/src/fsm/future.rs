@@ -14,7 +14,10 @@ use std::{
 use crate::{CacheContext, CacheStatus, CacheableResponse, ResponseSource};
 use futures::ready;
 use hitbox_core::tag::{NeutralTagExtractor, TagExtractor};
-use hitbox_core::{Cacheable, DisabledOffload, Offload, OffloadKey, Upstream};
+use hitbox_core::{
+    CachePolicy, Cacheable, CacheablePolicyData, DisabledOffload, KeyScope, Offload, OffloadKey,
+    Upstream,
+};
 use pin_project::pin_project;
 use tracing::{Level, Span, debug, span, trace, warn};
 
@@ -77,6 +80,10 @@ pub struct CacheFuture<
     start_time: Instant,
     /// Parent span for the entire cache operation (DEBUG level).
     span: Span,
+    /// The config scope and version of the cache key, when set with
+    /// [`with_key_scope`](Self::with_key_scope); `None` keeps the key as the
+    /// request built it.
+    key_scope: Option<(KeyScope, u32)>,
     /// Phantom lifetime marker for offload spawning.
     _lifetime: std::marker::PhantomData<&'offload ()>,
 }
@@ -159,6 +166,45 @@ where
     ReqTE: TagExtractor<Subject = Req> + Send + Sync,
     ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync,
 {
+    /// Scopes the cache key of this future to a config: its scope and version,
+    /// such as [`KeyScope::name`] of
+    /// [`CacheConfig::namespace`](hitbox_core::CacheConfig::namespace) and
+    /// [`CacheConfig::version`](hitbox_core::CacheConfig::version).
+    ///
+    /// The scope replaces the config scope of the key that the request builds,
+    /// before the first read; the prefix and the version that the request set
+    /// stay, so a request that keys tenants apart keeps them apart. Without it,
+    /// the key is used as the request built it. Futures whose configs share a
+    /// backend need different scopes.
+    ///
+    /// A future from [`revalidate`](Self::revalidate) applies the scope to the
+    /// key that it refreshes.
+    pub fn with_key_scope(mut self, scope: KeyScope, version: u32) -> Self {
+        match &mut self.state {
+            // The key is scoped when the request has built it
+            State::Initial(_) => {}
+            // A refresh writes the key that it was given
+            State::PollUpstream {
+                state: Some(poll_upstream),
+                ..
+            } => {
+                let rescope =
+                    |key: Option<CacheKey>| key.map(|key| key.scoped(scope.clone(), version));
+                poll_upstream.cache_key = rescope(poll_upstream.cache_key.take());
+                self.cache_key = rescope(self.cache_key.take());
+            }
+            // A future that starts at the read has its key scoped by its caller
+            // (crate-private constructors only)
+            _ => debug_assert!(
+                false,
+                "with_key_scope after the cache key was used: {:?}",
+                self.state
+            ),
+        }
+        self.key_scope = Some((scope, version));
+        self
+    }
+
     /// Creates a new cache future with explicit request and response tag extractors.
     #[allow(clippy::too_many_arguments)]
     pub fn new_with_tags(
@@ -196,6 +242,7 @@ where
             concurrency_manager,
             start_time: Instant::now(),
             span: parent_span,
+            key_scope: None,
             _lifetime: std::marker::PhantomData,
         }
     }
@@ -283,6 +330,7 @@ where
             concurrency_manager: NoopConcurrencyManager,
             start_time: Instant::now(),
             span: parent_span,
+            key_scope: None,
             _lifetime: std::marker::PhantomData,
         }
     }
@@ -309,15 +357,17 @@ where
     ///
     /// Used by [`SelectiveCacheFuture`](super::SelectiveCacheFuture) after the
     /// routing FSM has already evaluated request predicates and extracted the
-    /// cache key. Pre-extracted request tags are checked in parallel with the
-    /// cache read; the response tag extractor is applied at write time
-    /// (see `CheckResponseCachePolicy`).
+    /// cache key, scoped to the matched config: the read starts here, so a
+    /// later [`with_key_scope`](Self::with_key_scope) could not reach it, and
+    /// the constructor is private to the crate. Pre-extracted request tags are
+    /// checked in parallel with the cache read; the response tag extractor is
+    /// applied at write time (see `CheckResponseCachePolicy`).
     ///
     /// For the no-tags case, pass an empty `request_tags` Vec and
     /// [`NeutralTagExtractor`] — the parallel tag fetch is skipped entirely
     /// when tags are empty.
     #[allow(clippy::too_many_arguments)]
-    pub fn poll_cache(
+    pub(crate) fn poll_cache(
         backend: Arc<B>,
         cache_key: CacheKey,
         request: Req,
@@ -360,6 +410,7 @@ where
             concurrency_manager,
             start_time: Instant::now(),
             span: parent_span,
+            key_scope: None,
             _lifetime: std::marker::PhantomData,
         }
     }
@@ -404,6 +455,15 @@ where
                     trace!(parent: &state_ref.span, "FSM state: CheckRequestCachePolicy");
                     let (policy, request_tags) = ready!(cache_policy_future.poll(cx));
                     let check_state = state.take().expect(POLL_AFTER_READY_ERROR);
+                    // The key carries the scope and version of this config, set
+                    // before the first read
+                    let policy = match (policy, this.key_scope.as_ref()) {
+                        (CachePolicy::Cacheable(data), Some((scope, version))) => {
+                            let key = data.key.scoped(scope.clone(), *version);
+                            CachePolicy::Cacheable(CacheablePolicyData::new(key, data.request))
+                        }
+                        (policy, _) => policy,
+                    };
 
                     let tag_invalidation_enabled = this.policy.tag_invalidation_enabled();
                     check_state

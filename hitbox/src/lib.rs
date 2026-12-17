@@ -44,9 +44,9 @@ pub use error::CacheError;
 pub use hitbox_core::{
     And, BackendLabel, CacheKey, CachePolicy, CacheState, CacheValue, Cacheable,
     CacheablePolicyData, CacheableRequest, CacheableResponse, DisabledOffload, EntityPolicyConfig,
-    Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts, Neutral,
-    NonCacheableReason, NonCacheableRequest, Not, Offload, OffloadKey, Or, Predicate, PredicateExt,
-    Raw, RequestCachePolicy, ResponseCachePolicy, Upstream,
+    Extractor, ExtractorRejected, ExtractorRejection, KeyKind, KeyPart, KeyParts, KeyScope,
+    KeyValue, Neutral, NonCacheableReason, NonCacheableRequest, Not, Offload, OffloadKey, Or,
+    Predicate, PredicateExt, Raw, RequestCachePolicy, ResponseCachePolicy, Upstream,
 };
 
 /// Hidden re-export of serde for derive macro generated code.

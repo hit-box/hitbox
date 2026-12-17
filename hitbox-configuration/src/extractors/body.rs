@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use hitbox_http::extractors;
 use hitbox_http::extractors::body::BodyExtractor;
 use hyper::body::Body as HttpBody;
-use regex::Regex;
+use regex::bytes::Regex;
 use serde::{Deserialize, Serialize};
 
 use super::transform::Transform;
