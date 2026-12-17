@@ -269,24 +269,25 @@ where
     ///
     /// Error predicates run before the response predicates, so a body size limit
     /// among the response predicates does not bound them: a jq check here reads
-    /// the whole body, and waits on a stream that stays open. Put a size limit
-    /// first in the error chain. Over the limit it says no, which means "not an
-    /// error", and the jq check does not read the body:
+    /// the whole body, and waits on a stream that stays open. A jq check also
+    /// fails on a body that is not JSON, which counts as an error. Put a content
+    /// type check and a size limit first in the error chain. When one of them says
+    /// no, the response is not an error, and the jq check does not read the body:
     ///
     /// ```
     /// use bytes::Bytes;
     /// use hitbox_configuration::Endpoint;
     /// use hitbox_http::predicates::NeutralResponsePredicate;
-    /// use hitbox_http::predicates::body::{JqExpression, JqOperation, Operation};
-    /// use hitbox_http::predicates::response::BodyPredicate;
+    /// use hitbox_http::predicates::body::{JqOperation, Operation};
+    /// use hitbox_http::predicates::header::Operation as HeaderOperation;
+    /// use hitbox_http::predicates::response::{BodyPredicate, HeaderPredicate};
+    /// use http::header::CONTENT_TYPE;
     /// use http_body_util::Full;
     ///
     /// let errors = NeutralResponsePredicate::new()
+    ///     .header(HeaderOperation::contains(CONTENT_TYPE, "json"))
     ///     .body(Operation::limit(64 * 1024))
-    ///     .body(Operation::Jq {
-    ///         filter: JqExpression::compile(".errors").unwrap(),
-    ///         operation: JqOperation::Exist,
-    ///     });
+    ///     .body(Operation::jq(".errors?[]?", JqOperation::Exist).unwrap());
     /// let endpoint: Endpoint<Full<Bytes>, Full<Bytes>> =
     ///     Endpoint::builder().error_predicate(errors).build();
     /// ```

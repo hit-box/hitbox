@@ -158,7 +158,7 @@ where
                     .query()
                     .map(QueryParams::parse)
                     .unwrap_or_default();
-                let is_cacheable = match &self.operation {
+                let matches = match &self.operation {
                     Operation::Eq(name, expected) => params
                         .get_all(name)
                         .any(|value| value == expected.as_bytes()),
@@ -169,7 +169,7 @@ where
                             .any(|candidate| value == candidate.as_bytes())
                     }),
                 };
-                if is_cacheable {
+                if matches {
                     PredicateResult::Match(request)
                 } else {
                     PredicateResult::NoMatch(request)

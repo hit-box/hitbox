@@ -67,7 +67,7 @@ Predicates determine whether a request or response is cacheable.
 A body predicate fails when it cannot evaluate the body: a body that fails to
 read, a body that is not JSON for a jq expression, a jq expression that fails at
 run time. The request then bypasses the cache, and a response is served and not
-stored. A failure is not a "no", so `.not()` does not turn it into "cacheable".
+stored. A failure is not a "no", so `.not()` does not turn it into a match.
 An empty body under a jq expression has no value: that is a "no".
 
 ### Request Predicates
