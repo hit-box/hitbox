@@ -20,8 +20,8 @@ use hitbox_backend::BackendError;
 use hitbox_core::tag::{CacheTag, CacheTags};
 use hitbox_core::{
     BoxContext, CachePolicy, CacheValue, Cacheable, CacheablePolicyData, EntityPolicyConfig,
-    ExtractorRejection, NonCacheableReason, NonCacheableRequest, Predicate, ReadMode,
-    RequestCachePolicy, ResponseCachePolicy, Upstream,
+    NonCacheableReason, NonCacheableRequest, Predicate, ReadMode, RequestCachePolicy,
+    ResponseCachePolicy, Upstream,
 };
 use pin_project::pin_project;
 use tokio::sync::OwnedSemaphorePermit;
@@ -804,7 +804,7 @@ impl<U> CheckRequestCachePolicy<U> {
         Self {
             ctx,
             upstream,
-            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty, cache.key_rejected = field::Empty, cache.tag_rejected = field::Empty),
+            span: span!(parent: parent, Level::TRACE, "fsm.CheckRequestCachePolicy", cache.cacheable = field::Empty, cache.predicate_failed = field::Empty, cache.key_rejected = field::Empty, cache.tag_rejected = field::Empty),
         }
     }
 
@@ -865,29 +865,42 @@ impl<U> CheckRequestCachePolicy<U> {
     }
 }
 
-/// Makes a rejected cache key or rejected request tags visible: a span field
-/// (`cache.key_rejected` or `cache.tag_rejected`), a debug event and a metric.
-/// Other reasons are not reported.
+/// Makes a failed request predicate, a rejected cache key or rejected request tags
+/// visible: a span field (`cache.predicate_failed`, `cache.key_rejected` or
+/// `cache.tag_rejected`), a debug event and a metric. A declined request is not
+/// reported.
 ///
-/// A rejected request goes to the upstream on each call, which looks like a
-/// permanent miss without this record. The event is at the debug level because a
-/// client can cause a rejection with each request, and a warning would fill the log.
+/// Such a request goes to the upstream on each call, which looks like a permanent
+/// miss without this record. The event is at the debug level because a client can
+/// cause a rejection with each request, and a warning would fill the log.
 pub(crate) fn record_rejection(span: &Span, reason: &NonCacheableReason) {
-    let (rejection, field, metric): (&ExtractorRejection, _, fn(&ExtractorRejection)) = match reason
-    {
-        NonCacheableReason::KeyRejected(rejection) => (
-            rejection,
-            "cache.key_rejected",
-            crate::metrics::record_key_rejected,
-        ),
-        NonCacheableReason::TagRejected(rejection) => (
-            rejection,
-            "cache.tag_rejected",
-            crate::metrics::record_tag_rejected,
-        ),
+    let (source, reason, field) = match reason {
+        NonCacheableReason::PredicateFailed(failure) => {
+            crate::metrics::record_predicate_failed(failure);
+            (
+                failure.source(),
+                failure.message(),
+                "cache.predicate_failed",
+            )
+        }
+        NonCacheableReason::KeyRejected(rejection) => {
+            crate::metrics::record_key_rejected(rejection);
+            (
+                rejection.source(),
+                rejection.message(),
+                "cache.key_rejected",
+            )
+        }
+        NonCacheableReason::TagRejected(rejection) => {
+            crate::metrics::record_tag_rejected(rejection);
+            (
+                rejection.source(),
+                rejection.message(),
+                "cache.tag_rejected",
+            )
+        }
         _ => return,
     };
-    let (source, reason) = (rejection.source(), rejection.message());
     span.record(field, source);
     // The state spans are at the trace level. A disabled span as the explicit parent
     // makes a root event, which has no request span around it, so the event names
@@ -897,7 +910,7 @@ pub(crate) fn record_rejection(span: &Span, reason: &NonCacheableReason) {
             source,
             reason,
             rejected = field,
-            "Cache key or tags rejected, the request is not cached"
+            "Predicate failed or cache key or tags rejected, the request is not cached"
         );
     } else {
         debug!(
@@ -905,10 +918,9 @@ pub(crate) fn record_rejection(span: &Span, reason: &NonCacheableReason) {
             source,
             reason,
             rejected = field,
-            "Cache key or tags rejected, the request is not cached"
+            "Predicate failed or cache key or tags rejected, the request is not cached"
         );
     }
-    metric(rejection);
 }
 
 impl<U> std::fmt::Debug for CheckRequestCachePolicy<U> {

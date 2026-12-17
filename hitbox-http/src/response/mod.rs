@@ -14,6 +14,7 @@ use hitbox::{
 use http::{Extensions, HeaderMap, Response, response::Parts};
 use hyper::body::Body as HttpBody;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use tracing::debug;
 
 use crate::CacheableSubject;
 use crate::body::BufferedBody;
@@ -483,7 +484,7 @@ where
         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
         match predicates.check(self).await {
-            PredicateResult::Cacheable(cacheable) => {
+            Ok(PredicateResult::Cacheable(cacheable)) => {
                 let (cacheable, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(cacheable).await {
                         Ok(tagged) => tagged,
@@ -504,7 +505,18 @@ where
                     CachePolicy::NonCacheable(res) => (CachePolicy::NonCacheable(res), tags),
                 }
             }
-            PredicateResult::NonCacheable(res) => (CachePolicy::NonCacheable(res), Vec::new()),
+            Ok(PredicateResult::NonCacheable(res)) => (CachePolicy::NonCacheable(res), Vec::new()),
+            // A response that a predicate cannot evaluate, such as an HTML error page
+            // under a jq predicate: serve it, do not store it
+            Err(failed) => {
+                let (res, failure) = failed.into_parts();
+                debug!(
+                    source = failure.source(),
+                    reason = failure.message(),
+                    "Response predicate failed, the response is not stored"
+                );
+                (CachePolicy::NonCacheable(res), Vec::new())
+            }
         }
     }
 

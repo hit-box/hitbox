@@ -16,8 +16,8 @@ use hitbox_core::tag::{CacheTag, TagExtractor};
 use hitbox_core::{
     CacheKey, CachePolicy, CacheValue, CacheablePolicyData, CacheableRequest, CacheableResponse,
     EntityPolicyConfig, Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts,
-    KeyScope, NonCacheableRequest, Offload, Predicate, PredicateResult, RequestCachePolicy,
-    ResponseCachePolicy, SmolStr, Upstream,
+    KeyScope, NonCacheableRequest, Offload, Predicate, PredicateFailed, PredicateFailure,
+    PredicateResult, RequestCachePolicy, ResponseCachePolicy, SmolStr, Upstream,
 };
 use hitbox_moka::MokaBackend;
 
@@ -57,7 +57,7 @@ impl CacheableRequest for SimpleRequest {
     {
         Box::pin(async move {
             match predicates.check(self).await {
-                PredicateResult::Cacheable(request) => {
+                Ok(PredicateResult::Cacheable(request)) => {
                     let (request, cache_key) = match extractors.get(request).await {
                         Ok(key_parts) => key_parts.into_cache_key(),
                         Err(rejected) => {
@@ -91,8 +91,12 @@ impl CacheableRequest for SimpleRequest {
                         tags,
                     )
                 }
-                PredicateResult::NonCacheable(request) => (
+                Ok(PredicateResult::NonCacheable(request)) => (
                     RequestCachePolicy::NonCacheable(NonCacheableRequest::by_predicate(request)),
+                    Vec::new(),
+                ),
+                Err(failed) => (
+                    RequestCachePolicy::NonCacheable(NonCacheableRequest::predicate_failed(failed)),
                     Vec::new(),
                 ),
             }
@@ -120,7 +124,7 @@ impl CacheableResponse for SimpleResponse {
         TE: TagExtractor<Subject = Self::Subject> + Send + Sync,
     {
         match predicates.check(self).await {
-            PredicateResult::Cacheable(response) => {
+            Ok(PredicateResult::Cacheable(response)) => {
                 let (response, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(response).await {
                         Ok(tagged) => tagged,
@@ -136,9 +140,11 @@ impl CacheableResponse for SimpleResponse {
                     tags,
                 )
             }
-            PredicateResult::NonCacheable(response) => {
+            Ok(PredicateResult::NonCacheable(response)) => {
                 (CachePolicy::NonCacheable(response), Vec::new())
             }
+            // Served, not stored
+            Err(failed) => (CachePolicy::NonCacheable(failed.into_parts().0), Vec::new()),
         }
     }
 
@@ -155,39 +161,60 @@ impl CacheableResponse for SimpleResponse {
 // Configurable Predicates
 // =============================================================================
 
+/// The answer of a configurable predicate, or a failure when `fails` is set.
+fn configured<S>(
+    subject: S,
+    cacheable: bool,
+    fails: bool,
+) -> Result<PredicateResult<S>, PredicateFailed<S>> {
+    if fails {
+        return Err(PredicateFailed::new(
+            subject,
+            PredicateFailure::new("fixed_predicate", "the scenario fails the predicate"),
+        ));
+    }
+    Ok(if cacheable {
+        PredicateResult::Cacheable(subject)
+    } else {
+        PredicateResult::NonCacheable(subject)
+    })
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigurableRequestPredicate {
     pub cacheable: bool,
+    /// Fails on each request, as a predicate that cannot read it
+    pub fails: bool,
 }
 
 #[async_trait::async_trait]
 impl Predicate for ConfigurableRequestPredicate {
     type Subject = SimpleRequest;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        if self.cacheable {
-            PredicateResult::Cacheable(subject)
-        } else {
-            PredicateResult::NonCacheable(subject)
-        }
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        configured(subject, self.cacheable, self.fails)
     }
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct ConfigurableResponsePredicate {
     pub cacheable: bool,
+    /// Fails on each response, as a predicate that cannot read it
+    pub fails: bool,
 }
 
 #[async_trait::async_trait]
 impl Predicate for ConfigurableResponsePredicate {
     type Subject = SimpleResponse;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        if self.cacheable {
-            PredicateResult::Cacheable(subject)
-        } else {
-            PredicateResult::NonCacheable(subject)
-        }
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        configured(subject, self.cacheable, self.fails)
     }
 }
 
@@ -338,6 +365,8 @@ impl Offload<'static> for TestOffload {
 pub struct FsmConfig {
     pub cache_enabled: bool,
     pub request_cacheable: bool,
+    /// The request predicate fails on each request
+    pub request_predicate_fails: bool,
     /// The key extractor rejects the key of each request
     pub key_rejected: bool,
     /// The request tag extractor rejects the tags of each request
@@ -345,6 +374,8 @@ pub struct FsmConfig {
     /// The response tag extractor rejects the tags of each response
     pub response_tags_rejected: bool,
     pub response_cacheable: bool,
+    /// The response predicate fails on each response
+    pub response_predicate_fails: bool,
     pub concurrency: Option<ConcurrencyLimit>,
     pub ttl: Option<Duration>,
     pub stale: Option<Duration>,
@@ -437,10 +468,12 @@ impl FsmWorld {
             config: FsmConfig {
                 cache_enabled: true,
                 request_cacheable: true,
+                request_predicate_fails: false,
                 key_rejected: false,
                 request_tags_rejected: false,
                 response_tags_rejected: false,
                 response_cacheable: true,
+                response_predicate_fails: false,
                 concurrency: ConcurrencyLimit::new(1),
                 ttl: Some(Duration::from_secs(60)),
                 stale: None,
@@ -467,9 +500,11 @@ impl FsmWorld {
 
         let request_pred = Arc::new(ConfigurableRequestPredicate {
             cacheable: self.config.request_cacheable,
+            fails: self.config.request_predicate_fails,
         });
         let response_pred = Arc::new(ConfigurableResponsePredicate {
             cacheable: self.config.response_cacheable,
+            fails: self.config.response_predicate_fails,
         });
         let extractor = Arc::new(FixedKeyExtractor {
             reject: self.config.key_rejected,
@@ -627,9 +662,11 @@ impl FsmWorld {
                     hitbox::Config::builder()
                         .request_predicate(ConfigurableRequestPredicate {
                             cacheable: cfg.request_cacheable,
+                            fails: cfg.request_predicate_fails,
                         })
                         .response_predicate(ConfigurableResponsePredicate {
                             cacheable: cfg.response_cacheable,
+                            fails: cfg.response_predicate_fails,
                         })
                         .extractor(FixedKeyExtractor {
                             reject: cfg.key_rejected,

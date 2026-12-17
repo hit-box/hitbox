@@ -1,7 +1,7 @@
 //! Header predicate implementation.
 
 use async_trait::async_trait;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateFailed, PredicateResult};
 use http::HeaderMap;
 
 use super::operation::Operation;
@@ -101,8 +101,11 @@ where
 {
     type Subject = P::Subject;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.inner.check(subject).await {
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(match self.inner.check(subject).await? {
             PredicateResult::Cacheable(subject) => {
                 let is_cacheable = self.operation.check(subject.headers());
                 if is_cacheable {
@@ -112,6 +115,6 @@ where
                 }
             }
             PredicateResult::NonCacheable(subject) => PredicateResult::NonCacheable(subject),
-        }
+        })
     }
 }

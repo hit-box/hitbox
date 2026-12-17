@@ -13,14 +13,15 @@
 //!
 //! 1. **Predicates** evaluate whether the request should be cached
 //! 2. **Extractors** generate the cache key from request components
-//! 3. The result is either `Cacheable` (with key) or `NonCacheable`
+//! 3. The result is either `Cacheable` (with key) or `NonCacheable` (with the
+//!    reason: a predicate declined or failed, an extractor rejected)
 
 use std::future::Future;
 
 use crate::{
     CacheKey, CachePolicy,
     extractor::{Extractor, ExtractorRejected, ExtractorRejection},
-    predicate::Predicate,
+    predicate::{Predicate, PredicateFailed, PredicateFailure},
     tag::CacheTag,
     tag::TagExtractor,
 };
@@ -50,6 +51,8 @@ impl<T> CacheablePolicyData<T> {
 pub enum NonCacheableReason {
     /// A request predicate returned `NonCacheable`.
     Predicate,
+    /// A request predicate failed: it could not evaluate the request.
+    PredicateFailed(PredicateFailure),
     /// A key extractor rejected the request: it could not build a cache key.
     KeyRejected(ExtractorRejection),
     /// A request tag extractor rejected the request: without its tags, the
@@ -60,9 +63,10 @@ pub enum NonCacheableReason {
 /// A request that is not cached, with the reason.
 ///
 /// Build it with [`by_predicate`](Self::by_predicate) for a request that a predicate
-/// declined, with [`key_rejected`](Self::key_rejected) for a request whose key an
-/// extractor rejected, or with [`tag_rejected`](Self::tag_rejected) for a request whose
-/// tags a tag extractor rejected.
+/// declined, with [`predicate_failed`](Self::predicate_failed) for a request that a
+/// predicate could not evaluate, with [`key_rejected`](Self::key_rejected) for a request
+/// whose key an extractor rejected, or with [`tag_rejected`](Self::tag_rejected) for a
+/// request whose tags a tag extractor rejected.
 #[derive(Debug)]
 #[non_exhaustive]
 pub struct NonCacheableRequest<T> {
@@ -78,6 +82,16 @@ impl<T> NonCacheableRequest<T> {
         NonCacheableRequest {
             request,
             reason: NonCacheableReason::Predicate,
+        }
+    }
+
+    /// A request that a predicate could not evaluate. The reason keeps the failure,
+    /// which the state machine reports.
+    pub fn predicate_failed(failed: PredicateFailed<T>) -> Self {
+        let (request, failure) = failed.into_parts();
+        NonCacheableRequest {
+            request,
+            reason: NonCacheableReason::PredicateFailed(failure),
         }
     }
 
@@ -129,13 +143,15 @@ pub type RequestCachePolicy<T> = CachePolicy<CacheablePolicyData<T>, NonCacheabl
 ///
 /// `NonCacheable` holds a [`NonCacheableRequest`] with the reason:
 /// - a predicate declined the request: [`NonCacheableRequest::by_predicate`]
+/// - a predicate failed: [`NonCacheableRequest::predicate_failed`], with an empty
+///   tag list
 /// - an extractor rejected the key: [`NonCacheableRequest::key_rejected`], with an
 ///   empty tag list
 /// - a request tag extractor rejected the tags: [`NonCacheableRequest::tag_rejected`],
 ///   with an empty tag list
 ///
-/// The state machine reports a rejection (span field, event and metric) only for
-/// the two rejection reasons.
+/// The state machine reports (span field, event and metric) a failed predicate and
+/// the two rejection reasons, not a declined request.
 pub trait CacheableRequest: Sized {
     /// The future type returned by `cache_policy`.
     ///

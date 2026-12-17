@@ -4,7 +4,7 @@ use std::marker::PhantomData;
 
 use async_trait::async_trait;
 
-use super::{Predicate, PredicateResult};
+use super::{Predicate, PredicateFailed, PredicateResult};
 
 /// A predicate that always returns `Cacheable`.
 ///
@@ -42,7 +42,10 @@ where
 {
     type Subject = S;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        PredicateResult::Cacheable(subject)
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(PredicateResult::Cacheable(subject))
     }
 }

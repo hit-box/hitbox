@@ -3,7 +3,7 @@
 //! Provides [`Body`] predicate for matching request or response bodies.
 
 use async_trait::async_trait;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateFailed, PredicateResult};
 use hyper::body::Body as HttpBody;
 
 use super::operation::Operation;
@@ -38,6 +38,13 @@ use crate::CacheableSubject;
 /// Body predicates consume bytes from the stream. The body is buffered during
 /// evaluation and returned in a [`BufferedBody`](crate::BufferedBody) state.
 /// Order body predicates last in a chain when possible.
+///
+/// The body is read only when the inner predicates accept the subject: a subject
+/// that they decline goes on with its body unread, and a body that fails to read
+/// cannot turn their "no" into a failure.
+///
+/// A body that fails to read, or that a jq expression cannot evaluate, fails the
+/// predicate (see [`Operation::check`]).
 #[derive(Debug)]
 pub struct Body<P> {
     pub(crate) operation: Operation,
@@ -88,30 +95,30 @@ where
 {
     type Subject = P::Subject;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        let inner_result = self.inner.check(subject).await;
-
-        let (was_cacheable, subject) = match inner_result {
-            PredicateResult::Cacheable(s) => (true, s),
-            PredicateResult::NonCacheable(s) => (false, s),
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        let subject = match self.inner.check(subject).await? {
+            PredicateResult::Cacheable(subject) => subject,
+            non_cacheable => return Ok(non_cacheable),
         };
 
         let (mut parts, body) = subject.into_parts();
         let extensions = P::Subject::extensions_mut(&mut parts);
-        let body_result = self.operation.check(body, extensions).await;
-
-        // Combine: final is Cacheable only if both inner AND body are Cacheable
-        match body_result {
-            PredicateResult::Cacheable(buffered_body) => {
-                let subject = P::Subject::from_parts(parts, buffered_body);
-                if was_cacheable {
-                    PredicateResult::Cacheable(subject)
-                } else {
-                    PredicateResult::NonCacheable(subject)
-                }
-            }
-            PredicateResult::NonCacheable(buffered_body) => {
-                PredicateResult::NonCacheable(P::Subject::from_parts(parts, buffered_body))
+        match self.operation.check(body, extensions).await {
+            Ok(PredicateResult::Cacheable(body)) => Ok(PredicateResult::Cacheable(
+                P::Subject::from_parts(parts, body),
+            )),
+            Ok(PredicateResult::NonCacheable(body)) => Ok(PredicateResult::NonCacheable(
+                P::Subject::from_parts(parts, body),
+            )),
+            Err(failed) => {
+                let (body, failure) = failed.into_parts();
+                Err(PredicateFailed::new(
+                    P::Subject::from_parts(parts, body),
+                    failure,
+                ))
             }
         }
     }

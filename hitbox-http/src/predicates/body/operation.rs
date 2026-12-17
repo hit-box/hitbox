@@ -1,10 +1,11 @@
-use hitbox::predicate::PredicateResult;
+use hitbox::predicate::{PredicateFailed, PredicateResult};
 use http::Extensions;
 use hyper::body::Body as HttpBody;
 
 use super::{
     jq::{JqExpression, JqExpressionError, JqOperation},
     plain::PlainOperation,
+    read_failed,
 };
 use crate::BufferedBody;
 
@@ -144,15 +145,22 @@ impl Operation {
 
     /// Check if the operation matches the body.
     /// Returns `PredicateResult::Cacheable` if the operation is satisfied,
-    /// `PredicateResult::NonCacheable` otherwise.
+    /// `PredicateResult::NonCacheable` otherwise. A body over the limit of
+    /// [`Limit`](Self::Limit) is `NonCacheable`.
     ///
     /// `extensions` are the subject's; jq operations keep the parsed body
     /// there (see [`JqOperation::check`]).
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PredicateFailed`], with the body, when the operation cannot
+    /// evaluate the body: see [`PlainOperation::check`] and [`JqOperation::check`].
+    /// [`Limit`](Self::Limit) fails when the body fails to read within the limit.
     pub async fn check<B>(
         &self,
         body: BufferedBody<B>,
         extensions: &mut Extensions,
-    ) -> PredicateResult<BufferedBody<B>>
+    ) -> Result<PredicateResult<BufferedBody<B>>, PredicateFailed<BufferedBody<B>>>
     where
         B: HttpBody + Unpin,
         B::Data: Send,
@@ -164,7 +172,7 @@ impl Operation {
                 // The lower bound of the size hint shows that the body is over the limit
                 // before a read. The upper bound does not: the body can be smaller.
                 if body.size_hint().lower() > *bytes as u64 {
-                    return PredicateResult::NonCacheable(body);
+                    return Ok(PredicateResult::NonCacheable(body));
                 }
 
                 // Try to read limit+1 bytes to check if body exceeds limit
@@ -173,17 +181,17 @@ impl Operation {
                 match result {
                     CollectExactResult::AtLeast { .. } => {
                         // Got limit+1 bytes, so body exceeds limit
-                        PredicateResult::NonCacheable(result.into_buffered_body())
+                        Ok(PredicateResult::NonCacheable(result.into_buffered_body()))
                     }
                     CollectExactResult::Incomplete { ref error, .. } => {
                         let is_error = error.is_some();
                         let body = result.into_buffered_body();
                         if is_error {
-                            // Error occurred - non-cacheable
-                            PredicateResult::NonCacheable(body)
+                            // The size of the rest is unknown
+                            Err(read_failed(body))
                         } else {
                             // Within limit, no error - cacheable
-                            PredicateResult::Cacheable(body)
+                            Ok(PredicateResult::Cacheable(body))
                         }
                     }
                 }

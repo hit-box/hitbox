@@ -6,10 +6,9 @@
 #![allow(missing_docs)]
 
 use futures::future::BoxFuture;
-use hitbox_core::PredicateResult;
 use tracing::Span;
 
-use super::states::{CheckPredicate, ExtractKey, Extracted, Passthrough, SelectiveState};
+use super::states::{CheckPredicate, Checked, ExtractKey, Extracted, Passthrough, SelectiveState};
 
 // =============================================================================
 // CheckPredicateTransition
@@ -24,11 +23,14 @@ pub enum CheckPredicateTransition<'a, Req, UF> {
     },
     /// Request did not match — try the next enabled config.
     NextConfig {
-        predicate_future: BoxFuture<'a, PredicateResult<Req>>,
+        predicate_future: BoxFuture<'a, Checked<Req>>,
         config_index: usize,
     },
     /// No more configs to try — pass through to upstream.
     Passthrough { upstream_future: UF },
+    /// The request predicates failed — pass through to upstream without trying the
+    /// next config.
+    Failed { upstream_future: UF },
 }
 
 impl<'a, Req, UF> CheckPredicateTransition<'a, Req, UF> {
@@ -54,6 +56,10 @@ impl<'a, Req, UF> CheckPredicateTransition<'a, Req, UF> {
                     state: Some(Passthrough::new(parent)),
                 }
             }
+            CheckPredicateTransition::Failed { upstream_future } => SelectiveState::Passthrough {
+                upstream_future,
+                state: Some(Passthrough::rejected(parent)),
+            },
         }
     }
 }

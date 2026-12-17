@@ -50,6 +50,18 @@ fn request_non_cacheable(world: &mut FsmWorld) -> Result<(), Error> {
     Ok(())
 }
 
+#[given(expr = "request predicate fails")]
+fn request_predicate_fails(world: &mut FsmWorld) -> Result<(), Error> {
+    world.config.request_predicate_fails = true;
+    Ok(())
+}
+
+#[given(expr = "response predicate fails")]
+fn response_predicate_fails(world: &mut FsmWorld) -> Result<(), Error> {
+    world.config.response_predicate_fails = true;
+    Ok(())
+}
+
 #[given(expr = "key extractor rejects the key")]
 fn key_rejected(world: &mut FsmWorld) -> Result<(), Error> {
     world.config.key_rejected = true;
@@ -225,10 +237,12 @@ fn selective_configs(world: &mut FsmWorld, count: usize) -> Result<(), Error> {
         .map(|_| FsmConfig {
             cache_enabled: true,
             request_cacheable: true,
+            request_predicate_fails: false,
             key_rejected: false,
             request_tags_rejected: false,
             response_tags_rejected: false,
             response_cacheable: true,
+            response_predicate_fails: false,
             concurrency: world.config.concurrency,
             ttl: world.config.ttl,
             stale: world.config.stale,
@@ -248,6 +262,20 @@ fn selective_request_cacheable(world: &mut FsmWorld, index: usize) -> Result<(),
 fn selective_request_non_cacheable(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
     ensure_selective_config(world, index)?;
     world.selective_configs[index - 1].request_cacheable = false;
+    Ok(())
+}
+
+#[given(expr = "config {int} request predicate fails")]
+fn selective_request_predicate_fails(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
+    ensure_selective_config(world, index)?;
+    world.selective_configs[index - 1].request_predicate_fails = true;
+    Ok(())
+}
+
+#[given(expr = "config {int} response predicate fails")]
+fn selective_response_predicate_fails(world: &mut FsmWorld, index: usize) -> Result<(), Error> {
+    ensure_selective_config(world, index)?;
+    world.selective_configs[index - 1].response_predicate_fails = true;
     Ok(())
 }
 

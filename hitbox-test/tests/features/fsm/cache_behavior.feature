@@ -115,6 +115,49 @@ Feature: Cache FSM Behavior
     And cache should be empty
 
   # =============================================================================
+  # Failed Predicates
+  # =============================================================================
+
+  @fsm @predicate-failed
+  Scenario: Failed request predicate bypasses the cache
+    Given cache policy is "Enabled"
+    And request predicate fails
+    And cache is empty
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+    And FSM states should be:
+      | Initial                                                            |
+      | CheckRequestCachePolicy {cache.predicate_failed = fixed_predicate} |
+      | PollUpstream                                                       |
+      | Response                                                           |
+
+  @fsm @predicate-failed
+  Scenario: Failed request predicate does not read a cached value
+    Given cache policy is "Enabled"
+    And request predicate fails
+    And cache contains fresh value 42
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 42
+
+  # A response that a predicate cannot evaluate, such as an HTML error page under
+  # a jq predicate, is served and not stored
+  @fsm @predicate-failed
+  Scenario: Failed response predicate does not store the response
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response predicate fails
+    And cache is empty
+    And concurrency control is disabled
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+
+  # =============================================================================
   # Cache Miss - No Dogpile Prevention
   # =============================================================================
 

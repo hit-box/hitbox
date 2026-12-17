@@ -30,7 +30,10 @@ pub use policy::{
     CacheBehaviorPolicy, CachePolicy, ConcurrencyLimit, EnabledCacheConfig, EntityPolicyConfig,
     PolicyConfig, PolicyConfigBuilder, StalePolicy, TagInvalidation,
 };
-pub use predicate::{And, Neutral, Not, Or, Predicate, PredicateExt, PredicateResult};
+pub use predicate::{
+    And, Neutral, Not, Or, Predicate, PredicateExt, PredicateFailed, PredicateFailure,
+    PredicateResult,
+};
 pub use request::{
     CacheablePolicyData, CacheableRequest, NonCacheableReason, NonCacheableRequest,
     RequestCachePolicy,

@@ -1,6 +1,6 @@
 use crate::CacheableHttpResponse;
 use async_trait::async_trait;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateFailed, PredicateResult};
 
 /// HTTP status code classes for broad matching.
 ///
@@ -192,8 +192,11 @@ where
 {
     type Subject = P::Subject;
 
-    async fn check(&self, response: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.inner.check(response).await {
+    async fn check(
+        &self,
+        response: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(match self.inner.check(response).await? {
             PredicateResult::Cacheable(response) => {
                 if self.operation.matches(response.parts.status) {
                     PredicateResult::Cacheable(response)
@@ -202,6 +205,6 @@ where
                 }
             }
             PredicateResult::NonCacheable(response) => PredicateResult::NonCacheable(response),
-        }
+        })
     }
 }

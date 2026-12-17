@@ -3,6 +3,9 @@
 //! This module provides generic combinators that work with any [`Predicate`]
 //! implementation, regardless of the protocol.
 //!
+//! A combinator passes a [`PredicateFailed`] of an inner predicate on: a failure
+//! is not a "no", so [`Not`] does not turn it into "cacheable".
+//!
 //! ## Extension Trait
 //!
 //! The [`PredicateExt`] trait provides fluent methods for predicate composition:
@@ -18,12 +21,13 @@
 
 use async_trait::async_trait;
 
-use super::{Predicate, PredicateResult};
+use super::{Predicate, PredicateFailed, PredicateResult};
 
 /// Inverts a predicate result.
 ///
 /// - `Cacheable` becomes `NonCacheable`
 /// - `NonCacheable` becomes `Cacheable`
+/// - a failure stays a failure
 #[derive(Debug)]
 pub struct Not<P> {
     predicate: P,
@@ -44,18 +48,21 @@ where
 {
     type Subject = P::Subject;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.predicate.check(subject).await {
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(match self.predicate.check(subject).await? {
             PredicateResult::Cacheable(s) => PredicateResult::NonCacheable(s),
             PredicateResult::NonCacheable(s) => PredicateResult::Cacheable(s),
-        }
+        })
     }
 }
 
 /// Requires both predicates to return `Cacheable`.
 ///
 /// Short-circuits: if the left predicate returns `NonCacheable`,
-/// the right predicate is not evaluated.
+/// the right predicate is not evaluated. A failure of either side is the result.
 #[derive(Debug)]
 pub struct And<L, R> {
     left: L,
@@ -78,10 +85,13 @@ where
 {
     type Subject = L::Subject;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.left.check(subject).await {
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        match self.left.check(subject).await? {
             PredicateResult::Cacheable(s) => self.right.check(s).await,
-            non_cacheable => non_cacheable,
+            non_cacheable => Ok(non_cacheable),
         }
     }
 }
@@ -89,7 +99,8 @@ where
 /// Requires either predicate to return `Cacheable`.
 ///
 /// Short-circuits: if the left predicate returns `Cacheable`,
-/// the right predicate is not evaluated.
+/// the right predicate is not evaluated. A failure of the left side is the
+/// result: the right side does not run.
 #[derive(Debug)]
 pub struct Or<L, R> {
     left: L,
@@ -112,10 +123,13 @@ where
 {
     type Subject = L::Subject;
 
-    async fn check(&self, subject: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.left.check(subject).await {
+    async fn check(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        match self.left.check(subject).await? {
             PredicateResult::NonCacheable(s) => self.right.check(s).await,
-            cacheable => cacheable,
+            cacheable => Ok(cacheable),
         }
     }
 }
@@ -144,7 +158,8 @@ pub trait PredicateExt: Predicate + Sized {
 
     /// Inverts this predicate's result.
     ///
-    /// `Cacheable` becomes `NonCacheable` and vice versa.
+    /// `Cacheable` becomes `NonCacheable` and vice versa; a failure stays a
+    /// failure.
     fn not(self) -> Not<Self> {
         Not::new(self)
     }

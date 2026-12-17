@@ -1,6 +1,6 @@
 use crate::CacheableHttpRequest;
 use async_trait::async_trait;
-use hitbox::predicate::{Predicate, PredicateResult};
+use hitbox::predicate::{Predicate, PredicateFailed, PredicateResult};
 
 /// Matching operations for HTTP methods.
 #[derive(Debug)]
@@ -107,8 +107,11 @@ where
 {
     type Subject = P::Subject;
 
-    async fn check(&self, request: Self::Subject) -> PredicateResult<Self::Subject> {
-        match self.inner.check(request).await {
+    async fn check(
+        &self,
+        request: Self::Subject,
+    ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
+        Ok(match self.inner.check(request).await? {
             PredicateResult::Cacheable(request) => {
                 let is_cacheable = match &self.operation {
                     Operation::Eq(method) => *method == request.parts().method,
@@ -121,6 +124,6 @@ where
                 }
             }
             PredicateResult::NonCacheable(request) => PredicateResult::NonCacheable(request),
-        }
+        })
     }
 }

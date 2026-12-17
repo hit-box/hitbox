@@ -4,14 +4,15 @@
 //! and extractors. Within one evaluation phase, every jq predicate and
 //! extractor on the same request or response shares a single parse of the body.
 
+use std::collections::BTreeMap;
 use std::fmt::{self, Debug};
-use std::str::FromStr;
+use std::str::{self, FromStr};
 use std::sync::Arc;
 
 use http::Extensions;
 use jaq_core::load::{Arena, Error as LoadError, Errors as LoadErrors, File, Loader};
 use jaq_core::native::{self, Fun, bome, v};
-use jaq_core::{Compiler, Ctx, DataT, Error, RunPtr, ValXs, Vars, data};
+use jaq_core::{Compiler, Ctx, DataT, Error, Exn, RunPtr, ValXs, Vars, data};
 use jaq_json::{Num, Rc, Val, read};
 use serde_json::{Number, Value};
 
@@ -111,17 +112,16 @@ impl JqExpression {
 
     /// [`apply`](Self::apply) on an already parsed jq value.
     pub(crate) fn apply_val(&self, input: Val) -> Option<Value> {
-        let values: Vec<Val> = self.run(input).collect::<Result<_, _>>().ok()?;
-        match values.as_slice() {
-            [] | [Val::Null] => None,
-            [value] => Some(val_to_json(value)),
-            values => Some(Value::Array(values.iter().map(val_to_json).collect())),
-        }
+        outputs_to_json(&self.try_outputs(input).ok()?)
     }
 
-    /// Every value the filter outputs for `input`, skipping errors.
-    pub(crate) fn outputs(&self, input: Val) -> Vec<Val> {
-        self.run(input).filter_map(Result::ok).collect()
+    /// Every value the filter outputs for `input`, or how it stopped at run time.
+    ///
+    /// The reason is a fixed phrase: see [`run_error_reason`].
+    pub(crate) fn try_outputs(&self, input: Val) -> Result<Vec<Val>, &'static str> {
+        self.run(input)
+            .collect::<Result<_, _>>()
+            .map_err(run_error_reason)
     }
 
     /// Runs the filter on `input`, yielding each output value or error.
@@ -178,6 +178,23 @@ impl fmt::Display for JqExpressionError {
 }
 
 impl std::error::Error for JqExpressionError {}
+
+/// Says how a filter stopped at run time, without the values involved.
+///
+/// jaq's error messages quote the values that a filter failed on, such as
+/// `cannot index "…" with 0`, and those values come from the request or
+/// response body. The reason goes into predicate failures, which are logged, so
+/// it names the kind of stop only. The same goes for the exit code of `halt`
+/// and the value given to `error`.
+fn run_error_reason(exn: Exn<'_, Val>) -> &'static str {
+    match exn.get_err() {
+        Ok(_) => "failed at run time",
+        Err(exn) => match exn.get_halt() {
+            Ok(_) => "halted",
+            Err(_) => "stopped at run time",
+        },
+    }
+}
 
 /// Says why the jq loader rejected an expression.
 ///
@@ -377,6 +394,111 @@ impl ParsedBody {
     }
 }
 
+/// The outputs of a filter as one JSON value: `None` for no output or a single
+/// `null`, one value as it is, and several values as an array.
+///
+/// Strings that are not UTF-8 get replacement characters, and numbers without
+/// a JSON form become `null`, as in [`val_to_json`].
+fn outputs_to_json(values: &[Val]) -> Option<Value> {
+    match values {
+        [] | [Val::Null] => None,
+        [value] => Some(val_to_json(value)),
+        values => Some(Value::Array(values.iter().map(val_to_json).collect())),
+    }
+}
+
+/// A value that a jq comparison cannot read exactly: text that is not UTF-8,
+/// which a lossy copy could make equal to other text, or a number that has no
+/// exact decimal value (NaN or an infinity).
+#[derive(Debug)]
+pub(crate) struct NotExact;
+
+/// A JSON value for jq comparisons: numbers are exact decimal values, so `1`,
+/// `1.0` and `1e0` are equal and `1e-400` and `0` are not, in every build of
+/// `serde_json`.
+#[derive(Debug, PartialEq)]
+pub(crate) enum ExactValue {
+    Null,
+    Bool(bool),
+    Number(Decimal),
+    String(String),
+    Array(Vec<ExactValue>),
+    Object(BTreeMap<String, ExactValue>),
+}
+
+impl ExactValue {
+    /// An expected value. A number is read from its `serde_json` text: the text
+    /// as written with `arbitrary_precision`; otherwise a 64-bit integer as it
+    /// is, and any other number as the shortest text of its `f64`, which keeps
+    /// the value as written only up to 15 significant digits
+    /// (`1.0000000000000001` becomes `1.0`).
+    pub(crate) fn from_json(value: &Value) -> Result<Self, NotExact> {
+        Ok(match value {
+            Value::Null => Self::Null,
+            Value::Bool(b) => Self::Bool(*b),
+            Value::Number(n) => Self::Number(Decimal::parse(&n.to_string()).ok_or(NotExact)?),
+            Value::String(s) => Self::String(s.clone()),
+            Value::Array(items) => Self::Array(
+                items
+                    .iter()
+                    .map(Self::from_json)
+                    .collect::<Result<_, _>>()?,
+            ),
+            Value::Object(map) => Self::Object(
+                map.iter()
+                    .map(|(key, value)| Ok((key.clone(), Self::from_json(value)?)))
+                    .collect::<Result<_, _>>()?,
+            ),
+        })
+    }
+
+    fn from_val(val: &Val) -> Result<Self, NotExact> {
+        Ok(match val {
+            Val::Null => Self::Null,
+            Val::Bool(b) => Self::Bool(*b),
+            Val::Num(num) => Self::Number(decimal(num).map_err(|NoDecimalValue| NotExact)?),
+            Val::TStr(s) | Val::BStr(s) => Self::String(exact_text(s)?),
+            Val::Arr(items) => {
+                Self::Array(items.iter().map(Self::from_val).collect::<Result<_, _>>()?)
+            }
+            Val::Obj(map) => Self::Object(
+                map.iter()
+                    .map(|(key, value)| Ok((exact_key(key)?, Self::from_val(value)?)))
+                    .collect::<Result<_, _>>()?,
+            ),
+        })
+    }
+}
+
+/// The outputs of a filter as one value for a comparison, in the shape of
+/// [`outputs_to_json`]: `None` for no output or a single `null`.
+pub(crate) fn exact_outputs(values: &[Val]) -> Result<Option<ExactValue>, NotExact> {
+    Ok(match values {
+        [] | [Val::Null] => None,
+        [value] => Some(ExactValue::from_val(value)?),
+        values => Some(ExactValue::Array(
+            values
+                .iter()
+                .map(ExactValue::from_val)
+                .collect::<Result<_, _>>()?,
+        )),
+    })
+}
+
+fn exact_text(bytes: &[u8]) -> Result<String, NotExact> {
+    str::from_utf8(bytes)
+        .map(str::to_owned)
+        .map_err(|_| NotExact)
+}
+
+/// An object key as text; jq keys are strings, so any other key is not exact.
+fn exact_key(key: &Val) -> Result<String, NotExact> {
+    match key {
+        Val::TStr(s) | Val::BStr(s) => exact_text(s),
+        _ => Err(NotExact),
+    }
+}
+
 /// Converts a jq value to JSON for [`JqExpression::apply`], the way jaq-json 1
 /// did: numbers that do not fit an `isize` go through `serde_json`, so their
 /// form depends on how `serde_json` is built. Keys do not use this; they read
@@ -397,13 +519,16 @@ fn val_to_json(val: &Val) -> Value {
 }
 
 fn num_to_json(num: &Num) -> Value {
-    let number = match num {
+    num_to_number(num).map_or(Value::Null, Value::Number)
+}
+
+fn num_to_number(num: &Num) -> Option<Number> {
+    match num {
         Num::Int(i) => Some(Number::from(*i)),
         Num::Float(f) => Number::from_f64(*f),
         Num::BigInt(i) => Number::from_str(&i.to_string()).ok(),
         Num::Dec(literal) => Number::from_str(literal).ok(),
-    };
-    number.map_or(Value::Null, Value::Number)
+    }
 }
 
 fn key_to_string(key: &Val) -> String {
@@ -521,8 +646,10 @@ mod tests {
             filter: JqExpression::compile(".user.id").unwrap(),
             operation: JqOperation::Exist,
         });
-        let PredicateResult::Cacheable(subject) =
-            predicate.check(request(br#"{"user": {"id": 42}}"#)).await
+        let PredicateResult::Cacheable(subject) = predicate
+            .check(request(br#"{"user": {"id": 42}}"#))
+            .await
+            .unwrap()
         else {
             panic!("expected the jq predicate to match");
         };

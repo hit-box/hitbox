@@ -33,7 +33,8 @@ mod value_bytes_tests {
                 .header(Operation::contains("x-mode".parse().unwrap(), "draft"));
             let prediction = predicate
                 .check(request_with_header_bytes("x-mode", value))
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(prediction, PredicateResult::Cacheable(_)));
         }
     }
@@ -44,7 +45,8 @@ mod value_bytes_tests {
             .header(Operation::contains("x-mode".parse().unwrap(), "café"));
         let prediction = predicate
             .check(request_with_header_bytes("x-mode", DRAFT_UTF8))
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
 
         // The Latin-1 `é` is another byte: no match
@@ -52,7 +54,8 @@ mod value_bytes_tests {
             .header(Operation::contains("x-mode".parse().unwrap(), "café"));
         let prediction = predicate
             .check(request_with_header_bytes("x-mode", DRAFT_LATIN1))
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
     }
 
@@ -63,7 +66,8 @@ mod value_bytes_tests {
                 .header(Operation::regex("x-mode".parse().unwrap(), r"^draft\s").unwrap());
             let prediction = predicate
                 .check(request_with_header_bytes("x-mode", value))
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(prediction, PredicateResult::Cacheable(_)));
         }
     }
@@ -77,7 +81,8 @@ mod value_bytes_tests {
                 .not();
             let prediction = predicate
                 .check(request_with_header_bytes("x-mode", value))
-                .await;
+                .await
+                .unwrap();
             assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
         }
     }
@@ -97,7 +102,7 @@ mod eq_tests {
         let name: HeaderName = "x-test".to_string().parse().unwrap();
         let value: HeaderValue = "test-value".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Eq(name, value));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 
@@ -111,7 +116,7 @@ mod eq_tests {
         let name: HeaderName = "x-test".to_string().parse().unwrap();
         let value: HeaderValue = "wrong-value".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Eq(name, value));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
     }
 
@@ -125,7 +130,7 @@ mod eq_tests {
         let name: HeaderName = "wrong-name".to_string().parse().unwrap();
         let value: HeaderValue = "test-value".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Eq(name, value));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
     }
 }
@@ -143,7 +148,7 @@ mod exist_tests {
         let request = CacheableHttpRequest::from_request(request);
         let name: HeaderName = "x-test".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Exist(name));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 
@@ -155,7 +160,7 @@ mod exist_tests {
         let request = CacheableHttpRequest::from_request(request);
         let name: HeaderName = "x-test".to_string().parse().unwrap();
         let predicate = NeutralRequestPredicate::new().header(Operation::Exist(name));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
     }
 }
@@ -177,7 +182,7 @@ mod in_tests {
             "test-value".to_string().parse().unwrap(),
         ];
         let predicate = NeutralRequestPredicate::new().header(Operation::In(name, values));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 
@@ -194,7 +199,7 @@ mod in_tests {
             "test-value".to_string().parse().unwrap(),
         ];
         let predicate = NeutralRequestPredicate::new().header(Operation::In(name, values));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
     }
 }
@@ -212,7 +217,7 @@ mod contains_tests {
         let request = CacheableHttpRequest::from_request(request);
         let predicate = NeutralRequestPredicate::new()
             .header(Operation::contains("content-type".parse().unwrap(), "json"));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 
@@ -225,7 +230,7 @@ mod contains_tests {
         let request = CacheableHttpRequest::from_request(request);
         let predicate = NeutralRequestPredicate::new()
             .header(Operation::contains("content-type".parse().unwrap(), "json"));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
     }
 }
@@ -245,7 +250,7 @@ mod regex_tests {
             "accept".parse().unwrap(),
             Regex::new(r"version=\d+").unwrap(),
         ));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 
@@ -260,7 +265,7 @@ mod regex_tests {
             "accept".parse().unwrap(),
             Regex::new(r"version=\d+").unwrap(),
         ));
-        let prediction = predicate.check(request).await;
+        let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
     }
 }
@@ -284,13 +289,17 @@ mod constructor_and_from_tests {
             .header(Operation::eq("x-test".parse().unwrap(), "test-value").unwrap());
         let prediction = predicate
             .check(request_with_header("x-test", "test-value"))
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
 
         // exist
         let predicate =
             NeutralRequestPredicate::new().header(Operation::exist("x-test".parse().unwrap()));
-        let prediction = predicate.check(request_with_header("x-test", "any")).await;
+        let prediction = predicate
+            .check(request_with_header("x-test", "any"))
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
 
         // any
@@ -300,7 +309,8 @@ mod constructor_and_from_tests {
         ));
         let prediction = predicate
             .check(request_with_header("x-test", "val-b"))
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
 
         // regex
@@ -308,7 +318,8 @@ mod constructor_and_from_tests {
             .header(Operation::regex("x-version".parse().unwrap(), r"v\d+\.\d+").unwrap());
         let prediction = predicate
             .check(request_with_header("x-version", "v2.1"))
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 
@@ -319,7 +330,8 @@ mod constructor_and_from_tests {
         let predicate = NeutralRequestPredicate::new().header(Operation::from(name));
         let prediction = predicate
             .check(request_with_header("authorization", "Bearer xyz"))
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
 
         // From<(HeaderName, HeaderValue)> (eq check)
@@ -328,7 +340,8 @@ mod constructor_and_from_tests {
         let predicate = NeutralRequestPredicate::new().header(Operation::from((name, value)));
         let prediction = predicate
             .check(request_with_header("x-test", "exact-value"))
-            .await;
+            .await
+            .unwrap();
         assert!(matches!(prediction, PredicateResult::Cacheable(_)));
     }
 }

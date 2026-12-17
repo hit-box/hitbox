@@ -3,13 +3,17 @@
 //! Re-exports [`JqExpression`] for compiling jq filters, and provides
 //! [`JqOperation`] for matching against jq query results.
 
-use hitbox::predicate::PredicateResult;
+use std::slice;
+
+use hitbox::predicate::{PredicateFailed, PredicateFailure, PredicateResult};
 use http::Extensions;
 use hyper::body::Body as HttpBody;
+use jaq_json::Val;
 use serde_json::Value;
 
+use super::read_failed;
 use crate::BufferedBody;
-use crate::jq::ParsedBody;
+use crate::jq::{ExactValue, NotExact, ParsedBody, exact_outputs};
 pub use crate::jq::{JqExpression, JqExpressionError};
 
 /// Operations for matching jq query results.
@@ -24,11 +28,20 @@ pub use crate::jq::{JqExpression, JqExpressionError};
 #[derive(Debug, Clone)]
 #[non_exhaustive]
 pub enum JqOperation {
-    /// Match if the jq result equals this value.
+    /// Match if the jq result equals this value. Numbers compare by exact
+    /// decimal value: `1` equals `1.0` and `1e2` equals `100`, but a body
+    /// number `1.00000000000000001` does not equal `1`.
+    ///
+    /// A body number is read exactly. This value is as exact as the [`Value`]
+    /// holds it: without `serde_json`'s `arbitrary_precision` feature, a
+    /// number that is not a 64-bit integer is an `f64`, exact to 15
+    /// significant digits. Configuration reads numbers that way in every
+    /// build.
     Eq(Value),
     /// Match if the jq result is non-null (path exists).
     Exist,
-    /// Match if the jq result is one of these values.
+    /// Match if the jq result is one of these values, compared as in
+    /// [`Eq`](Self::Eq).
     In(Vec<Value>),
 }
 
@@ -42,18 +55,31 @@ impl JqOperation {
     /// jq predicates and extractors on the same subject reuse it.
     ///
     /// Returns [`Cacheable`](PredicateResult::Cacheable) if the operation is satisfied,
-    /// [`NonCacheable`](PredicateResult::NonCacheable) otherwise.
+    /// [`NonCacheable`](PredicateResult::NonCacheable) otherwise. An empty body
+    /// has no value, as jq gives no output for no input, so it does not satisfy
+    /// an operation.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`PredicateFailed`], with the body, when the body fails to read, when
+    /// a body that is not empty is not JSON, or when the filter fails at run time.
+    /// [`Eq`](Self::Eq) and [`In`](Self::In) also fail when the selected value
+    /// holds a string that is not UTF-8, which a lossy copy could make equal to
+    /// other text, or a number that is not finite (NaN or an infinity from a
+    /// computation). [`Exist`](Self::Exist) answers for any value.
+    ///
+    /// The failure names the expression but not the values that it failed on,
+    /// because failures are logged and the values come from the body.
     ///
     /// # Caveats
     ///
     /// - The entire body is buffered into memory for JSON parsing
-    /// - Returns `NonCacheable` if the body is not valid JSON
     pub async fn check<B>(
         &self,
         filter: &JqExpression,
         body: BufferedBody<B>,
         extensions: &mut Extensions,
-    ) -> PredicateResult<BufferedBody<B>>
+    ) -> Result<PredicateResult<BufferedBody<B>>, PredicateFailed<BufferedBody<B>>>
     where
         B: HttpBody + Unpin,
         B::Data: Send,
@@ -61,33 +87,67 @@ impl JqOperation {
         // Collect the full body to parse as JSON
         let collected = match body.collect().await {
             Ok(c) => c,
-            Err(error_body) => return PredicateResult::NonCacheable(error_body),
+            Err(error_body) => return Err(read_failed(error_body)),
         };
         let (body_bytes, body_trailers) = (collected.data, collected.trailers);
 
-        let found_value = ParsedBody::get_or_parse(extensions, &body_bytes)
-            .and_then(|input| filter.apply_val(input));
-
-        // Check if the operation matches; a body that is not JSON never does
-        let matches = match self {
-            JqOperation::Eq(expected) => {
-                found_value.as_ref().map(|v| v == expected).unwrap_or(false)
+        // Most GET requests have no body: that is no value, not broken input
+        let outputs = if body_bytes.trim_ascii().is_empty() {
+            Ok(Vec::new())
+        } else {
+            match ParsedBody::get_or_parse(extensions, &body_bytes) {
+                Some(input) => filter.try_outputs(input).map_err(|reason| {
+                    PredicateFailure::new(
+                        "body",
+                        format!("the jq expression `{}` {reason}", filter.as_str()),
+                    )
+                }),
+                None => Err(PredicateFailure::new("body", "the body is not JSON")),
             }
-            JqOperation::Exist => found_value.is_some(),
-            JqOperation::In(values) => found_value
-                .as_ref()
-                .map(|v| values.contains(v))
-                .unwrap_or(false),
         };
 
         let result_body = BufferedBody::Complete {
             data: Some(body_bytes),
             trailers: body_trailers,
         };
-        if matches {
-            PredicateResult::Cacheable(result_body)
-        } else {
-            PredicateResult::NonCacheable(result_body)
+        let outputs = match outputs {
+            Ok(outputs) => outputs,
+            Err(failure) => return Err(PredicateFailed::new(result_body, failure)),
+        };
+
+        let matches = match self {
+            JqOperation::Exist => Ok(!matches!(outputs.as_slice(), [] | [Val::Null])),
+            JqOperation::Eq(expected) => equals_any(&outputs, slice::from_ref(expected)),
+            JqOperation::In(values) => equals_any(&outputs, values),
+        };
+        match matches {
+            Ok(true) => Ok(PredicateResult::Cacheable(result_body)),
+            Ok(false) => Ok(PredicateResult::NonCacheable(result_body)),
+            Err(NotExact) => Err(PredicateFailed::new(
+                result_body,
+                PredicateFailure::new(
+                    "body",
+                    format!(
+                        "the jq expression `{}` selected text that is not UTF-8 or a number \
+                         that is not finite, so it cannot be compared",
+                        filter.as_str()
+                    ),
+                ),
+            )),
         }
     }
+}
+
+/// Whether the outputs equal one of `expected`, with numbers compared by exact
+/// decimal value: `1` equals `1.0`, `1e-400` does not equal `0`.
+fn equals_any(outputs: &[Val], expected: &[Value]) -> Result<bool, NotExact> {
+    let Some(found) = exact_outputs(outputs)? else {
+        return Ok(false);
+    };
+    for value in expected {
+        if ExactValue::from_json(value)? == found {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }

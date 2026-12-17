@@ -170,7 +170,8 @@ fn bench_jq_body(c: &mut Criterion) {
                     || compat::request(&body),
                     |request| async {
                         let (PredicateResult::Cacheable(subject)
-                        | PredicateResult::NonCacheable(subject)) = predicate.check(request).await;
+                        | PredicateResult::NonCacheable(subject)) =
+                            predicate.check(request).await.unwrap();
                         extractor.get(subject).await
                     },
                     BatchSize::SmallInput,

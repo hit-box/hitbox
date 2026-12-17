@@ -59,6 +59,15 @@ lazy_static! {
         "hitbox_tag_rejected_total"
     };
 
+    /// Track requests that bypassed the cache because a request predicate failed.
+    pub static ref PREDICATE_FAILED_COUNTER: &'static str = {
+        metrics::describe_counter!(
+            "hitbox_predicate_failed_total",
+            "Total number of requests not cached because a request predicate could not evaluate them."
+        );
+        "hitbox_predicate_failed_total"
+    };
+
     // Latency metrics
 
     /// Histogram of cache request duration.
@@ -177,6 +186,22 @@ pub fn record_tag_rejected(rejection: &hitbox_core::ExtractorRejection) {
 #[inline]
 pub fn record_tag_rejected(_rejection: &hitbox_core::ExtractorRejection) {}
 
+/// Record a request that bypassed the cache because a request predicate failed.
+///
+/// The `source` label is the name of the predicate.
+///
+/// When the `metrics` feature is disabled, this function is a no-op.
+#[cfg(feature = "metrics")]
+#[inline]
+pub fn record_predicate_failed(failure: &hitbox_core::PredicateFailure) {
+    metrics::counter!(*PREDICATE_FAILED_COUNTER, "source" => failure.source()).increment(1);
+}
+
+/// No-op version when metrics feature is disabled.
+#[cfg(not(feature = "metrics"))]
+#[inline]
+pub fn record_predicate_failed(_failure: &hitbox_core::PredicateFailure) {}
+
 /// Record upstream call duration.
 ///
 /// This records the time spent calling the upstream service.
@@ -246,7 +271,7 @@ pub fn record_context_metrics(_ctx: &CacheContext, _duration: Duration, _revalid
 mod tests {
     use std::collections::HashMap;
 
-    use hitbox_core::ExtractorRejection;
+    use hitbox_core::{ExtractorRejection, PredicateFailure};
     use metrics_util::debugging::{DebugValue, DebuggingRecorder};
 
     use super::*;
@@ -318,5 +343,34 @@ mod tests {
 
         assert_eq!(counts["hitbox_tag_rejected_total query"], 2);
         assert_eq!(counts["hitbox_key_rejected_total query"], 1);
+    }
+
+    #[test]
+    fn failed_predicates_are_counted_by_source() {
+        let recorder = DebuggingRecorder::new();
+        let snapshotter = recorder.snapshotter();
+        metrics::with_local_recorder(&recorder, || {
+            record_predicate_failed(&PredicateFailure::new("body", "the body is not JSON"));
+            record_predicate_failed(&PredicateFailure::new("body", "the body failed to read"));
+            record_key_rejected(&ExtractorRejection::new("body", "not UTF-8"));
+        });
+
+        let counts: HashMap<String, u64> = snapshotter
+            .snapshot()
+            .into_vec()
+            .into_iter()
+            .filter_map(|(key, _, _, value)| {
+                let DebugValue::Counter(count) = value else {
+                    return None;
+                };
+                // The message is not a label: it can hold text from the request
+                assert_eq!(key.key().labels().count(), 1);
+                let source = key.key().labels().find(|label| label.key() == "source")?;
+                Some((format!("{} {}", key.key().name(), source.value()), count))
+            })
+            .collect();
+
+        assert_eq!(counts["hitbox_predicate_failed_total body"], 2);
+        assert_eq!(counts["hitbox_key_rejected_total body"], 1);
     }
 }

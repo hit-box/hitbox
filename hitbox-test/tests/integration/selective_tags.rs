@@ -39,8 +39,14 @@ impl TagExtractor for CountingTags {
 async fn tag_extractions(tag_invalidation: TagInvalidation) -> usize {
     let calls = Arc::new(AtomicUsize::new(0));
     let config = Config::builder()
-        .request_predicate(ConfigurableRequestPredicate { cacheable: true })
-        .response_predicate(ConfigurableResponsePredicate { cacheable: true })
+        .request_predicate(ConfigurableRequestPredicate {
+            cacheable: true,
+            fails: false,
+        })
+        .response_predicate(ConfigurableResponsePredicate {
+            cacheable: true,
+            fails: false,
+        })
         .extractor(FixedKeyExtractor { reject: false })
         .request_tags(CountingTags(calls.clone()))
         .policy(

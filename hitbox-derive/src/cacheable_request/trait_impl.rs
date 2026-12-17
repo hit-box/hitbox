@@ -54,7 +54,9 @@ impl<'a> ToTokens for CacheableRequestImpl<'a> {
                 {
                     ::std::boxed::Box::pin(async move {
                         match predicates.check(self).await {
-                            hitbox::predicate::PredicateResult::Cacheable(subject) => {
+                            ::std::result::Result::Ok(
+                                hitbox::predicate::PredicateResult::Cacheable(subject),
+                            ) => {
                                 let (subject, key) = match extractors.get(subject).await {
                                     ::std::result::Result::Ok(parts) => parts.into_cache_key(),
                                     ::std::result::Result::Err(rejected) => {
@@ -93,10 +95,20 @@ impl<'a> ToTokens for CacheableRequestImpl<'a> {
                                     tags,
                                 )
                             }
-                            hitbox::predicate::PredicateResult::NonCacheable(subject) => {
+                            ::std::result::Result::Ok(
+                                hitbox::predicate::PredicateResult::NonCacheable(subject),
+                            ) => {
                                 (
                                     hitbox::CachePolicy::NonCacheable(
                                         hitbox::NonCacheableRequest::by_predicate(subject)
+                                    ),
+                                    ::std::vec::Vec::new(),
+                                )
+                            }
+                            ::std::result::Result::Err(failed) => {
+                                (
+                                    hitbox::CachePolicy::NonCacheable(
+                                        hitbox::NonCacheableRequest::predicate_failed(failed)
                                     ),
                                     ::std::vec::Vec::new(),
                                 )

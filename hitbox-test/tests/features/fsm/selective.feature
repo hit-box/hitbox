@@ -101,6 +101,40 @@ Feature: Selective Cache FSM Behavior
       | Passthrough                                  |
 
   # =============================================================================
+  # Failed Request Predicates
+  # =============================================================================
+
+  @selective @predicate-failed
+  Scenario: Single config whose request predicate fails - passthrough
+    Given 1 selective configs
+    And config 1 request predicate fails
+    And cache contains fresh value 42
+    When 1 selective request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 42
+    And FSM states should be:
+      | CheckPredicate {cache.predicate_failed = fixed_predicate} |
+      | Passthrough                                               |
+
+  # Config order is a priority: a later config with a broader key could store the
+  # response of a request that the first config would have keyed apart
+  @selective @predicate-failed
+  Scenario: Config whose request predicate fails - later configs are not tried
+    Given 2 selective configs
+    And config 1 request predicate fails
+    And config 2 request is cacheable
+    And config 2 response is cacheable
+    And cache is empty
+    When 1 selective request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
+    And FSM states should be:
+      | CheckPredicate {selective.config_index = 0} |
+      | Passthrough                                 |
+
+  # =============================================================================
   # Multi-Config Routing
   # =============================================================================
 
@@ -212,6 +246,17 @@ Feature: Selective Cache FSM Behavior
       | PollUpstream                                |
       | CheckResponseCachePolicy                    |
       | Response                                    |
+
+  @selective @single-config @predicate-failed
+  Scenario: Response predicate fails - upstream called but not cached
+    Given 1 selective configs
+    And config 1 request is cacheable
+    And config 1 response predicate fails
+    And cache is empty
+    When 1 selective request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should be empty
 
   @selective @multi-config @response-non-cacheable
   Scenario: Second config matches but response non-cacheable

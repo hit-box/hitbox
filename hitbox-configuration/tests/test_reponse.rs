@@ -383,7 +383,7 @@ async fn check_response(yaml: &str, status: u16) -> bool {
             .unwrap(),
     );
     matches!(
-        predicate.check(response).await,
+        predicate.check(response).await.unwrap(),
         PredicateResult::Cacheable(_)
     )
 }
