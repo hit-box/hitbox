@@ -18,7 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CacheValue` carries its creation time and optional tags: `with_created()`, `created()`, `with_creation_time()`, `with_tags()`, `with_optional_tags()`, `tags()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
-- **Breaking:** `CacheKey` and `KeyPart` no longer implement bitcode's `Encode` and `Decode`; `CacheKeyFormat` of hitbox-backend encodes keys ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- **Breaking:** `CacheKey` and `KeyPart` no longer implement bitcode's `Encode` and `Decode`; `CacheKeyFormat` of hitbox-backend encodes keys ([#360](https://github.com/hit-box/hitbox/pull/360))
 - The `key` module is split into private submodules; public paths and key bytes do not change ([#359](https://github.com/hit-box/hitbox/pull/359))
 - Predicate docs say "match" instead of "cacheable" ([#358](https://github.com/hit-box/hitbox/pull/358))
 - **Breaking:** `PredicateResult::Cacheable` and `NonCacheable` are renamed to `Match` and `NoMatch`: a predicate says whether its subject matches, and its role gives the meaning (a match of an error predicate means do not store). Replace the variant names; behavior does not change ([#353](https://github.com/hit-box/hitbox/pull/353))
