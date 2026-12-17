@@ -34,7 +34,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Bincode, JSON and RON formats and the gzip and zstd compressors return buffers without spare capacity, so in-process backends such as moka no longer hold up to 2× the memory their byte limit counts ([#302](https://github.com/hit-box/hitbox/pull/302))
-- `CompositionBackend` behind a trait object, as hitbox-configuration builds it, or nested in another composition stores the creation time, expiry, stale time and tags of an entry in every layer; they were lost, so an expired, stale or invalidated entry was still served ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `CompositionBackend` behind a trait object, as hitbox-configuration builds it, or nested in another composition stores the creation time, expiry, stale time and tags of an entry in every layer; they were lost, so an expired, stale or invalidated entry was still served ([#356](https://github.com/hit-box/hitbox/pull/356))
 - `CacheKeyFormat::UrlEncoded` reads `_prefix` and `_version` by position, so key parts with those names round-trip instead of replacing the key's metadata ([#318](https://github.com/hit-box/hitbox/pull/318))
 
 ## [0.2.2] - 2026-10-30
