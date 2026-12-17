@@ -13,20 +13,20 @@ use super::{KeyKind, KeyPart, KeyScope, KeyValue};
 /// Wrapped in Arc for cheap cloning.
 #[derive(Debug, serde::Serialize)]
 pub(super) struct CacheKeyInner {
-    pub(super) parts: Vec<KeyPart>,
+    parts: Vec<KeyPart>,
     /// The number of parts in each group, in order; the lengths sum to
     /// `parts.len()`.
     #[serde(serialize_with = "serialize_groups")]
     pub(super) groups: GroupLens,
-    pub(super) version: u32,
-    pub(super) prefix: SmolStr,
-    pub(super) scope: KeyScope,
-    pub(super) scope_version: u32,
-    pub(super) kind: KeyKind,
+    version: u32,
+    prefix: SmolStr,
+    scope: KeyScope,
+    scope_version: u32,
+    kind: KeyKind,
     /// Precalculated size of heap-allocated content: strings over 23 bytes,
     /// values over 22 bytes and the group lengths of more than four groups.
     #[serde(skip)]
-    pub(super) content_size: usize,
+    content_size: usize,
 }
 
 /// A cache key identifying a cached entry.
