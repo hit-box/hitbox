@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- **Breaking:** `request`, `response` and `extractors` lists, and `And` and `Or` in them, run in the order they are written; most ran the last item first. A `Body` predicate after `Method` and `Path` no longer reads the body of a request for another endpoint. The parts of a cache key follow the list of extractors, so stored entries miss ([#357](https://github.com/hit-box/hitbox/pull/357))
+- **Breaking:** YAML lists run in the order they are written; most ran the last item first. Cache keys follow the order of `extractors` ([#357](https://github.com/hit-box/hitbox/pull/357))
 - A 5xx response is never stored, whatever the response predicates say; `Endpoint` gains `error_predicates` (`Never`, no YAML field yet) and `EndpointBuilder::error_predicate()` ([#352](https://github.com/hit-box/hitbox/pull/352))
 - A `Path` extractor whose pattern or regex does not match the request path bypasses the cache instead of giving every such path one key; request predicates run before the extractors ([#350](https://github.com/hit-box/hitbox/pull/350))
 - Query and body regexes match bytes ([#349](https://github.com/hit-box/hitbox/pull/349))
