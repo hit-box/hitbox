@@ -21,12 +21,12 @@ use crate::composition::CompositionLayer;
 /// # Behavior
 /// 1. Start both `read_l1(key)` and `read_l2(key)` in parallel
 /// 2. Wait for **both** to complete
-/// 3. Compare TTLs and prefer the response with **longest remaining TTL**
+/// 3. Compare expire times and prefer the response with the **latest** one
 /// 4. Fall back to any available value if one layer misses/errors
 ///
 /// # TTL Comparison Rules
 /// When both L1 and L2 have data:
-/// - Compare remaining TTLs using `CacheValue::ttl()`
+/// - Compare `CacheValue::expire()`, to the millisecond
 /// - Prefer response with longer TTL (fresher data)
 /// - If one has no expiry (`None` TTL), prefer it (infinite freshness)
 /// - If TTLs are equal, prefer L1 (tie-breaker)
@@ -83,9 +83,11 @@ impl CompositionReadPolicy for ParallelReadPolicy {
         match (l1_result, l2_result) {
             // Both hit - compare TTLs to select freshest
             (Ok(Some(l1_value)), Ok(Some(l2_value))) => {
-                // Compare TTLs: prefer longer remaining TTL, or L1 on tie
-                match (l1_value.ttl(), l2_value.ttl()) {
-                    (Some(l1_ttl), Some(l2_ttl)) if l2_ttl > l1_ttl => {
+                // Prefer the later expire time, or L1 on tie. Some backends store it in
+                // milliseconds, so a finer comparison finds no tie between two copies.
+                let expire = |value: &CacheValue<T>| value.expire().map(|at| at.timestamp_millis());
+                match (expire(&l1_value), expire(&l2_value)) {
+                    (Some(l1_expire), Some(l2_expire)) if l2_expire > l1_expire => {
                         tracing::trace!("Both hit, preferring L2 (fresher TTL)");
                         Ok(ReadResult {
                             value: Some(l2_value),

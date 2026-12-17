@@ -375,13 +375,18 @@ where
 
         let key_bytes = self.key_format.serialize(key)?;
 
-        // Compute TTL from value.ttl() (derived from value.expire)
-        let ttl = value.ttl();
+        // FeOxDB counts whole seconds, and 0 means no timeout. Round up, so that each value
+        // with an expire time gets a timeout: the read compares the exact time.
+        let ttl_secs = value.expire().map(|expire| {
+            let remaining = expire.signed_duration_since(Utc::now());
+            let millis = u64::try_from(remaining.num_milliseconds()).unwrap_or(0);
+            millis.div_ceil(1000).max(1)
+        });
 
         let value_bytes = encode_record(value)?;
 
         tokio::task::spawn_blocking(move || {
-            ttl.map(|ttl_duration| ttl_duration.as_secs())
+            ttl_secs
                 .map(|ttl_secs| store.insert_with_ttl(&key_bytes, &value_bytes, ttl_secs))
                 .unwrap_or_else(|| store.insert(&key_bytes, &value_bytes))
                 .map_err(|e| BackendError::InternalError(Box::new(e)))?;
@@ -683,6 +688,24 @@ mod tests {
         // Should not be returned (filtered by expire check)
         let result = backend.read(&key).await.unwrap();
         assert!(result.is_none(), "Expired entry should not be returned");
+    }
+
+    /// FeOxDB counts whole seconds, and 0 means no timeout: without one the store never
+    /// removes the record.
+    #[tokio::test]
+    async fn test_every_expire_time_sets_a_store_timeout() {
+        let backend = FeOxDbBackend::in_memory().unwrap();
+
+        for (millis, at_least) in [(-10, 0), (500, 0), (1_000, 0), (1_750, 1)] {
+            let key = CacheKey::from_str("timeout", &millis.to_string());
+            let expire = Utc::now() + Duration::milliseconds(millis);
+            let value = CacheValue::new(Bytes::from_static(b"v"), Some(expire), None);
+            backend.write(&key, value).await.unwrap();
+
+            let stored = backend.key_format.serialize(&key).unwrap();
+            let seconds = backend.store.get_ttl(&stored).unwrap();
+            assert!(seconds >= Some(at_least), "{millis} ms: {seconds:?}");
+        }
     }
 
     #[tokio::test]

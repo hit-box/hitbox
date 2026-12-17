@@ -237,19 +237,13 @@ impl<T> CacheValue<T> {
         )
     }
 
-    /// Calculate remaining TTL from the expire time.
+    /// Calculate remaining TTL from the expire time, with fractions of a second.
     ///
-    /// Returns `Some(Duration)` if there's a valid expire time in the future,
-    /// or `None` if there's no expire time or it's already expired.
+    /// Returns `None` if there's no expire time **or** it's already expired. Use
+    /// [`expire`](Self::expire) to tell these two apart, for example to store the value.
     pub fn ttl(&self) -> Option<Duration> {
-        self.expire.and_then(|expire| {
-            let duration = expire.signed_duration_since(Utc::now());
-            if duration.num_seconds() > 0 {
-                Some(Duration::from_secs(duration.num_seconds() as u64))
-            } else {
-                None
-            }
-        })
+        let remaining = self.expire?.signed_duration_since(Utc::now());
+        remaining.to_std().ok().filter(|ttl| !ttl.is_zero())
     }
 }
 
@@ -322,5 +316,31 @@ impl CacheValue<Raw> {
         let content = self.data.len();
 
         fixed_overhead + content
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use chrono::TimeDelta;
+
+    use super::*;
+
+    fn expires_in(millis: i64) -> CacheValue<()> {
+        CacheValue::new((), Some(Utc::now() + TimeDelta::milliseconds(millis)), None)
+    }
+
+    #[test]
+    fn ttl_keeps_fractions_of_a_second() {
+        for millis in [900, 1_900] {
+            let ttl = expires_in(millis).ttl().expect("not expired yet");
+            let millis = Duration::from_millis(millis as u64);
+            assert!(ttl <= millis && ttl > millis - Duration::from_millis(800));
+        }
+    }
+
+    #[test]
+    fn ttl_is_none_without_time_left() {
+        assert_eq!(expires_in(-1).ttl(), None);
+        assert_eq!(CacheValue::new((), None, None).ttl(), None);
     }
 }
