@@ -83,7 +83,6 @@
 //! [`SmolStr`]: smol_str::SmolStr
 
 mod cache_key;
-mod codec;
 mod part;
 mod scope;
 #[cfg(test)]
@@ -91,8 +90,6 @@ mod tests;
 mod value;
 
 pub use cache_key::CacheKey;
-#[doc(hidden)]
-pub use codec::{CacheKeyDecoder, CacheKeyEncoder, KeyPartDecoder, KeyPartEncoder};
 pub use part::{KeyPart, KeyParts};
 pub use scope::{KeyKind, KeyScope};
 pub use value::KeyValue;

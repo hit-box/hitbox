@@ -27,6 +27,10 @@ use thiserror::Error;
 
 use crate::format::FormatError;
 
+mod layout;
+
+use layout::KeyLayout;
+
 /// The version of everything hitbox stores: key and value encodings, tag timestamps, the
 /// composition envelope and the layouts of protocol crates such as hitbox-http.
 ///
@@ -97,7 +101,7 @@ impl CacheKeyFormat {
     pub fn serialize(&self, key: &CacheKey) -> Result<Vec<u8>, FormatError> {
         match self {
             CacheKeyFormat::Bitcode => {
-                let encoded = bitcode::encode(key);
+                let encoded = bitcode::encode(&KeyLayout::try_from(key)?);
                 let mut bytes = Vec::with_capacity(1 + encoded.len());
                 bytes.push(WIRE_VERSION);
                 bytes.extend_from_slice(&encoded);
@@ -162,7 +166,9 @@ impl CacheKeyFormat {
         match self {
             CacheKeyFormat::Bitcode => match data.split_first() {
                 Some((&WIRE_VERSION, rest)) => {
-                    bitcode::decode(rest).map_err(|err| FormatError::Deserialize(Box::new(err)))
+                    let layout: KeyLayout<'_> = bitcode::decode(rest)
+                        .map_err(|err| FormatError::Deserialize(Box::new(err)))?;
+                    layout.try_into()
                 }
                 other => {
                     let found = other.map_or_else(|| "none".to_owned(), |(v, _)| v.to_string());
@@ -303,11 +309,31 @@ mod tests {
         )
     }
 
+    /// A key that uses every field of the layout.
+    fn full_key() -> CacheKey {
+        CacheKey::from_groups(
+            "tenant",
+            3,
+            [
+                vec![KeyPart::new("method", Some("GET"))],
+                vec![],
+                vec![
+                    KeyPart::new("q", Some(&b"\xff\x00"[..])),
+                    KeyPart::new("flag", None::<&str>),
+                ],
+            ],
+        )
+        .scoped(KeyScope::name("users"), 4)
+        .with_kind(KeyKind::Tag)
+    }
+
     #[test]
     fn bitcode_layout_is_stable() {
         let bytes = CacheKeyFormat::Bitcode.serialize(&key()).unwrap();
         assert_eq!(bytes[0], WIRE_VERSION);
         assert_golden("key_bitcode.bin", &bytes);
+        let bytes = CacheKeyFormat::Bitcode.serialize(&full_key()).unwrap();
+        assert_golden("key_bitcode_full.bin", &bytes);
     }
 
     #[test]

@@ -43,7 +43,7 @@ use super::{CacheKey, KeyValue};
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct KeyPart {
-    pub(super) key: SmolStr,
+    key: SmolStr,
     pub(super) value: Option<KeyValue>,
 }
 

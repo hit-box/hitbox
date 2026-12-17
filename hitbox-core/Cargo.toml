@@ -16,7 +16,6 @@ keywords = ["cache", "caching", "async", "predicate", "extractor"]
 async-trait = { workspace = true }
 chrono = { workspace = true, features = ["clock"] }
 serde = { workspace = true }
-bitcode = { workspace = true, features = ["derive"] }
 bytes = { workspace = true }
 smol_str = { workspace = true }
 smallbox = { workspace = true }
