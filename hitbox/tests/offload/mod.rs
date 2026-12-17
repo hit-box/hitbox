@@ -7,6 +7,9 @@ use hitbox::offload::{OffloadConfig, OffloadManager};
 use hitbox_core::{CacheKey, Offload, OffloadKey};
 use tokio::sync::Barrier;
 
+mod tracking;
+mod wait_all;
+
 /// Helper to call register through trait bound (tests the trait interface).
 fn register_task<'a, O: Offload<'a>>(
     offload: &O,
