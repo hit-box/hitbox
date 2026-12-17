@@ -19,9 +19,9 @@ use futures::ready;
 use hitbox_backend::BackendError;
 use hitbox_core::tag::{CacheTag, CacheTags};
 use hitbox_core::{
-    BoxContext, CachePolicy, CacheValue, Cacheable, CacheablePolicyData, EntityPolicyConfig,
-    NonCacheableReason, NonCacheableRequest, Predicate, ReadMode, RequestCachePolicy,
-    ResponseCachePolicy, Upstream,
+    BoxContext, CacheContext, CachePolicy, CacheValue, Cacheable, CacheablePolicyData,
+    EntityPolicyConfig, NonCacheableReason, NonCacheableRequest, Predicate, ReadMode,
+    RequestCachePolicy, ResponseCachePolicy, Upstream, finalize_context,
 };
 use pin_project::pin_project;
 use tracing::{Instrument, Level, Span, debug, field, instrument::Instrumented, span, warn};
@@ -971,6 +971,22 @@ pub struct PollCache<Req, U> {
     pub span: Span,
 }
 
+/// Drops the request of a layered backend to refill its upper layers.
+///
+/// The request belongs to the entry that the backend has read. When that entry is not
+/// served as it is, the response of the upstream is a new entry for every layer, so the
+/// write must not be a refill.
+fn without_refill(ctx: BoxContext) -> BoxContext {
+    if ctx.read_mode() == ReadMode::Direct {
+        return ctx;
+    }
+    CacheContext {
+        read_mode: ReadMode::Direct,
+        ..finalize_context(ctx)
+    }
+    .boxed()
+}
+
 impl<Req, U> PollCache<Req, U> {
     /// Create a new PollCache state with its tracing span.
     pub fn new(request: Req, cache_key: CacheKey, upstream: U, parent: &Span) -> Self {
@@ -1025,6 +1041,7 @@ impl<Req, U> PollCache<Req, U> {
                                     entry_created,
                                     timestamps.values().max()
                                 );
+                                let mut ctx = without_refill(ctx);
                                 ctx.set_status(CacheStatus::Miss);
                                 return self.transition_to_upstream(
                                     ctx,
@@ -1035,6 +1052,7 @@ impl<Req, U> PollCache<Req, U> {
                         }
                         Err(err) => {
                             warn!("Tag invalidation check failed: {err:?}");
+                            let mut ctx = without_refill(ctx);
                             ctx.set_status(CacheStatus::Miss);
                             return self.transition_to_upstream(ctx, policy, concurrency_manager);
                         }
@@ -1073,6 +1091,8 @@ impl<Req, U> PollCache<Req, U> {
                         let cache_key = self.cache_key;
                         let request = self.request;
                         let upstream = self.upstream;
+                        // A revalidation writes a new entry
+                        let ctx = without_refill(ctx);
                         // Zero-cost conversion using GAT - no boxing!
                         let response_future = ConvertResponseFuture::new(value.into_inner(), ctx);
                         PollCacheTransition::HandleStale {
@@ -1083,6 +1103,7 @@ impl<Req, U> PollCache<Req, U> {
                         }
                     }
                     CacheState::Expired(_value) => {
+                        let mut ctx = without_refill(ctx);
                         ctx.set_status(CacheStatus::Miss);
                         self.transition_to_upstream(ctx, policy, concurrency_manager)
                     }

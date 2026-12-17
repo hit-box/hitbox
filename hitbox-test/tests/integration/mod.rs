@@ -1,4 +1,5 @@
 pub mod backend;
+pub mod composition_layers;
 pub mod composition_metadata;
 pub mod concurrency_cancel;
 pub mod key_scope;
