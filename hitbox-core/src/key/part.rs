@@ -7,6 +7,8 @@ use smol_str::SmolStr;
 
 use super::cache_key::{CacheKeyInner, GroupLens, group_len};
 use super::{CacheKey, KeyValue};
+use crate::ExtractorRejection;
+use crate::tag::CacheTag;
 
 /// A single component of a cache key.
 ///
@@ -141,6 +143,8 @@ pub struct KeyParts<T: Sized> {
     subject: T,
     parts: Vec<KeyPart>,
     groups: GroupLens,
+    /// The tag texts that differ from the value, by the index of their part.
+    tag_texts: Vec<(usize, String)>,
 }
 
 impl<T> KeyParts<T> {
@@ -150,6 +154,7 @@ impl<T> KeyParts<T> {
             subject,
             parts: Vec::new(),
             groups: GroupLens::new(),
+            tag_texts: Vec::new(),
         }
     }
 
@@ -165,6 +170,57 @@ impl<T> KeyParts<T> {
         let before = self.parts.len();
         self.parts.extend(parts);
         self.groups.push(group_len(self.parts.len() - before));
+    }
+
+    /// Adds one group like [`extend`](Self::extend), for values that read
+    /// differently in a tag.
+    ///
+    /// Each part comes with the text that a tag shows in place of its value, or
+    /// `None` when the tag shows the value itself. For example, the key value of a
+    /// JSON string is `"42"` with quotes, so that it never equals the number, and
+    /// its tag is `id=42`. The text is only for tags: it is not a part of the
+    /// cache key.
+    ///
+    /// ```
+    /// use hitbox_core::{KeyPart, KeyParts};
+    ///
+    /// let mut parts = KeyParts::new(());
+    /// let id = KeyPart::new("id", Some(r#""42""#));
+    /// parts.extend_with_tag_text([(id, Some("42".to_owned()))]);
+    ///
+    /// let (_, key) = parts.into_cache_key();
+    /// assert_eq!(key.to_string(), r#"id="42""#);
+    /// ```
+    pub fn extend_with_tag_text(
+        &mut self,
+        parts: impl IntoIterator<Item = (KeyPart, Option<String>)>,
+    ) {
+        let before = self.parts.len();
+        for (part, text) in parts {
+            if let Some(text) = text {
+                self.tag_texts.push((self.parts.len(), text));
+            }
+            self.parts.push(part);
+        }
+        self.groups.push(group_len(self.parts.len() - before));
+    }
+
+    /// Consumes the builder and returns the subject with one tag per part, or the
+    /// rejection of the first value that has no text.
+    pub(crate) fn into_tags(self) -> (T, Result<Vec<CacheTag>, ExtractorRejection>) {
+        let mut texts = self.tag_texts.into_iter().peekable();
+        let tags = self
+            .parts
+            .iter()
+            .enumerate()
+            .map(
+                |(index, part)| match texts.next_if(|(of, _)| *of == index) {
+                    Some((_, text)) => Ok(CacheTag::new(format!("{}={text}", part.key()))),
+                    None => CacheTag::try_from(part),
+                },
+            )
+            .collect();
+        (self.subject, tags)
     }
 
     /// Consumes the builder and returns the subject with its cache key.

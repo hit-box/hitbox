@@ -278,6 +278,17 @@ pub(crate) fn key_value(val: &Val) -> Result<Option<KeyValue>, NoDecimalValue> {
     }
 }
 
+/// The text of a jq string for a tag: without the quotes and escapes of its key
+/// value, so it equals the tag that other extractors give for the same text.
+/// `None` for a value whose tag shows its key value, and for a string that is
+/// not UTF-8, which has no tag.
+pub(crate) fn tag_text(val: &Val) -> Option<String> {
+    match val {
+        Val::TStr(s) | Val::BStr(s) => String::from_utf8(s.to_vec()).ok(),
+        _ => None,
+    }
+}
+
 /// The key part name of an object field: the key as plain text, not quoted, or
 /// `None` for a key that is not UTF-8, because names are text.
 pub(crate) fn key_name(key: &Val) -> Option<String> {

@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
+- BDD scenario for invalidation by a tag from a jq string ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - FSM scenarios for upstream errors and the `Revalidate` stale policy, with error predicates that match or fail on demand ([#352](https://github.com/hit-box/hitbox/pull/352))
 - FSM scenarios and a metrics check for failed request and response predicates, with predicates that fail on demand ([#351](https://github.com/hit-box/hitbox/pull/351))
 - FSM scenarios for rejected request and response tags, with tag extractors that reject on demand ([#348](https://github.com/hit-box/hitbox/pull/348))

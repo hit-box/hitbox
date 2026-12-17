@@ -5,3 +5,4 @@ mod multiple;
 mod path;
 mod query;
 mod rejection;
+mod tags;

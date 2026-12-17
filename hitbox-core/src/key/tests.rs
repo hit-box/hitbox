@@ -30,6 +30,28 @@ fn builder_records_one_group_per_call() {
     assert_eq!(key.to_string(), "method=GET||tag=a&tag=b");
 }
 
+/// The text for a tag is not a part of the key, and each text stays with its part.
+#[test]
+fn tag_text_changes_only_the_tag() {
+    let build = |text: Option<&str>| {
+        let mut parts = KeyParts::new(());
+        parts.push(part("method", "GET"));
+        parts.extend_with_tag_text([
+            (part("a", "1"), None),
+            (part("b", "\"2\""), text.map(str::to_owned)),
+        ]);
+        parts.extend([part("c", "\"3\"")]);
+        parts
+    };
+    let (_, key) = build(Some("2")).into_cache_key();
+    assert_eq!(key, build(None).into_cache_key().1);
+    assert_eq!(key.to_string(), "method=GET|a=1&b=\"2\"|c=\"3\"");
+
+    let (_, tags) = build(Some("2")).into_tags();
+    let tags: Vec<String> = tags.unwrap().iter().map(ToString::to_string).collect();
+    assert_eq!(tags, ["method=GET", "a=1", "b=2", "c=\"3\""]);
+}
+
 /// Up to four group lengths are stored inline; more go to the heap and
 /// count in the memory size.
 #[test]
