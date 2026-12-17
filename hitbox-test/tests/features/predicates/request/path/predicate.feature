@@ -196,9 +196,12 @@ Feature: Request Path Predicate Functionality
             - /v1/authors/{author_id}/books
             - /v1/authors/{author_id}/books/{book_id}
       ```
+    # The extractor must key every path that the predicate lets through: a path
+    # that the extractor does not match rejects the key
     And key extractors
       ```yaml
-      - Path: /v1/authors/{author_id}/books/{book_id}
+      - Path:
+          regex: '^/v1/authors/(?P<author_id>[^/]+)/books(?:/(?P<book_id>[^/]+))?$'
       ```
     When execute request
       ```hurl

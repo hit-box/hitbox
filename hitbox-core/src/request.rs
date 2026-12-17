@@ -153,6 +153,11 @@ pub trait CacheableRequest: Sized {
     /// Determine if this request should be cached, extract its key, and
     /// (optionally) extract request-side cache tags.
     ///
+    /// Implementations check the predicates first and run the extractors only
+    /// for a request that the predicates accept. An extractor may then reject
+    /// an input that it cannot key, and a request that a predicate turned away
+    /// is not reported as a rejected key.
+    ///
     /// Tag extraction runs only when the request is cacheable **and**
     /// `tag_extractor` is `Some`. When it is `None`, no extractor future is
     /// constructed at all (used to skip extraction entirely via

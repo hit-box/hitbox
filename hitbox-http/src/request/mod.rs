@@ -183,7 +183,20 @@ where
         TE: TagExtractor<Subject = Self> + Send + Sync + 'a,
     {
         Box::pin(async move {
-            let (request, key) = match extractors.get(self).await {
+            // Predicates run first: a request that they turn away never reaches
+            // the extractors, so an extractor can reject an input that it cannot
+            // key without reporting each request that a predicate turned away
+            let request = match predicates.check(self).await {
+                PredicateResult::Cacheable(request) => request,
+                PredicateResult::NonCacheable(request) => {
+                    return (
+                        CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(request)),
+                        Vec::new(),
+                    );
+                }
+            };
+
+            let (request, key) = match extractors.get(request).await {
                 Ok(parts) => parts.into_cache_key(),
                 Err(rejected) => {
                     return (
@@ -193,32 +206,22 @@ where
                 }
             };
 
-            match predicates.check(request).await {
-                PredicateResult::Cacheable(request) => {
-                    let (request, tags) = match tag_extractor {
-                        Some(te) => match te.extract_tags(request).await {
-                            Ok(tagged) => tagged,
-                            Err(rejected) => {
-                                return (
-                                    CachePolicy::NonCacheable(NonCacheableRequest::tag_rejected(
-                                        rejected,
-                                    )),
-                                    Vec::new(),
-                                );
-                            }
-                        },
-                        None => (request, Vec::new()),
-                    };
-                    (
-                        CachePolicy::Cacheable(CacheablePolicyData { key, request }),
-                        tags,
-                    )
-                }
-                PredicateResult::NonCacheable(request) => (
-                    CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(request)),
-                    Vec::new(),
-                ),
-            }
+            let (request, tags) = match tag_extractor {
+                Some(te) => match te.extract_tags(request).await {
+                    Ok(tagged) => tagged,
+                    Err(rejected) => {
+                        return (
+                            CachePolicy::NonCacheable(NonCacheableRequest::tag_rejected(rejected)),
+                            Vec::new(),
+                        );
+                    }
+                },
+                None => (request, Vec::new()),
+            };
+            (
+                CachePolicy::Cacheable(CacheablePolicyData { key, request }),
+                tags,
+            )
         })
     }
 }

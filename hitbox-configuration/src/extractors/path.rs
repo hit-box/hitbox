@@ -18,6 +18,11 @@ use crate::{ConfigError, RequestExtractor};
 ///
 /// The regex is searched for anywhere in the path; anchor it with `^` and `$` to
 /// match the whole path. It must have a named capture group.
+///
+/// A path that does not match the pattern or the regex rejects the key, and the
+/// request bypasses the cache. Request predicates run first, so a `Path`
+/// predicate keeps other paths away from the extractor. `{*path}` matches every
+/// path, `/` included.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
 #[serde(untagged, deny_unknown_fields)]
 pub enum Path {

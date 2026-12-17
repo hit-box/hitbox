@@ -1,5 +1,5 @@
 use bytes::Bytes;
-use hitbox::Extractor;
+use hitbox::{Extractor, ExtractorRejection};
 use hitbox_http::extractors::{NeutralExtractor, PathConfig, path::PathExtractor};
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
 use http::Request;
@@ -67,8 +67,67 @@ async fn test_path_regex_named_groups_become_key_parts() {
         regex_key(regex, "/users/42/posts/7").await,
         vec![part("user_id", Some("42")), part("post_id", Some("7"))]
     );
-    // The constraint applies: a path that does not match adds no key parts
-    assert_eq!(regex_key(regex, "/users/alice/posts/7").await, vec![]);
+}
+
+/// The rejection of a path that does not match the extractor.
+async fn rejection(config: PathConfig, path: &str) -> ExtractorRejection {
+    let request = Request::builder()
+        .uri(path)
+        .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+        .unwrap();
+    let request = CacheableHttpRequest::from_request(request);
+    let rejected = NeutralExtractor::new()
+        .path(config)
+        .get(request)
+        .await
+        .expect_err("a path that does not match has no key");
+    let (request, rejection) = rejected.into_parts();
+    // The request comes back for the upstream
+    assert_eq!(request.into_request().uri().path(), path);
+    rejection
+}
+
+#[tokio::test]
+async fn test_path_regex_that_does_not_match_rejects_the_key() {
+    let regex = r"^/users/(?P<user_id>\d+)/posts/(?P<post_id>\d+)$";
+
+    // Without its parts, the key of every path that misses would be one key
+    let rejection = rejection(
+        PathConfig::regex(Regex::new(regex).unwrap()),
+        "/users/alice/posts/7",
+    )
+    .await;
+    assert_eq!(rejection.source(), "path");
+    assert_eq!(
+        rejection.message(),
+        format!("the request path does not match the path regex `{regex}`")
+    );
+}
+
+#[tokio::test]
+async fn test_path_pattern_that_does_not_match_rejects_the_key() {
+    let rejection = rejection(PathConfig::pattern("/users/{user_id}"), "/users/42/posts").await;
+    assert_eq!(rejection.source(), "path");
+    assert_eq!(
+        rejection.message(),
+        "the request path does not match the path pattern `/users/{user_id}`"
+    );
+}
+
+#[tokio::test]
+async fn test_path_pattern_without_captures_that_matches_adds_no_parts() {
+    let request = Request::builder()
+        .uri("/health")
+        .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+        .unwrap();
+    let request = CacheableHttpRequest::from_request(request);
+    let parts = NeutralExtractor::new()
+        .path("/health")
+        .get(request)
+        .await
+        .expect("a matching path is keyed");
+    let (_subject, cache_key) = parts.into_cache_key();
+    assert_eq!(cache_key.parts().count(), 0);
 }
 
 #[tokio::test]

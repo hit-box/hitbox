@@ -35,7 +35,7 @@ Feature: Request Path Cache Key Extractor
       ```
     And key extractors
       ```yaml
-      - Path: "v1/authors/robert-sheckley/books/victim-prime"
+      - Path: "/v1/authors/robert-sheckley/books/victim-prime"
       ```
     When execute request
       ```hurl
@@ -88,8 +88,9 @@ Feature: Request Path Cache Key Extractor
       book_id: null
       ```
 
-  @extractor @path @regex
-  Scenario: Path that does not match the regex extracts nothing
+  # Without its parts, every path that misses would share one key
+  @extractor @path @regex @key-rejected
+  Scenario: Path that does not match the regex is not cached
     Given request predicates
       ```yaml
       - Method: GET
@@ -97,16 +98,37 @@ Feature: Request Path Cache Key Extractor
     And key extractors
       ```yaml
       - Path:
-          regex: '^/v1/authors/(?P<author_id>\d+)/books$'
+          regex: '^/v1/authors/(?P<author_id>[a-z-]+)/books$'
       ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And cache has 0 records
     When execute request
       ```hurl
       GET http://localhost/v1/authors/robert-sheckley/books
       ```
-    Then cache key exists
+    Then response status is 200
+    And cache has 1 records
+
+  @extractor @path @key-rejected
+  Scenario: Path that does not match the pattern is not cached
+    Given request predicates
+      ```yaml
+      - Method: GET
       ```
-      
+    And key extractors
+      ```yaml
+      - Path: "/v1/authors/{author_id}/books"
       ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And cache has 0 records
 
   @extractor @path @regex
   Scenario: Path regex gives different keys to different paths
