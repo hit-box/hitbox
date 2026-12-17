@@ -100,17 +100,17 @@ where
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         let subject = match self.inner.check(subject).await? {
-            PredicateResult::Cacheable(subject) => subject,
+            PredicateResult::Match(subject) => subject,
             non_cacheable => return Ok(non_cacheable),
         };
 
         let (mut parts, body) = subject.into_parts();
         let extensions = P::Subject::extensions_mut(&mut parts);
         match self.operation.check(body, extensions).await {
-            Ok(PredicateResult::Cacheable(body)) => Ok(PredicateResult::Cacheable(
-                P::Subject::from_parts(parts, body),
-            )),
-            Ok(PredicateResult::NonCacheable(body)) => Ok(PredicateResult::NonCacheable(
+            Ok(PredicateResult::Match(body)) => {
+                Ok(PredicateResult::Match(P::Subject::from_parts(parts, body)))
+            }
+            Ok(PredicateResult::NoMatch(body)) => Ok(PredicateResult::NoMatch(
                 P::Subject::from_parts(parts, body),
             )),
             Err(failed) => {

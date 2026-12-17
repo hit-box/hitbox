@@ -224,8 +224,8 @@ where
 /// Operations for matching raw body bytes.
 ///
 /// Each operation checks the body content against a pattern and returns
-/// [`Cacheable`](PredicateResult::Cacheable) on match or
-/// [`NonCacheable`](PredicateResult::NonCacheable) otherwise, or
+/// [`Match`](PredicateResult::Match) on match or
+/// [`NoMatch`](PredicateResult::NoMatch) otherwise, or
 /// [`PredicateFailed`] when the body fails to read before the answer is known.
 ///
 /// # Performance
@@ -270,8 +270,8 @@ pub enum PlainOperation {
 impl PlainOperation {
     /// Checks if this operation matches the body.
     ///
-    /// Returns [`Cacheable`](PredicateResult::Cacheable) when the body matches,
-    /// [`NonCacheable`](PredicateResult::NonCacheable) otherwise.
+    /// Returns [`Match`](PredicateResult::Match) when the body matches,
+    /// [`NoMatch`](PredicateResult::NoMatch) otherwise.
     ///
     /// The returned body is always in a buffered state suitable for further
     /// processing or caching.
@@ -293,7 +293,7 @@ impl PlainOperation {
             PlainOperation::Starts(prefix) => {
                 // Empty prefix always matches
                 if prefix.is_empty() {
-                    return Ok(PredicateResult::Cacheable(body));
+                    return Ok(PredicateResult::Match(body));
                 }
 
                 // Use collect_exact to read exactly prefix.len() bytes
@@ -366,9 +366,9 @@ impl PlainOperation {
             },
         };
         Ok(if matches {
-            PredicateResult::Cacheable(result_body)
+            PredicateResult::Match(result_body)
         } else {
-            PredicateResult::NonCacheable(result_body)
+            PredicateResult::NoMatch(result_body)
         })
     }
 }

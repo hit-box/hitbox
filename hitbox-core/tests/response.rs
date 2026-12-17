@@ -57,7 +57,7 @@ impl CacheableResponse for TestResponse {
             Err(response) => return (ResponseCachePolicy::Error(response), Vec::new()),
         };
         match predicates.check(response).await {
-            Ok(PredicateResult::Cacheable(cacheable)) => {
+            Ok(PredicateResult::Match(cacheable)) => {
                 let (cacheable, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(cacheable).await {
                         Ok(tagged) => tagged,
@@ -82,7 +82,7 @@ impl CacheableResponse for TestResponse {
                     }
                 }
             }
-            Ok(PredicateResult::NonCacheable(res)) => {
+            Ok(PredicateResult::NoMatch(res)) => {
                 (ResponseCachePolicy::NonCacheable(res), Vec::new())
             }
             Err(failed) => (
@@ -122,7 +122,7 @@ impl Predicate for NeuralPredicate {
         &self,
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
-        Ok(PredicateResult::Cacheable(subject))
+        Ok(PredicateResult::Match(subject))
     }
 }
 
@@ -304,7 +304,7 @@ async fn test_result_with_failed_predicate_is_not_stored() {
 
 #[tokio::test]
 async fn test_scalar_that_error_predicates_match_is_an_error() {
-    // `Failing` response predicates would give `NonCacheable`: they do not run
+    // `Failing` response predicates would not store the response: they do not run
     let (policy, tags) = 42u32
         .cache_policy(
             Failing::new(),
@@ -386,7 +386,7 @@ async fn test_error_predicates_cannot_turn_a_reported_error_into_a_success() {
 #[tokio::test]
 async fn test_never_matches_no_response() {
     let result = Never::default().check(TestResponse::new()).await;
-    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+    assert!(matches!(result, Ok(PredicateResult::NoMatch(_))));
     assert_eq!(format!("{:?}", Never::<TestResponse>::new()), "Never");
 }
 

@@ -493,7 +493,7 @@ where
             Err(response) => return (ResponseCachePolicy::Error(response), Vec::new()),
         };
         match predicates.check(response).await {
-            Ok(PredicateResult::Cacheable(cacheable)) => {
+            Ok(PredicateResult::Match(cacheable)) => {
                 let (cacheable, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(cacheable).await {
                         Ok(tagged) => tagged,
@@ -516,7 +516,7 @@ where
                     }
                 }
             }
-            Ok(PredicateResult::NonCacheable(res)) => {
+            Ok(PredicateResult::NoMatch(res)) => {
                 (ResponseCachePolicy::NonCacheable(res), Vec::new())
             }
             // A response that a predicate cannot evaluate, such as an HTML error page

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Changed
+- Follows hitbox-core's rename of `PredicateResult` variants to `Match` and `NoMatch`; no API change ([#353](https://github.com/hit-box/hitbox/pull/353))
 - A function call whose predicate fails is not cached (`NonCacheableReason::PredicateFailed`) ([#351](https://github.com/hit-box/hitbox/pull/351))
 - A function call whose tags a tag extractor rejects is not cached (`NonCacheableReason::TagRejected`) ([#348](https://github.com/hit-box/hitbox/pull/348))
 - **Breaking:** `FnExtractor` and the `CacheableRequest` impls of `Args` follow the new `Extractor::get` and `RequestCachePolicy` of hitbox-core ([#344](https://github.com/hit-box/hitbox/pull/344))

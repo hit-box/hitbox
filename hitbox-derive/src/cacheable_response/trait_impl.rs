@@ -68,7 +68,7 @@ impl<'a> CacheableResponseImpl<'a> {
                     };
                     match predicates.check(data).await {
                         ::std::result::Result::Ok(
-                            hitbox::predicate::PredicateResult::Cacheable(data),
+                            hitbox::predicate::PredicateResult::Match(data),
                         ) => {
                             let (data, tags) = match tag_extractor {
                                 ::std::option::Option::Some(__te) => {
@@ -98,7 +98,7 @@ impl<'a> CacheableResponseImpl<'a> {
                             )
                         }
                         ::std::result::Result::Ok(
-                            hitbox::predicate::PredicateResult::NonCacheable(data),
+                            hitbox::predicate::PredicateResult::NoMatch(data),
                         ) => {
                             (hitbox::ResponseCachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }
@@ -177,7 +177,7 @@ impl<'a> CacheableResponseImpl<'a> {
                     };
                     match predicates.check(data).await {
                         ::std::result::Result::Ok(
-                            hitbox::predicate::PredicateResult::Cacheable(data),
+                            hitbox::predicate::PredicateResult::Match(data),
                         ) => {
                             let (data, tags) = match tag_extractor {
                                 ::std::option::Option::Some(__te) => {
@@ -209,7 +209,7 @@ impl<'a> CacheableResponseImpl<'a> {
                             )
                         }
                         ::std::result::Result::Ok(
-                            hitbox::predicate::PredicateResult::NonCacheable(data),
+                            hitbox::predicate::PredicateResult::NoMatch(data),
                         ) => {
                             (hitbox::ResponseCachePolicy::NonCacheable(data), ::std::vec::Vec::new())
                         }

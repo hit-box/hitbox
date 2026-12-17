@@ -28,7 +28,7 @@ with a fluent API.
 ## Core Concepts
 
 - **[Predicate]**: A rule that determines if a request or response is cacheable.
-  Predicates return [`Cacheable`] or [`NonCacheable`]. See [`hitbox_http::predicates`]
+  Predicates return [`Match`] or [`NoMatch`]. See [`hitbox_http::predicates`]
   for built-in predicates.
 - **[Extractor]**: Generates cache key parts from HTTP components (method, path, headers).
   See [`hitbox_http::extractors`] for built-in extractors.
@@ -42,8 +42,8 @@ with a fluent API.
 [Extractor]: hitbox_core::Extractor
 [Backend]: hitbox_backend::CacheBackend
 [Policy]: hitbox::policy::PolicyConfig
-[`Cacheable`]: hitbox_core::PredicateResult::Cacheable
-[`NonCacheable`]: hitbox_core::PredicateResult::NonCacheable
+[`Match`]: hitbox_core::PredicateResult::Match
+[`NoMatch`]: hitbox_core::PredicateResult::NoMatch
 
 ## Quick Start
 

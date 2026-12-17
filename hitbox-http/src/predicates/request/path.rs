@@ -126,8 +126,8 @@ impl From<String> for Operation {
 
 /// A predicate that matches requests by path pattern.
 ///
-/// Returns [`Cacheable`](PredicateResult::Cacheable) when the request path
-/// matches the pattern, [`NonCacheable`](PredicateResult::NonCacheable) otherwise.
+/// Returns [`Match`](PredicateResult::Match) when the request path
+/// matches the pattern, [`NoMatch`](PredicateResult::NoMatch) otherwise.
 ///
 /// # Type Parameters
 ///
@@ -197,14 +197,14 @@ where
         request: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         Ok(match self.inner.check(request).await? {
-            PredicateResult::Cacheable(request) => {
+            PredicateResult::Match(request) => {
                 if self.operation.is_match(request.parts().uri.path()) {
-                    PredicateResult::Cacheable(request)
+                    PredicateResult::Match(request)
                 } else {
-                    PredicateResult::NonCacheable(request)
+                    PredicateResult::NoMatch(request)
                 }
             }
-            PredicateResult::NonCacheable(request) => PredicateResult::NonCacheable(request),
+            PredicateResult::NoMatch(request) => PredicateResult::NoMatch(request),
         })
     }
 }

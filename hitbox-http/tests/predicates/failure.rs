@@ -182,7 +182,7 @@ async fn jq_eq_on_the_replacement_character_itself_matches() {
 
     let result = predicate.check(request(r#"{"items": "\ufffd"}"#)).await;
 
-    assert!(matches!(result, Ok(PredicateResult::Cacheable(_))));
+    assert!(matches!(result, Ok(PredicateResult::Match(_))));
 }
 
 #[tokio::test]
@@ -207,7 +207,7 @@ async fn jq_exist_on_text_that_is_not_utf8_is_a_yes() {
         .check(request_bytes(b"{\"items\": \"\xFF\"}"))
         .await;
 
-    assert!(matches!(result, Ok(PredicateResult::Cacheable(_))));
+    assert!(matches!(result, Ok(PredicateResult::Match(_))));
 }
 
 #[tokio::test]
@@ -233,10 +233,7 @@ async fn jq_eq_on_a_number_out_of_range_is_not_null() {
 
         let result = predicate.check(request(body)).await;
 
-        assert!(
-            matches!(result, Ok(PredicateResult::NonCacheable(_))),
-            "{body}"
-        );
+        assert!(matches!(result, Ok(PredicateResult::NoMatch(_))), "{body}");
     }
 }
 
@@ -271,7 +268,7 @@ async fn jq_eq_compares_numbers_by_exact_decimal_value() {
 
             let result = predicate.check(request(body)).await;
 
-            let matched = matches!(result, Ok(PredicateResult::Cacheable(_)));
+            let matched = matches!(result, Ok(PredicateResult::Match(_)));
             assert!(matched == equal && result.is_ok(), "{body} vs {expected}");
         }
     }
@@ -284,7 +281,7 @@ async fn jq_without_output_is_a_no() {
 
     let result = predicate.check(request(r#"{"field": 1}"#)).await;
 
-    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+    assert!(matches!(result, Ok(PredicateResult::NoMatch(_))));
 }
 
 #[tokio::test]
@@ -293,7 +290,7 @@ async fn jq_on_an_empty_body_is_a_no() {
         let exists = NeutralRequestPredicate::new().body(jq(".scope", JqOperation::Exist));
         let result = exists.check(request(body)).await;
         assert!(
-            matches!(result, Ok(PredicateResult::NonCacheable(_))),
+            matches!(result, Ok(PredicateResult::NoMatch(_))),
             "{body:?}"
         );
 
@@ -301,10 +298,7 @@ async fn jq_on_an_empty_body_is_a_no() {
             .body(jq(".scope", JqOperation::Eq(json!("private"))))
             .not();
         let result = equals.check(request(body)).await;
-        assert!(
-            matches!(result, Ok(PredicateResult::Cacheable(_))),
-            "{body:?}"
-        );
+        assert!(matches!(result, Ok(PredicateResult::Match(_))), "{body:?}");
     }
 }
 
@@ -367,7 +361,7 @@ async fn starts_with_a_prefix_that_already_differs_is_a_no() {
 
     let result = predicate.check(request_with_failing_body(b"partial")).await;
 
-    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+    assert!(matches!(result, Ok(PredicateResult::NoMatch(_))));
 }
 
 #[tokio::test]
@@ -396,7 +390,7 @@ async fn body_over_the_limit_is_a_no_before_the_read_error() {
 
     let result = predicate.check(request_with_failing_body(b"partial")).await;
 
-    assert!(matches!(result, Ok(PredicateResult::NonCacheable(_))));
+    assert!(matches!(result, Ok(PredicateResult::NoMatch(_))));
 }
 
 // The body is read only after the inner predicates accept the subject
@@ -410,7 +404,7 @@ async fn body_predicate_after_a_no_leaves_the_body_unread() {
 
     let result = predicate.check(request_with_failing_body(b"partial")).await;
 
-    let Ok(PredicateResult::NonCacheable(request)) = result else {
+    let Ok(PredicateResult::NoMatch(request)) = result else {
         panic!("a request for another path must be declined, not failed");
     };
     let mut body = request.into_request().into_body();

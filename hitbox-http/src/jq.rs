@@ -646,7 +646,7 @@ mod tests {
             filter: JqExpression::compile(".user.id").unwrap(),
             operation: JqOperation::Exist,
         });
-        let PredicateResult::Cacheable(subject) = predicate
+        let PredicateResult::Match(subject) = predicate
             .check(request(br#"{"user": {"id": 42}}"#))
             .await
             .unwrap()

@@ -48,7 +48,7 @@ async fn is_cacheable(endpoint: &Endpoint<Body, Body>, uri: &str) -> bool {
             .check(request("GET", uri))
             .await
             .unwrap(),
-        PredicateResult::Cacheable(_)
+        PredicateResult::Match(_)
     )
 }
 

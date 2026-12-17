@@ -57,7 +57,7 @@ impl CacheableRequest for SimpleRequest {
     {
         Box::pin(async move {
             match predicates.check(self).await {
-                Ok(PredicateResult::Cacheable(request)) => {
+                Ok(PredicateResult::Match(request)) => {
                     let (request, cache_key) = match extractors.get(request).await {
                         Ok(key_parts) => key_parts.into_cache_key(),
                         Err(rejected) => {
@@ -91,7 +91,7 @@ impl CacheableRequest for SimpleRequest {
                         tags,
                     )
                 }
-                Ok(PredicateResult::NonCacheable(request)) => (
+                Ok(PredicateResult::NoMatch(request)) => (
                     RequestCachePolicy::NonCacheable(NonCacheableRequest::by_predicate(request)),
                     Vec::new(),
                 ),
@@ -131,7 +131,7 @@ impl CacheableResponse for SimpleResponse {
             Err(response) => return (ResponseCachePolicy::Error(response), Vec::new()),
         };
         match predicates.check(response).await {
-            Ok(PredicateResult::Cacheable(response)) => {
+            Ok(PredicateResult::Match(response)) => {
                 let (response, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(response).await {
                         Ok(tagged) => tagged,
@@ -147,7 +147,7 @@ impl CacheableResponse for SimpleResponse {
                     tags,
                 )
             }
-            Ok(PredicateResult::NonCacheable(response)) => {
+            Ok(PredicateResult::NoMatch(response)) => {
                 (ResponseCachePolicy::NonCacheable(response), Vec::new())
             }
             // Served, not stored
@@ -184,9 +184,9 @@ fn configured<S>(
         ));
     }
     Ok(if cacheable {
-        PredicateResult::Cacheable(subject)
+        PredicateResult::Match(subject)
     } else {
-        PredicateResult::NonCacheable(subject)
+        PredicateResult::NoMatch(subject)
     })
 }
 

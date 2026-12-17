@@ -112,18 +112,18 @@ where
         request: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         Ok(match self.inner.check(request).await? {
-            PredicateResult::Cacheable(request) => {
+            PredicateResult::Match(request) => {
                 let is_cacheable = match &self.operation {
                     Operation::Eq(method) => *method == request.parts().method,
                     Operation::In(methods) => methods.contains(&request.parts().method),
                 };
                 if is_cacheable {
-                    PredicateResult::Cacheable(request)
+                    PredicateResult::Match(request)
                 } else {
-                    PredicateResult::NonCacheable(request)
+                    PredicateResult::NoMatch(request)
                 }
             }
-            PredicateResult::NonCacheable(request) => PredicateResult::NonCacheable(request),
+            PredicateResult::NoMatch(request) => PredicateResult::NoMatch(request),
         })
     }
 }

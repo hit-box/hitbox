@@ -49,7 +49,7 @@ impl<T> CacheablePolicyData<T> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum NonCacheableReason {
-    /// A request predicate returned `NonCacheable`.
+    /// A request predicate returned `NoMatch`.
     Predicate,
     /// A request predicate failed: it could not evaluate the request.
     PredicateFailed(PredicateFailure),

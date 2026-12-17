@@ -76,8 +76,8 @@ impl From<(&str, &str)> for Operation {
 
 /// A predicate that matches requests by query parameters.
 ///
-/// Returns [`Cacheable`](PredicateResult::Cacheable) when the query parameter
-/// satisfies the operation, [`NonCacheable`](PredicateResult::NonCacheable) otherwise.
+/// Returns [`Match`](PredicateResult::Match) when the query parameter
+/// satisfies the operation, [`NoMatch`](PredicateResult::NoMatch) otherwise.
 ///
 /// # Type Parameters
 ///
@@ -148,7 +148,7 @@ where
         request: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         Ok(match self.inner.check(request).await? {
-            PredicateResult::Cacheable(request) => {
+            PredicateResult::Match(request) => {
                 // The bytes always have a reading, so a query that is not
                 // UTF-8 never leaves the predicate without an answer that
                 // `Not` could turn into a match
@@ -170,12 +170,12 @@ where
                     }),
                 };
                 if is_cacheable {
-                    PredicateResult::Cacheable(request)
+                    PredicateResult::Match(request)
                 } else {
-                    PredicateResult::NonCacheable(request)
+                    PredicateResult::NoMatch(request)
                 }
             }
-            PredicateResult::NonCacheable(request) => PredicateResult::NonCacheable(request),
+            PredicateResult::NoMatch(request) => PredicateResult::NoMatch(request),
         })
     }
 }

@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use super::{Predicate, PredicateFailed, PredicateResult};
 
-/// A predicate that never matches: it always returns `NonCacheable`.
+/// A predicate that never matches: it always returns `NoMatch`.
 ///
 /// The default of the error predicate slot
 /// ([`CacheConfig::error_predicates`](crate::CacheConfig::error_predicates)):
@@ -50,6 +50,6 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
-        Ok(PredicateResult::NonCacheable(subject))
+        Ok(PredicateResult::NoMatch(subject))
     }
 }

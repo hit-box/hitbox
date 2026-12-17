@@ -29,7 +29,7 @@ mod eq_tests {
         });
 
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -48,7 +48,7 @@ mod eq_tests {
         });
 
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -66,7 +66,7 @@ mod eq_tests {
         });
 
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -90,7 +90,7 @@ mod exist_tests {
         });
 
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -108,7 +108,7 @@ mod exist_tests {
         });
 
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -133,7 +133,7 @@ mod in_tests {
         });
 
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -152,7 +152,7 @@ mod in_tests {
         });
 
         let prediction = predicate.check(request).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -172,7 +172,7 @@ async fn test_request_body_predicates_positive_basic() {
     });
 
     let prediction = predicate.check(request).await.unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -195,7 +195,7 @@ async fn test_request_body_predicates_positive_array() {
     });
 
     let prediction = predicate.check(request).await.unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -219,5 +219,5 @@ async fn test_request_body_predicates_positive_multiple_value() {
     });
 
     let prediction = predicate.check(request).await.unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }

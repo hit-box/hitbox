@@ -140,7 +140,7 @@ macro_rules! impl_cacheable_request_for_args {
             {
                 Box::pin(async move {
                     match predicates.check(self).await {
-                        Ok(PredicateResult::Cacheable(subject)) => {
+                        Ok(PredicateResult::Match(subject)) => {
                             let (subject, key) = match extractors.get(subject).await {
                                 Ok(parts) => parts.into_cache_key(),
                                 Err(rejected) => {
@@ -171,7 +171,7 @@ macro_rules! impl_cacheable_request_for_args {
                                 tags,
                             )
                         }
-                        Ok(PredicateResult::NonCacheable(subject)) => (
+                        Ok(PredicateResult::NoMatch(subject)) => (
                             CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(subject)),
                             Vec::new(),
                         ),
@@ -208,7 +208,7 @@ macro_rules! impl_cacheable_request_for_args {
             {
                 Box::pin(async move {
                     match predicates.check(self).await {
-                        Ok(PredicateResult::Cacheable(subject)) => {
+                        Ok(PredicateResult::Match(subject)) => {
                             let (subject, key) = match extractors.get(subject).await {
                                 Ok(parts) => parts.into_cache_key(),
                                 Err(rejected) => {
@@ -239,7 +239,7 @@ macro_rules! impl_cacheable_request_for_args {
                                 tags,
                             )
                         }
-                        Ok(PredicateResult::NonCacheable(subject)) => (
+                        Ok(PredicateResult::NoMatch(subject)) => (
                             CachePolicy::NonCacheable(NonCacheableRequest::by_predicate(subject)),
                             Vec::new(),
                         ),

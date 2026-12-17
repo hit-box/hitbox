@@ -39,7 +39,7 @@ mod eq_tests {
         )));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -55,7 +55,7 @@ mod eq_tests {
         )));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -71,7 +71,7 @@ mod eq_tests {
         )));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -86,7 +86,7 @@ mod eq_tests {
             .body(Operation::Plain(PlainOperation::Eq(Bytes::new())));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 }
 
@@ -113,7 +113,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -129,7 +129,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -145,7 +145,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -161,7 +161,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -177,7 +177,7 @@ mod contains_tests {
 
         let result = predicate.check(response).await.unwrap();
         // Empty pattern should always match
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Pattern spanning chunk boundaries
@@ -195,7 +195,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Pattern split exactly at chunk boundary
@@ -213,7 +213,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Pattern in last chunk
@@ -230,7 +230,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Pattern in first chunk (early termination)
@@ -247,7 +247,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Single byte chunks
@@ -264,7 +264,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Pattern with Partial body (prefix + remaining)
@@ -283,7 +283,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Pattern with Partial body (prefix + remaining), pattern in remaining
@@ -302,7 +302,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Pattern spanning prefix and remaining
@@ -321,7 +321,7 @@ mod contains_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Partial body with error, pattern in prefix
@@ -346,7 +346,7 @@ mod contains_tests {
 
         let result = predicate.check(response).await.unwrap();
         // The pattern is in the bytes read before the error: that is an answer
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     // EDGE CASE: Partial body with error, pattern not in prefix: the rest of the
@@ -405,7 +405,7 @@ mod starts_with_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -421,7 +421,7 @@ mod starts_with_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -437,7 +437,7 @@ mod starts_with_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -452,7 +452,7 @@ mod starts_with_tests {
             .body(Operation::Plain(PlainOperation::Starts(Bytes::new())));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -468,7 +468,7 @@ mod starts_with_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -495,7 +495,7 @@ mod ends_with_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -511,7 +511,7 @@ mod ends_with_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -527,7 +527,7 @@ mod ends_with_tests {
         ));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -542,7 +542,7 @@ mod ends_with_tests {
             .body(Operation::Plain(PlainOperation::Ends(Bytes::new())));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 }
 
@@ -569,7 +569,7 @@ mod regexp_tests {
             NeutralResponsePredicate::new().body(Operation::Plain(PlainOperation::RegExp(regex)));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -585,7 +585,7 @@ mod regexp_tests {
             NeutralResponsePredicate::new().body(Operation::Plain(PlainOperation::RegExp(regex)));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::NonCacheable(_)));
+        assert!(matches!(result, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -601,6 +601,6 @@ mod regexp_tests {
             NeutralResponsePredicate::new().body(Operation::Plain(PlainOperation::RegExp(regex)));
 
         let result = predicate.check(response).await.unwrap();
-        assert!(matches!(result, PredicateResult::Cacheable(_)));
+        assert!(matches!(result, PredicateResult::Match(_)));
     }
 }

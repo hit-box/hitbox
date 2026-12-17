@@ -8,7 +8,7 @@ Feature: Logical Not Predicate Functionality
       ```
 
   @logical @not
-  Scenario: Not predicate - wrapped predicate matches - result is NonCacheable
+  Scenario: Not predicate - wrapped predicate matches - result is NoMatch
     Given request predicates
       ```yaml
       Not:
@@ -25,7 +25,7 @@ Feature: Logical Not Predicate Functionality
     And cache has 0 records
 
   @logical @not
-  Scenario: Not predicate - wrapped predicate doesn't match - result is Cacheable
+  Scenario: Not predicate - wrapped predicate doesn't match - result is Match
     Given request predicates
       ```yaml
       Not:

@@ -105,8 +105,8 @@ where
         return Err(response);
     }
     match error_predicates.check(response).await {
-        Ok(PredicateResult::Cacheable(response)) => Err(response),
-        Ok(PredicateResult::NonCacheable(response)) => Ok(response),
+        Ok(PredicateResult::Match(response)) => Err(response),
+        Ok(PredicateResult::NoMatch(response)) => Ok(response),
         Err(failed) => {
             let (response, failure) = failed.into_parts();
             debug!(
@@ -195,7 +195,7 @@ pub enum CacheState<Cached> {
 ///             Err(data) => return (ResponseCachePolicy::Error(data), Vec::new()),
 ///         };
 ///         match predicates.check(data).await {
-///             Ok(PredicateResult::Cacheable(data)) => {
+///             Ok(PredicateResult::Match(data)) => {
 ///                 let (data, tags) = match tag_extractor {
 ///                     Some(te) => match te.extract_tags(data).await {
 ///                         Ok(tagged) => tagged,
@@ -213,7 +213,7 @@ pub enum CacheState<Cached> {
 ///                     tags,
 ///                 )
 ///             }
-///             Ok(PredicateResult::NonCacheable(data)) => {
+///             Ok(PredicateResult::NoMatch(data)) => {
 ///                 (ResponseCachePolicy::NonCacheable(data), Vec::new())
 ///             }
 ///             // The predicate could not evaluate the response: serve it, do not
@@ -359,7 +359,7 @@ macro_rules! impl_cacheable_response_for_scalar {
                         Err(data) => return (ResponseCachePolicy::Error(data), Vec::new()),
                     };
                     match predicates.check(data).await {
-                        Ok(PredicateResult::Cacheable(data)) => {
+                        Ok(PredicateResult::Match(data)) => {
                             let (data, tags) = match tag_extractor {
                                 Some(te) => match te.extract_tags(data).await {
                                     Ok(tagged) => tagged,
@@ -378,7 +378,7 @@ macro_rules! impl_cacheable_response_for_scalar {
                                 tags,
                             )
                         }
-                        Ok(PredicateResult::NonCacheable(data)) => {
+                        Ok(PredicateResult::NoMatch(data)) => {
                             (ResponseCachePolicy::NonCacheable(data), Vec::new())
                         }
                         Err(failed) => {
@@ -440,7 +440,7 @@ where
             Err(data) => return (ResponseCachePolicy::Error(data), Vec::new()),
         };
         match predicates.check(data).await {
-            Ok(PredicateResult::Cacheable(data)) => {
+            Ok(PredicateResult::Match(data)) => {
                 let (data, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(data).await {
                         Ok(tagged) => tagged,
@@ -459,7 +459,7 @@ where
                     tags,
                 )
             }
-            Ok(PredicateResult::NonCacheable(data)) => {
+            Ok(PredicateResult::NoMatch(data)) => {
                 (ResponseCachePolicy::NonCacheable(data), Vec::new())
             }
             Err(failed) => (
@@ -571,7 +571,7 @@ where
             Err(response) => return (ResponseCachePolicy::Error(Ok(response)), Vec::new()),
         };
         match predicates.check(response).await {
-            Ok(PredicateResult::Cacheable(cacheable)) => {
+            Ok(PredicateResult::Match(cacheable)) => {
                 let (cacheable, tags) = match tag_extractor {
                     Some(te) => match te.extract_tags(cacheable).await {
                         Ok(tagged) => tagged,
@@ -594,7 +594,7 @@ where
                     }
                 }
             }
-            Ok(PredicateResult::NonCacheable(res)) => {
+            Ok(PredicateResult::NoMatch(res)) => {
                 (ResponseCachePolicy::NonCacheable(Ok(res)), Vec::new())
             }
             Err(failed) => (

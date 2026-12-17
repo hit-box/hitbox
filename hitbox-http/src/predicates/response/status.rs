@@ -197,14 +197,14 @@ where
         response: Self::Subject,
     ) -> Result<PredicateResult<Self::Subject>, PredicateFailed<Self::Subject>> {
         Ok(match self.inner.check(response).await? {
-            PredicateResult::Cacheable(response) => {
+            PredicateResult::Match(response) => {
                 if self.operation.matches(response.parts.status) {
-                    PredicateResult::Cacheable(response)
+                    PredicateResult::Match(response)
                 } else {
-                    PredicateResult::NonCacheable(response)
+                    PredicateResult::NoMatch(response)
                 }
             }
-            PredicateResult::NonCacheable(response) => PredicateResult::NonCacheable(response),
+            PredicateResult::NoMatch(response) => PredicateResult::NoMatch(response),
         })
     }
 }

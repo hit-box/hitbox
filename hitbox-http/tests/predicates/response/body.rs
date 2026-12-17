@@ -28,7 +28,7 @@ mod jq_eq_tests {
         });
 
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -47,7 +47,7 @@ mod jq_eq_tests {
         });
 
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -66,7 +66,7 @@ mod jq_eq_tests {
         });
 
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -91,7 +91,7 @@ mod jq_exist_tests {
         });
 
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -110,7 +110,7 @@ mod jq_exist_tests {
         });
 
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -136,7 +136,7 @@ mod jq_in_tests {
         });
 
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -156,7 +156,7 @@ mod jq_in_tests {
         });
 
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 }
 
@@ -177,7 +177,7 @@ async fn test_response_body_jq_nested_field() {
     });
 
     let prediction = predicate.check(response).await.unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -201,7 +201,7 @@ async fn test_response_body_jq_array_index() {
     });
 
     let prediction = predicate.check(response).await.unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -226,7 +226,7 @@ async fn test_response_body_jq_array_map() {
     });
 
     let prediction = predicate.check(response).await.unwrap();
-    assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+    assert!(matches!(prediction, PredicateResult::Match(_)));
 }
 
 #[cfg(test)]
@@ -245,7 +245,7 @@ mod constructor_tests {
         );
         let predicate = NeutralResponsePredicate::new().body(Operation::limit(1024));
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         // non-cacheable (exceeds limit)
         let body = Full::new(Bytes::from("a".repeat(100)));
@@ -256,7 +256,7 @@ mod constructor_tests {
         );
         let predicate = NeutralResponsePredicate::new().body(Operation::limit(10));
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::NonCacheable(_)));
+        assert!(matches!(prediction, PredicateResult::NoMatch(_)));
     }
 
     #[tokio::test]
@@ -271,7 +271,7 @@ mod constructor_tests {
         let predicate = NeutralResponsePredicate::new()
             .body(Operation::plain(PlainOperation::Contains("success".into())));
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         // jq constructor
         let body = Full::new(Bytes::from(r#"{"status":"ok"}"#));
@@ -283,7 +283,7 @@ mod constructor_tests {
         let predicate = NeutralResponsePredicate::new()
             .body(Operation::jq(".status", JqOperation::Eq(json!("ok"))).unwrap());
         let prediction = predicate.check(response).await.unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 }
 
@@ -324,7 +324,7 @@ mod limit_tests {
         let predicate = NeutralResponsePredicate::new().body(Operation::limit(10));
         let prediction = predicate.check(response(body)).await.unwrap();
 
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     /// A predicate that reads the body makes its size exact. The limit must give the
@@ -340,7 +340,7 @@ mod limit_tests {
             .check(response(body_of_unknown_length("ok")))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
 
         let limit_after_the_read = NeutralResponsePredicate::new()
             .body(eq())
@@ -349,7 +349,7 @@ mod limit_tests {
             .check(response(body_of_unknown_length("ok")))
             .await
             .unwrap();
-        assert!(matches!(prediction, PredicateResult::Cacheable(_)));
+        assert!(matches!(prediction, PredicateResult::Match(_)));
     }
 
     #[tokio::test]
@@ -362,7 +362,7 @@ mod limit_tests {
             .await
             .unwrap();
 
-        let PredicateResult::NonCacheable(response) = prediction else {
+        let PredicateResult::NoMatch(response) = prediction else {
             panic!("a body over the limit must not be cacheable");
         };
         // The bytes that the predicate read are still in the body
@@ -379,7 +379,7 @@ mod limit_tests {
 
         let prediction = predicate.check(response(body)).await.unwrap();
 
-        let PredicateResult::NonCacheable(response) = prediction else {
+        let PredicateResult::NoMatch(response) = prediction else {
             panic!("a body over the limit must not be cacheable");
         };
         assert!(matches!(

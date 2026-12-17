@@ -104,9 +104,9 @@ impl CheckPredicate {
     /// Transition from CheckPredicate state after predicate future completes.
     ///
     /// Based on predicate result:
-    /// - Cacheable: proceed to ExtractKey for this config
-    /// - NonCacheable + next enabled config exists: check next config
-    /// - NonCacheable + no more configs: passthrough to upstream
+    /// - Match: proceed to ExtractKey for this config
+    /// - NoMatch + next enabled config exists: check next config
+    /// - NoMatch + no more configs: passthrough to upstream
     /// - failure: passthrough to upstream, later configs are not tried
     ///
     /// A failure does not fall through to the next config: config order is a
@@ -137,7 +137,7 @@ impl CheckPredicate {
             }
         };
         match result {
-            PredicateResult::Cacheable(request) => {
+            PredicateResult::Match(request) => {
                 self.span.record("selective.matched", true);
                 trace!(
                     parent: &self.span,
@@ -185,7 +185,7 @@ impl CheckPredicate {
                     config_index: self.config_index,
                 }
             }
-            PredicateResult::NonCacheable(request) => {
+            PredicateResult::NoMatch(request) => {
                 self.span.record("selective.matched", false);
                 trace!(
                     parent: &self.span,

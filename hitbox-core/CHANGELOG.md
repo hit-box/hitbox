@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `CacheValue` carries its creation time and optional tags: `with_created()`, `created()`, `with_creation_time()`, `with_tags()`, `with_optional_tags()`, `tags()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
+- **Breaking:** `PredicateResult::Cacheable` and `NonCacheable` are renamed to `Match` and `NoMatch`: a predicate says whether its subject matches, and its role gives the meaning (a match of an error predicate means do not store). Replace the variant names; behavior does not change ([#353](https://github.com/hit-box/hitbox/pull/353))
 - **Breaking:** `ResponseCachePolicy` is an enum with `Cacheable`, `NonCacheable` and `Error`, and `CacheableResponse::cache_policy` takes the error predicates: an upstream error (a Rust `Err` too) is served and not stored, so an entry that the key has stays ([#352](https://github.com/hit-box/hitbox/pull/352))
 - **Breaking:** `CacheConfig` gains the `ErrorPredicate` associated type and `error_predicates()`: predicates that detect an upstream error, in addition to `CacheableResponse::is_error` ([#352](https://github.com/hit-box/hitbox/pull/352))
 - **Breaking:** `CacheStatus`, `StalePolicy`, `CacheBehaviorPolicy` and `EnabledCacheConfig` are `#[non_exhaustive]`; build the structs with `PolicyConfig::builder()` or from `Default` ([#352](https://github.com/hit-box/hitbox/pull/352))

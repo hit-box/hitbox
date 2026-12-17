@@ -36,7 +36,7 @@ pub trait CacheConfig<Req, Res> {
     fn response_predicates(&self) -> Self::ResponsePredicate;
     /// Returns predicates that detect an upstream error in a response.
     ///
-    /// A response that they match (`Cacheable`) or cannot evaluate is an upstream
+    /// A response that they match (`Match`) or cannot evaluate is an upstream
     /// error, in addition to a response that reports an error itself
     /// ([`CacheableResponse::is_error`](crate::CacheableResponse::is_error), such
     /// as an HTTP 5xx). An error is served and not stored; the response

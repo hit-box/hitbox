@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hitbox::tag` module re-exporting the tag primitives, and `TagInvalidation` in `hitbox::policy` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
+- **Breaking:** the re-exported `PredicateResult` has the variants `Match` and `NoMatch` (were `Cacheable` and `NonCacheable`) ([#353](https://github.com/hit-box/hitbox/pull/353))
 - **Breaking:** `Config` and `ConfigBuilder` gain a type parameter for the error predicate, and `CacheFuture` a defaulted one; `CacheFuture::revalidate` takes the error predicates ([#352](https://github.com/hit-box/hitbox/pull/352))
 - **Breaking:** re-exports the new `Predicate::check` signature of hitbox-core, with `PredicateFailed` and `PredicateFailure` ([#351](https://github.com/hit-box/hitbox/pull/351))
 - `SelectiveCacheFuture` scopes each key to its config; a config without a name uses its position (never equal to a name), so tower and reqwest layers key under position `0` by default ([#349](https://github.com/hit-box/hitbox/pull/349))

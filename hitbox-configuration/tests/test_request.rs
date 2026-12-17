@@ -58,7 +58,7 @@ async fn test_expression_into_predicates() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::NonCacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::NoMatch(_)));
 }
 
 #[test]
@@ -133,7 +133,7 @@ async fn test_or_with_matching_first_predicate() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::Cacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -155,7 +155,7 @@ async fn test_or_with_matching_middle_predicate() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::Cacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -177,7 +177,7 @@ async fn test_or_with_matching_last_predicate() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::Cacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -199,7 +199,7 @@ async fn test_or_with_no_matching_predicates() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::NonCacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::NoMatch(_)));
 }
 
 #[tokio::test]
@@ -217,7 +217,7 @@ async fn test_or_with_single_predicate_matching() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::Cacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::Match(_)));
 }
 
 #[tokio::test]
@@ -235,7 +235,7 @@ async fn test_or_with_single_predicate_not_matching() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::NonCacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::NoMatch(_)));
 }
 
 #[tokio::test]
@@ -257,7 +257,7 @@ async fn test_or_with_mixed_predicate_types() {
             .unwrap(),
     );
     let cacheable = predicate_or.check(request).await.unwrap();
-    assert!(matches!(cacheable, PredicateResult::Cacheable(_)));
+    assert!(matches!(cacheable, PredicateResult::Match(_)));
 }
 
 #[test]
@@ -559,7 +559,7 @@ async fn check_flat(predicates: Vec<Predicate>, method: &str, path: &str) -> boo
     );
     matches!(
         predicate.check(request).await.unwrap(),
-        PredicateResult::Cacheable(_)
+        PredicateResult::Match(_)
     )
 }
 
@@ -602,7 +602,7 @@ async fn check_tree(yaml: &str, method: &str, path: &str) -> bool {
     );
     matches!(
         predicate.check(request).await.unwrap(),
-        PredicateResult::Cacheable(_)
+        PredicateResult::Match(_)
     )
 }
 
