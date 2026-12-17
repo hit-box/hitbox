@@ -276,6 +276,8 @@ where
 /// rejection of the extractor ([`ExtractorRejected`]) is passed on unchanged, and
 /// a value that is not UTF-8 rejects the tags (see
 /// [`CacheTag::try_from`](CacheTag#impl-TryFrom%3C%26KeyPart%3E-for-CacheTag)).
+/// An extractor can give a value another text for its tag, see
+/// [`KeyParts::extend_with_tag_text`](crate::KeyParts::extend_with_tag_text).
 /// This allows reusing existing extractor implementations (e.g., HTTP method,
 /// path extractors) for tag-based invalidation.
 ///
@@ -309,10 +311,9 @@ where
         &self,
         subject: E::Subject,
     ) -> Result<(E::Subject, Vec<CacheTag>), ExtractorRejected<E::Subject>> {
-        let (subject, cache_key) = self.0.get(subject).await?.into_cache_key();
-        match cache_key.parts().map(CacheTag::try_from).collect() {
-            Ok(tags) => Ok((subject, tags)),
-            Err(rejection) => Err(ExtractorRejected::new(subject, rejection)),
+        match self.0.get(subject).await?.into_tags() {
+            (subject, Ok(tags)) => Ok((subject, tags)),
+            (subject, Err(rejection)) => Err(ExtractorRejected::new(subject, rejection)),
         }
     }
 }

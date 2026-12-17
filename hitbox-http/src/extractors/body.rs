@@ -9,7 +9,7 @@
 //! - **Jq**: Extract values from JSON bodies using jq expressions. A value is
 //!   keyed as its JSON text, so a string is quoted (`"US"`) and values of
 //!   different JSON types never share a key; a `null` gives a part without a
-//!   value
+//!   value. In a tag, a string has no quotes (`country=US`)
 //! - **Regex**: Extract values using regular expression capture groups
 //!
 //! # Performance
@@ -453,8 +453,8 @@ where
     }
 }
 
-/// Extract key parts from jq result.
-fn extract_jq_parts(values: Vec<Val>) -> Result<Vec<KeyPart>, ExtractorRejection> {
+/// Extract key parts from jq result, each with the text for its tag.
+fn extract_jq_parts(values: Vec<Val>) -> Result<Vec<BodyPart>, ExtractorRejection> {
     let mut parts = Vec::new();
 
     for value in values {
@@ -464,11 +464,11 @@ fn extract_jq_parts(values: Vec<Val>) -> Result<Vec<KeyPart>, ExtractorRejection
                 for item in items.iter() {
                     match item {
                         Val::Obj(map) => push_jq_fields(&mut parts, map.iter())?,
-                        other => parts.push(KeyPart::new("body", jq_key_value(other)?)),
+                        other => parts.push(jq_part("body", other)?),
                     }
                 }
             }
-            other => parts.push(KeyPart::new("body", jq_key_value(other)?)),
+            other => parts.push(jq_part("body", other)?),
         }
     }
 
@@ -478,7 +478,7 @@ fn extract_jq_parts(values: Vec<Val>) -> Result<Vec<KeyPart>, ExtractorRejection
 /// One key part per object field: the field name as plain text, the value as
 /// its JSON text, and a `null` value gives a part without a value.
 fn push_jq_fields<'a>(
-    parts: &mut Vec<KeyPart>,
+    parts: &mut Vec<BodyPart>,
     fields: impl Iterator<Item = (&'a Val, &'a Val)>,
 ) -> Result<(), ExtractorRejection> {
     for (key, value) in fields {
@@ -486,17 +486,21 @@ fn push_jq_fields<'a>(
         let name = jq::key_name(key).ok_or_else(|| {
             ExtractorRejection::new("body", "a key of the jq output is not UTF-8")
         })?;
-        parts.push(KeyPart::new(name, jq_key_value(value)?));
+        parts.push(jq_part(&name, value)?);
     }
     Ok(())
 }
 
-/// The key value of a jq output, or a rejection for a number that has no exact
+/// A key part, with the text for its tag when the tag does not show the key value.
+type BodyPart = (KeyPart, Option<String>);
+
+/// The key part of a jq output, or a rejection for a number that has no exact
 /// decimal value (NaN or an infinity from a computation in the filter).
-fn jq_key_value(value: &Val) -> Result<Option<KeyValue>, ExtractorRejection> {
-    jq::key_value(value).map_err(|jq::NoDecimalValue| {
+fn jq_part(name: &str, value: &Val) -> Result<BodyPart, ExtractorRejection> {
+    let key_value = jq::key_value(value).map_err(|jq::NoDecimalValue| {
         ExtractorRejection::new("body", "the jq output holds a number that is not finite")
-    })
+    })?;
+    Ok((KeyPart::new(name, key_value), jq::tag_text(value)))
 }
 
 /// Extract key parts from regex matches.
@@ -601,7 +605,7 @@ where
         let extracted_parts = match &self.extraction {
             BodyExtraction::Hash => {
                 let hash = hash_bytes(&payload);
-                Ok(vec![KeyPart::new("body", Some(hash))])
+                Ok(vec![(KeyPart::new("body", Some(hash)), None)])
             }
             BodyExtraction::Jq(expression) => {
                 match ParsedBody::get_or_parse(&mut parts.extensions, &payload) {
@@ -619,7 +623,7 @@ where
                     None => {
                         warn!("Jq body extraction failed: invalid JSON, falling back to body hash");
                         let hash = hash_bytes(&payload);
-                        Ok(vec![KeyPart::new("body", Some(hash))])
+                        Ok(vec![(KeyPart::new("body", Some(hash)), None)])
                     }
                 }
             }
@@ -629,7 +633,10 @@ where
                 &regex_ext.key,
                 regex_ext.global,
                 &regex_ext.transforms,
-            )),
+            )
+            .into_iter()
+            .map(|part| (part, None))
+            .collect()),
         };
 
         let body = crate::BufferedBody::Complete {
@@ -643,7 +650,7 @@ where
             Err(rejection) => return Err(ExtractorRejected::new(request, rejection)),
         };
         let mut key_parts = self.inner.get(request).await?;
-        key_parts.extend(extracted_parts);
+        key_parts.extend_with_tag_text(extracted_parts);
         Ok(key_parts)
     }
 }

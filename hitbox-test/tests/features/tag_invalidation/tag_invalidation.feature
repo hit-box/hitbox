@@ -553,3 +553,33 @@ Feature: Tag-Based Cache Invalidation
     Then response status is 200
     And response header "X-Cache-Status" is "MISS"
     And GetBook should be called 2 times
+
+  @tag-invalidation @miss @compat-layer
+  Scenario: Body jq string — the tag has no JSON quotes
+    Given tags
+      """
+      request:
+        - Body:
+            jq: "{user_id: .user.id}"
+      """
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      {"user":{"id":"u42"}}
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And GetBook should be called 1 time
+
+    When sleep 20ms
+    And tag "user_id=u42" is invalidated
+    And sleep 20ms
+
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      {"user":{"id":"u42"}}
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And GetBook should be called 2 times
