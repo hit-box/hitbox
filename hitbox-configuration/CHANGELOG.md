@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** YAML is parsed with serde-saphyr 2.1, so `ConfigError::Yaml` wraps its `Error`, and null for a list or mapping, wrong-case `null`/`true`/`false` spellings and non-finite untyped floats are now errors; it no longer pulls a `smallvec` pre-release that needs Rust 1.100 ([#316](https://github.com/hit-box/hitbox/pull/316))
 - **Breaking:** `Method` and `Version` extractors are unit structs, so `- Method:` keeps parsing under serde-saphyr 2.1 ([#316](https://github.com/hit-box/hitbox/pull/316))
 - Drop the unused `bytesize` dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
+- **Breaking:** `ConfigError` is `#[non_exhaustive]`: a `match` on it needs a wildcard arm, and a later release can add an error variant without a breaking change ([#337](https://github.com/hit-box/hitbox/pull/337))
+- **Breaking:** `ConfigError` does not implement `From<http::method::InvalidMethod>`: the conversion made an `InvalidMethod` error with an empty method name, and no code used it ([#337](https://github.com/hit-box/hitbox/pull/337))
 
 ### Added
 - The endpoint name is the scope of its cache keys (an endpoint without a name keys by its position, which moves with a reorder), and `version` (YAML, `EndpointBuilder::version()`) bumps them ([#349](https://github.com/hit-box/hitbox/pull/349))
