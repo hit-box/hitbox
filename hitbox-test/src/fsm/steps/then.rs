@@ -75,6 +75,19 @@ fn all_responses_equal(world: &mut FsmWorld, expected: u32) -> Result<(), Error>
     Ok(())
 }
 
+#[then(expr = "{int} request(s) should be cancelled")]
+fn requests_cancelled(world: &mut FsmWorld, expected: usize) -> Result<(), Error> {
+    let actual = world.results.cancelled;
+    if actual != expected {
+        return Err(anyhow!(
+            "Expected {} cancelled request(s), but got {}",
+            expected,
+            actual
+        ));
+    }
+    Ok(())
+}
+
 // =============================================================================
 // Cache State Assertions
 // =============================================================================

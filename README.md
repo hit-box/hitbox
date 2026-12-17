@@ -256,6 +256,7 @@ Hitbox uses a configurable concurrency limit per cache key:
 - Additional requests subscribe to a broadcast channel and wait
 - When any request completes, it broadcasts the result to all waiters
 - Waiters receive the response without calling upstream
+- If the fetching requests are cancelled, for example by a client disconnect, one waiter takes over
 
 With `concurrency: 1`, only one request fetches from upstream while others wait. But if that single request is slow, all waiting requests become slow too. Setting `concurrency: 2` or higher allows parallel fetches - the first to complete broadcasts to all waiters, reducing the impact of slow upstream responses.
 

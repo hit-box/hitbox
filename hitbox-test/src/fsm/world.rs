@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::future::Ready;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -20,6 +21,7 @@ use hitbox_core::{
     PredicateResult, RequestCachePolicy, ResponseCachePolicy, SmolStr, Upstream, check_error,
 };
 use hitbox_moka::MokaBackend;
+use tokio::time::timeout;
 
 use crate::tracing::{SpanCollector, create_span_collector};
 
@@ -468,6 +470,8 @@ pub enum CacheState {
 pub struct TestResults {
     pub responses: Vec<(SimpleResponse, CacheContext)>,
     pub upstream_call_count: usize,
+    /// Requests that were cancelled before they had a response
+    pub cancelled: usize,
 }
 
 impl TestResults {
@@ -488,6 +492,9 @@ use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 
 static WORLD_ID_COUNTER: AtomicU64 = AtomicU64::new(0);
 
+/// A request that takes longer hangs: the scenario fails instead of blocking the run.
+const HANG_LIMIT: Duration = Duration::from_secs(10);
+
 #[derive(World)]
 #[world(init = Self::new)]
 pub struct FsmWorld {
@@ -496,6 +503,8 @@ pub struct FsmWorld {
     pub cache_state: CacheState,
     pub upstream_delay_ms: u64,
     pub request_delay_ms: u64,
+    /// When to cancel a request, counted from its start. The key is its index, from 0.
+    pub cancel_after: HashMap<usize, Duration>,
     pub results: TestResults,
     pub backend: MokaBackend,
     /// Composition backend configuration
@@ -534,6 +543,7 @@ impl FsmWorld {
             cache_state: CacheState::Empty,
             upstream_delay_ms: 100,
             request_delay_ms: 10,
+            cancel_after: HashMap::new(),
             results: TestResults::default(),
             backend: MokaBackend::builder().max_entries(100).build(),
             composition: CompositionConfig::default(),
@@ -601,6 +611,7 @@ impl FsmWorld {
             let upstream_call_count = upstream_call_count.clone();
             let upstream_delay_ms = self.upstream_delay_ms;
             let request_delay_ms = self.request_delay_ms;
+            let cancel_after = self.cancel_after.get(&i).copied();
 
             // Create appropriate backend based on composition configuration
             let composition_enabled = self.composition.enabled;
@@ -623,7 +634,7 @@ impl FsmWorld {
                 tracing::dispatcher::with_default(&dispatch, || {
                     // Use block_in_place to allow sync closure to await
                     tokio::task::block_in_place(|| {
-                        tokio::runtime::Handle::current().block_on(async {
+                        let request = async {
                             if composition_enabled {
                                 // Use CompositionBackend
                                 let composition = CompositionBackend::new(l1, l2, TestOffload)
@@ -669,6 +680,15 @@ impl FsmWorld {
 
                                 cache_future.await
                             }
+                        };
+                        tokio::runtime::Handle::current().block_on(async {
+                            // The timeout drops the future, like a client that disconnects
+                            let response =
+                                timeout(cancel_after.unwrap_or(HANG_LIMIT), request).await;
+                            if response.is_err() && cancel_after.is_none() {
+                                panic!("request {} hangs", i + 1);
+                            }
+                            response.ok()
                         })
                     })
                 })
@@ -680,10 +700,11 @@ impl FsmWorld {
         let responses: Vec<_> = futures::future::join_all(handles)
             .await
             .into_iter()
-            .map(|r| r.expect("Task should not panic"))
+            .filter_map(|r| r.expect("Task should not panic"))
             .collect();
 
         self.results = TestResults {
+            cancelled: num_requests - responses.len(),
             responses,
             upstream_call_count: upstream_call_count.load(Ordering::SeqCst),
         };
@@ -782,6 +803,7 @@ impl FsmWorld {
             .collect();
 
         self.results = TestResults {
+            cancelled: 0,
             responses,
             upstream_call_count: upstream_call_count.load(Ordering::SeqCst),
         };
