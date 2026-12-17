@@ -343,7 +343,7 @@ Feature: Cache FSM Behavior
       | Response                                     |                                             |                                             |
 
   # =============================================================================
-  # Cache Miss - Dogpile Prevention: Non-cacheable Response (natural channel close)
+  # Cache Miss - Dogpile Prevention: Non-cacheable Response
   # =============================================================================
 
   @fsm @miss @dogpile @await @response-noncacheable
@@ -368,33 +368,73 @@ Feature: Cache FSM Behavior
       |                                              | Response                                    | Response                                    |
 
   # =============================================================================
-  # Cache Miss - Dogpile Prevention: Await Broadcast Closed
-  # Note: These scenarios require special setup to force channel closed
+  # Cache Miss - Dogpile Prevention: Cancelled Request
   # =============================================================================
 
-  @fsm @miss @dogpile @await @broadcast-closed @allow.failed
-  Scenario: Waiter falls back to upstream when channel closed - response non-cacheable
-    Given cache policy is "Enabled"
-    And request is cacheable
-    And response is non-cacheable
-    And cache is empty
-    And concurrency limit is 1
-    And broadcast channel will be closed
-    When 2 requests are made with value 100
-    Then upstream should be called 2 times
-    And all responses should equal 100
-
-  @fsm @miss @dogpile @await @broadcast-closed @allow.failed
-  Scenario: Waiter falls back to upstream when channel closed - response cacheable
+  @fsm @miss @dogpile @await @cancelled
+  Scenario: Waiter takes over from a cancelled request
     Given cache policy is "Enabled"
     And request is cacheable
     And response is cacheable
     And cache is empty
     And concurrency limit is 1
-    And broadcast channel will be closed
+    And upstream response delay is 300ms
+    And request 1 is cancelled after 150ms
     When 2 requests are made with value 100
-    Then upstream should be called 2 times
+    Then 1 request should be cancelled
+    And upstream should be called 2 times
     And all responses should equal 100
+    And cache should contain value 100
+    And FSM states for each request should be:
+      | Request 1                                    | Request 2                                      |
+      | Initial                                      | Initial                                        |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                        |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = await}       |
+      | PollUpstream                                 | AwaitResponse {concurrency.decision = proceed} |
+      |                                              | PollUpstream                                   |
+      |                                              | CheckResponseCachePolicy                       |
+      |                                              | UpdateCache                                    |
+      |                                              | Response                                       |
+
+  # Any of the waiters can take over, so the states of each request are not fixed
+  @fsm @miss @dogpile @await @cancelled
+  Scenario: Only one waiter takes over from a cancelled request
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And cache is empty
+    And concurrency limit is 1
+    And upstream response delay is 300ms
+    And request 1 is cancelled after 150ms
+    When 4 requests are made with value 100
+    Then 1 request should be cancelled
+    And upstream should be called 2 times
+    And all responses should equal 100
+    And cache should contain value 100
+
+  @fsm @miss @dogpile @await @cancelled
+  Scenario: Waiter gets the response of the request that is not cancelled
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And cache is empty
+    And concurrency limit is 2
+    And upstream response delay is 300ms
+    And request 1 is cancelled after 150ms
+    When 3 requests are made with value 100
+    Then 1 request should be cancelled
+    And upstream should be called 2 times
+    And all responses should equal 100
+    And cache should contain value 100
+    And FSM states for each request should be:
+      | Request 1                                    | Request 2                                    | Request 3                                   |
+      | Initial                                      | Initial                                      | Initial                                     |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                     |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = await}    |
+      | PollUpstream                                 | PollUpstream                                 | AwaitResponse                               |
+      |                                              | CheckResponseCachePolicy                     | Response                                    |
+      |                                              | UpdateCache                                  |                                             |
+      |                                              | Response                                     |                                             |
 
   # =============================================================================
   # Cache Miss - Dogpile Prevention: Await Broadcast Lagged
@@ -575,32 +615,23 @@ Feature: Cache FSM Behavior
       | Response                                     |                                             |                                             |
 
   # =============================================================================
-  # Cache Hit - Expired, Dogpile Prevention: Await Closed
+  # Cache Hit - Expired, Dogpile Prevention: Cancelled Request
   # =============================================================================
 
-  @fsm @hit @expired @dogpile @await @broadcast-closed @allow.failed
-  Scenario: Expired cache - waiter falls back when channel closed - response non-cacheable
-    Given cache policy is "Enabled"
-    And request is cacheable
-    And response is non-cacheable
-    And cache contains expired value 200
-    And concurrency limit is 1
-    And broadcast channel will be closed
-    When 2 requests are made with value 100
-    Then upstream should be called 2 times
-    And all responses should equal 100
-
-  @fsm @hit @expired @dogpile @await @broadcast-closed @allow.failed
-  Scenario: Expired cache - waiter falls back when channel closed - response cacheable
+  @fsm @hit @expired @dogpile @await @cancelled
+  Scenario: Expired cache - waiter takes over from a cancelled request
     Given cache policy is "Enabled"
     And request is cacheable
     And response is cacheable
-    And cache contains expired value 200
+    And cache contains expired value 50
     And concurrency limit is 1
-    And broadcast channel will be closed
+    And upstream response delay is 300ms
+    And request 1 is cancelled after 150ms
     When 2 requests are made with value 100
-    Then upstream should be called 2 times
+    Then 1 request should be cancelled
+    And upstream should be called 2 times
     And all responses should equal 100
+    And cache should contain value 100
 
   # =============================================================================
   # Cache Hit - Expired, Dogpile Prevention: Await Lagged

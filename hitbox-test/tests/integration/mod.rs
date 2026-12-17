@@ -1,5 +1,6 @@
 pub mod backend;
 pub mod composition_metadata;
+pub mod concurrency_cancel;
 pub mod key_scope;
 pub mod policy_fsm;
 pub mod policy_selective;

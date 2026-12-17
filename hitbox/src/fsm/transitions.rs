@@ -9,13 +9,13 @@
 
 use futures::future::BoxFuture;
 use hitbox_core::{BoxContext, ResponseCachePolicy, Upstream};
-use tokio::sync::OwnedSemaphorePermit;
 use tracing::Span;
 
 use crate::fsm::states::{
     AwaitResponse, AwaitResponseFuture, CheckRequestCachePolicy, CheckResponseCachePolicy,
-    ConvertResponse, ConvertResponseFuture, HandleStale, PollCache, PollCacheWithTagsFuture,
-    PollUpstream, RequestCachePolicyFuture, Response, State, UpdateCache, UpdateCacheFuture,
+    ConvertResponse, ConvertResponseFuture, HandleStale, Permit, PollCache,
+    PollCacheWithTagsFuture, PollUpstream, RequestCachePolicyFuture, Response, State, UpdateCache,
+    UpdateCacheFuture,
 };
 use crate::{CacheKey, CacheableRequest, CacheableResponse, Extractor, Predicate};
 use hitbox_core::tag::TagExtractor;
@@ -207,7 +207,7 @@ where
     /// Cache miss/expired - poll upstream directly
     PollUpstream {
         upstream_future: U::Future,
-        permit: Option<OwnedSemaphorePermit>,
+        permit: Permit<Res::Cached>,
         ctx: BoxContext,
         cache_key: CacheKey,
     },
@@ -425,13 +425,24 @@ where
 /// Transitions from AwaitResponse state.
 pub enum AwaitResponseTransition<Res, Req, U>
 where
+    Res: CacheableResponse,
     U: Upstream<Req, Response = Res>,
 {
     Response(Response<Res>),
+    /// No response to share, or this request takes over from a cancelled one
     PollUpstream {
         upstream_future: U::Future,
+        permit: Permit<Res::Cached>,
         ctx: BoxContext,
         cache_key: CacheKey,
+    },
+    /// Another request took over from a cancelled one - await its response
+    AwaitResponse {
+        await_response_future: AwaitResponseFuture<Res>,
+        request: Req,
+        ctx: BoxContext,
+        cache_key: CacheKey,
+        upstream: U,
     },
 }
 
@@ -457,28 +468,48 @@ where
             }
             AwaitResponseTransition::PollUpstream {
                 upstream_future,
+                permit,
                 ctx,
                 cache_key,
             } => {
-                let (state, instrumented_future) =
-                    PollUpstream::with_future(None, ctx, Some(cache_key), upstream_future, parent);
+                let (state, instrumented_future) = PollUpstream::with_future(
+                    permit,
+                    ctx,
+                    Some(cache_key),
+                    upstream_future,
+                    parent,
+                );
                 State::PollUpstream {
                     upstream_future: instrumented_future,
                     state: Some(state),
                 }
             }
+            AwaitResponseTransition::AwaitResponse {
+                await_response_future,
+                request,
+                ctx,
+                cache_key,
+                upstream,
+            } => State::AwaitResponse {
+                await_response_future,
+                state: Some(AwaitResponse::new(
+                    request, ctx, cache_key, upstream, parent,
+                )),
+            },
         }
     }
 }
 
 impl<Res, Req, U> std::fmt::Debug for AwaitResponseTransition<Res, Req, U>
 where
+    Res: CacheableResponse,
     U: Upstream<Req, Response = Res>,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Response(_) => f.write_str("AwaitResponseTransition::Response"),
             Self::PollUpstream { .. } => f.write_str("AwaitResponseTransition::PollUpstream"),
+            Self::AwaitResponse { .. } => f.write_str("AwaitResponseTransition::AwaitResponse"),
         }
     }
 }
@@ -505,7 +536,7 @@ where
                 Option<Vec<hitbox_core::tag::CacheTag>>,
             ),
         >,
-        permit: Option<OwnedSemaphorePermit>,
+        permit: Permit<Res::Cached>,
         ctx: BoxContext,
         cache_key: CacheKey,
     },

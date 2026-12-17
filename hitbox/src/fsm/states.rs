@@ -24,11 +24,12 @@ use hitbox_core::{
     ResponseCachePolicy, Upstream,
 };
 use pin_project::pin_project;
-use tokio::sync::OwnedSemaphorePermit;
 use tracing::{Instrument, Level, Span, debug, field, instrument::Instrumented, span, warn};
 
 use crate::backend::CacheBackend;
-use crate::concurrency::{ConcurrencyDecision, ConcurrencyError, ConcurrencyManager};
+use crate::concurrency::{
+    ConcurrencyDecision, ConcurrencyError, ConcurrencyManager, ConcurrencyPermit,
+};
 use crate::fsm::transitions::{
     AwaitResponseTransition, CheckRequestCachePolicyTransition, CheckResponseCachePolicyTransition,
     ConvertResponseTransition, HandleStaleTransition, InitialTransition, PollCacheTransition,
@@ -64,6 +65,8 @@ pub type PollCacheFuture<T> = BoxFuture<'static, (CacheResult<T>, BoxContext)>;
 /// Future that updates the cache and returns (backend_result, response, context).
 pub type UpdateCacheFuture<T> = BoxFuture<'static, (Result<(), BackendError>, T, BoxContext)>;
 pub type AwaitResponseFuture<T> = BoxFuture<'static, Result<T, ConcurrencyError>>;
+/// Permit of a request that leads the upstream call, if the policy limits concurrency.
+pub type Permit<T> = Option<Box<dyn ConcurrencyPermit<T>>>;
 /// Future that checks request cache policy and extracts request tags
 pub type RequestCachePolicyFuture<'a, T> = BoxFuture<'a, (RequestCachePolicy<T>, Vec<CacheTag>)>;
 
@@ -351,13 +354,13 @@ where
     PollUpstream {
         #[pin]
         upstream_future: Instrumented<U::Future>,
-        state: Option<PollUpstream>,
+        state: Option<PollUpstream<Res::Cached>>,
     },
     /// Checking if response should be cached
     CheckResponseCachePolicy {
         #[pin]
         cache_policy: BoxFuture<'static, (ResponseCachePolicy<Res>, Option<Vec<CacheTag>>)>,
-        state: Option<CheckResponseCachePolicy>,
+        state: Option<CheckResponseCachePolicy<Res::Cached>>,
     },
     /// Updating cache with response - context is captured in the future
     UpdateCache {
@@ -540,8 +543,8 @@ impl<Res> std::fmt::Debug for Response<Res> {
 ///
 /// The upstream future is stored separately in the State enum to allow pinning.
 /// When the future completes, this data is taken and passed to transition().
-pub struct PollUpstream {
-    pub permit: Option<OwnedSemaphorePermit>,
+pub struct PollUpstream<T> {
+    pub permit: Permit<T>,
     pub ctx: BoxContext,
     pub cache_key: Option<CacheKey>,
     /// Start time for measuring upstream call duration.
@@ -553,13 +556,13 @@ pub struct PollUpstream {
     pub span: Span,
 }
 
-impl PollUpstream {
+impl<T> PollUpstream<T> {
     /// Create a new PollUpstream state with its tracing span, instrumenting the provided future.
     ///
     /// Returns both the state and the instrumented future, since the future needs to be
     /// instrumented with the same span that's stored in the state.
     pub fn with_future<F: Sized>(
-        permit: Option<OwnedSemaphorePermit>,
+        permit: Permit<T>,
         ctx: BoxContext,
         cache_key: Option<CacheKey>,
         future: F,
@@ -610,7 +613,7 @@ impl PollUpstream {
         policy: &PolicyConfig,
     ) -> PollUpstreamTransition<Res>
     where
-        Res: CacheableResponse + Send + 'static,
+        Res: CacheableResponse<Cached = T> + Send + 'static,
         ResP: Predicate<Subject = Res::Subject> + Send + Sync + 'static,
         ErrP: Predicate<Subject = Res::Subject> + Send + Sync + 'static,
         ResTE: TagExtractor<Subject = Res::Subject> + Send + Sync + 'static,
@@ -667,7 +670,7 @@ impl PollUpstream {
     }
 }
 
-impl std::fmt::Debug for PollUpstream {
+impl<T> std::fmt::Debug for PollUpstream<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("PollUpstream")
             .field("has_permit", &self.permit.is_some())
@@ -684,24 +687,19 @@ impl std::fmt::Debug for PollUpstream {
 ///
 /// The cache policy future is stored separately in the State enum to allow pinning.
 /// When the future completes, this data is taken and passed to transition().
-pub struct CheckResponseCachePolicy {
-    pub permit: Option<OwnedSemaphorePermit>,
+pub struct CheckResponseCachePolicy<T> {
+    pub permit: Permit<T>,
     pub ctx: BoxContext,
     pub cache_key: CacheKey,
     /// Tracing span for this state (created on entry, entered on each poll).
     pub span: Span,
 }
 
-impl CheckResponseCachePolicy {
+impl<T> CheckResponseCachePolicy<T> {
     /// Create a new CheckResponseCachePolicy state with its tracing span.
     ///
     /// The `cacheable` field will be recorded after the policy check completes.
-    pub fn new(
-        permit: Option<OwnedSemaphorePermit>,
-        ctx: BoxContext,
-        cache_key: CacheKey,
-        parent: &Span,
-    ) -> Self {
+    pub fn new(permit: Permit<T>, ctx: BoxContext, cache_key: CacheKey, parent: &Span) -> Self {
         let has_permit = permit.is_some();
         Self {
             permit,
@@ -728,18 +726,16 @@ impl CheckResponseCachePolicy {
     ///
     /// An upstream error is served and not written, as a non-cacheable response
     /// is: an entry that the key already has stays as it is.
-    pub fn transition<Res, B, C>(
+    pub fn transition<Res, B>(
         self,
         policy: ResponseCachePolicy<Res>,
         response_tags: Option<Vec<CacheTag>>,
         backend: Arc<B>,
-        concurrency_manager: &C,
     ) -> CheckResponseCachePolicyTransition<Res>
     where
-        Res: CacheableResponse + Send + 'static,
-        Res::Cached: Cacheable + Send,
+        Res: CacheableResponse<Cached = T> + Send + 'static,
+        T: Cacheable + Send + 'static,
         B: CacheBackend + Send + Sync + 'static,
-        C: ConcurrencyManager<Res>,
     {
         // Record cacheable decision to span
         self.span.record(
@@ -749,8 +745,8 @@ impl CheckResponseCachePolicy {
 
         match policy {
             ResponseCachePolicy::Cacheable(cache_value) => {
-                if self.permit.is_some() {
-                    concurrency_manager.resolve(&self.cache_key, &cache_value);
+                if let Some(permit) = self.permit {
+                    permit.resolve(&cache_value);
                 }
                 let cache_key = self.cache_key;
                 let mut ctx = self.ctx;
@@ -772,8 +768,8 @@ impl CheckResponseCachePolicy {
                 }
             }
             ResponseCachePolicy::NonCacheable(response) => {
-                if self.permit.is_some() {
-                    concurrency_manager.cleanup(&self.cache_key);
+                if let Some(permit) = self.permit {
+                    permit.close();
                 }
                 CheckResponseCachePolicyTransition::Response(Response {
                     response,
@@ -788,8 +784,8 @@ impl CheckResponseCachePolicy {
                     cache.key = %self.cache_key,
                     "Upstream error, the response is not stored"
                 );
-                if self.permit.is_some() {
-                    concurrency_manager.cleanup(&self.cache_key);
+                if let Some(permit) = self.permit {
+                    permit.close();
                 }
                 CheckResponseCachePolicyTransition::Response(Response {
                     response,
@@ -801,7 +797,7 @@ impl CheckResponseCachePolicy {
     }
 }
 
-impl std::fmt::Debug for CheckResponseCachePolicy {
+impl<T> std::fmt::Debug for CheckResponseCachePolicy<T> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("CheckResponseCachePolicy")
             .field("has_permit", &self.permit.is_some())
@@ -989,7 +985,7 @@ impl<Req, U> PollCache<Req, U> {
     /// Transition from PollCache state after future completes.
     ///
     /// On cache miss or expired, checks concurrency policy and transitions directly
-    /// to either `ConcurrentPollUpstream` or `PollUpstream`.
+    /// to either `AwaitResponse` or `PollUpstream`.
     ///
     /// `tag_invalidation` is the result of querying request-tag invalidation timestamps
     /// in parallel with the cache read. If any tag was invalidated after the entry's
@@ -1108,53 +1104,97 @@ impl<Req, U> PollCache<Req, U> {
         U: Upstream<Req, Response = Res>,
         C: ConcurrencyManager<Res>,
     {
-        match policy {
+        let access = UpstreamAccess::ask(
+            self.request,
+            self.upstream,
+            &self.cache_key,
+            policy,
+            concurrency_manager,
+            &self.span,
+        );
+        match access {
+            UpstreamAccess::Call {
+                upstream_future,
+                permit,
+            } => PollCacheTransition::PollUpstream {
+                upstream_future,
+                permit,
+                ctx,
+                cache_key: self.cache_key,
+            },
+            UpstreamAccess::Wait {
+                await_response_future,
+                request,
+                upstream,
+            } => PollCacheTransition::AwaitResponse {
+                await_response_future,
+                request,
+                ctx,
+                cache_key: self.cache_key,
+                upstream,
+            },
+        }
+    }
+}
+
+/// How a request without a stored response gets one: it calls the upstream, or it waits
+/// for a request that does.
+enum UpstreamAccess<Res, Req, U>
+where
+    Res: CacheableResponse,
+    U: Upstream<Req, Response = Res>,
+{
+    Call {
+        upstream_future: U::Future,
+        permit: Permit<Res::Cached>,
+    },
+    Wait {
+        await_response_future: AwaitResponseFuture<Res>,
+        request: Req,
+        upstream: U,
+    },
+}
+
+impl<Res, Req, U> UpstreamAccess<Res, Req, U>
+where
+    Res: CacheableResponse,
+    U: Upstream<Req, Response = Res>,
+{
+    /// Asks the concurrency manager, if the policy limits concurrency, and records its
+    /// decision to `span`.
+    fn ask<C>(
+        request: Req,
+        upstream: U,
+        cache_key: &CacheKey,
+        policy: &PolicyConfig,
+        concurrency_manager: &C,
+        span: &Span,
+    ) -> Self
+    where
+        C: ConcurrencyManager<Res>,
+    {
+        let (decision, permit) = match policy {
             PolicyConfig::Enabled(EnabledCacheConfig {
                 concurrency: Some(concurrency),
                 ..
-            }) => match concurrency_manager.check(&self.cache_key, *concurrency) {
-                ConcurrencyDecision::Proceed(permit) => {
-                    self.span.record("concurrency.decision", "proceed");
-                    let upstream_future = self.upstream.call(self.request);
-                    PollCacheTransition::PollUpstream {
-                        upstream_future,
-                        permit: Some(permit),
-                        ctx,
-                        cache_key: self.cache_key,
-                    }
-                }
-                ConcurrencyDecision::ProceedWithoutPermit => {
-                    self.span
-                        .record("concurrency.decision", "proceed_without_permit");
-                    let upstream_future = self.upstream.call(self.request);
-                    PollCacheTransition::PollUpstream {
-                        upstream_future,
-                        permit: None,
-                        ctx,
-                        cache_key: self.cache_key,
-                    }
-                }
-                ConcurrencyDecision::Await(await_future) => {
-                    self.span.record("concurrency.decision", "await");
-                    PollCacheTransition::AwaitResponse {
-                        await_response_future: await_future,
-                        request: self.request,
-                        ctx,
-                        cache_key: self.cache_key,
-                        upstream: self.upstream,
-                    }
+            }) => match concurrency_manager.check(cache_key, *concurrency) {
+                ConcurrencyDecision::Proceed(permit) => ("proceed", Some(permit)),
+                ConcurrencyDecision::ProceedWithoutPermit => ("proceed_without_permit", None),
+                ConcurrencyDecision::Await(await_response_future) => {
+                    span.record("concurrency.decision", "await");
+                    return Self::Wait {
+                        await_response_future,
+                        request,
+                        upstream,
+                    };
                 }
             },
-            _ => {
-                self.span.record("concurrency.decision", "disabled");
-                let upstream_future = self.upstream.call(self.request);
-                PollCacheTransition::PollUpstream {
-                    upstream_future,
-                    permit: None,
-                    ctx,
-                    cache_key: self.cache_key,
-                }
-            }
+            _ => ("disabled", None),
+        };
+        span.record("concurrency.decision", decision);
+        Self::Call {
+            upstream_future: upstream.call(request),
+            permit,
         }
     }
 }
@@ -1362,17 +1402,19 @@ impl<Req, U> AwaitResponse<Req, U> {
             ctx,
             cache_key: cache_key.clone(),
             upstream,
-            span: span!(parent: parent, Level::TRACE, "fsm.AwaitResponse", cache.key = %cache_key),
+            span: span!(parent: parent, Level::TRACE, "fsm.AwaitResponse", cache.key = %cache_key, concurrency.decision = field::Empty),
         }
     }
 
     /// Transition from AwaitResponse state after future completes.
     ///
-    /// On success, returns the response directly.
-    /// On concurrency error, falls back to calling upstream.
+    /// On success, returns the response directly. When every leading request was
+    /// cancelled, asks the concurrency manager again: one waiter takes over, the others
+    /// wait for it. On any other concurrency error, falls back to calling upstream.
     pub fn transition<Res, C>(
         self,
         result: Result<Res, ConcurrencyError>,
+        policy: &PolicyConfig,
         concurrency_manager: &C,
     ) -> AwaitResponseTransition<Res, Req, U>
     where
@@ -1382,36 +1424,65 @@ impl<Req, U> AwaitResponse<Req, U> {
     {
         let ctx = self.ctx;
 
-        match result {
-            Ok(response) => AwaitResponseTransition::Response(Response {
-                response,
-                ctx,
-                span: Span::none(),
-            }),
-            Err(ref concurrency_error) => {
-                match concurrency_error {
-                    ConcurrencyError::Lagged(n) => {
-                        debug!(
-                            "Concurrency channel lagged by {} messages, falling back to upstream",
-                            n
-                        );
-                    }
-                    ConcurrencyError::Closed => {
-                        debug!(
-                            "Concurrency channel closed, cleaning up stale entry and falling back to upstream"
-                        );
-                        concurrency_manager.cleanup(&self.cache_key);
-                    }
-                }
-
-                let upstream_future = self.upstream.call(self.request);
-
-                AwaitResponseTransition::PollUpstream {
-                    upstream_future,
+        let access = match result {
+            Ok(response) => {
+                return AwaitResponseTransition::Response(Response {
+                    response,
                     ctx,
-                    cache_key: self.cache_key,
+                    span: Span::none(),
+                });
+            }
+            Err(ConcurrencyError::Cancelled) => {
+                debug!("The leading request was cancelled, asking for a permit again");
+                UpstreamAccess::ask(
+                    self.request,
+                    self.upstream,
+                    &self.cache_key,
+                    policy,
+                    concurrency_manager,
+                    &self.span,
+                )
+            }
+            Err(ConcurrencyError::Lagged(n)) => {
+                debug!(
+                    "Concurrency channel lagged by {} messages, falling back to upstream",
+                    n
+                );
+                UpstreamAccess::Call {
+                    upstream_future: self.upstream.call(self.request),
+                    permit: None,
                 }
             }
+            Err(ConcurrencyError::Closed) => {
+                debug!("The leading request has no response to share, falling back to upstream");
+                UpstreamAccess::Call {
+                    upstream_future: self.upstream.call(self.request),
+                    permit: None,
+                }
+            }
+        };
+
+        match access {
+            UpstreamAccess::Call {
+                upstream_future,
+                permit,
+            } => AwaitResponseTransition::PollUpstream {
+                upstream_future,
+                permit,
+                ctx,
+                cache_key: self.cache_key,
+            },
+            UpstreamAccess::Wait {
+                await_response_future,
+                request,
+                upstream,
+            } => AwaitResponseTransition::AwaitResponse {
+                await_response_future,
+                request,
+                ctx,
+                cache_key: self.cache_key,
+                upstream,
+            },
         }
     }
 }

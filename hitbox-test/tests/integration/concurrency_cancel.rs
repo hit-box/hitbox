@@ -1,0 +1,304 @@
+//! A request that leads the upstream call for a key and is cancelled, through the
+//! plain cache future: one waiter takes over, and a late leader never touches the
+//! requests that came after its own group.
+
+use std::future::pending;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use futures::future::BoxFuture;
+use hitbox::backend::Backend;
+use hitbox::concurrency::BroadcastConcurrencyManager;
+use hitbox::fsm::CacheFuture;
+use hitbox::policy::{ConcurrencyLimit, PolicyConfig};
+use hitbox::{DisabledOffload, KeyScope, Neutral, Predicate, Upstream};
+use hitbox_core::{PredicateFailed, PredicateResult};
+use hitbox_moka::MokaBackend;
+use hitbox_test::fsm::world::{
+    ConfigurableResponsePredicate, FSM_NAMESPACE, FixedKeyExtractor, SimpleRequest, SimpleResponse,
+    fixed_cache_key,
+};
+use tokio::sync::oneshot;
+use tokio::task::{JoinHandle, yield_now};
+
+/// An upstream whose calls the test answers one by one, in the order of the calls.
+#[derive(Clone, Default)]
+struct ManualUpstream {
+    calls: Arc<Mutex<Vec<Option<oneshot::Sender<u32>>>>>,
+}
+
+impl ManualUpstream {
+    /// How often the upstream was called.
+    fn calls(&self) -> usize {
+        self.calls.lock().unwrap().len()
+    }
+
+    /// Answers the call with this index.
+    fn answer(&self, call: usize, value: u32) {
+        let sender = self.calls.lock().unwrap()[call].take().unwrap();
+        sender.send(value).expect("the call still waits");
+    }
+}
+
+impl Upstream<SimpleRequest> for ManualUpstream {
+    type Response = SimpleResponse;
+    type Future = BoxFuture<'static, SimpleResponse>;
+
+    fn call(self, _request: SimpleRequest) -> Self::Future {
+        let (sender, receiver) = oneshot::channel();
+        self.calls.lock().unwrap().push(Some(sender));
+        Box::pin(async move { SimpleResponse(receiver.await.expect("the test answers")) })
+    }
+}
+
+/// Never finishes its first check, and accepts each later response.
+#[derive(Default)]
+struct HoldFirst {
+    held: AtomicBool,
+}
+
+#[async_trait]
+impl Predicate for HoldFirst {
+    type Subject = SimpleResponse;
+
+    async fn check(
+        &self,
+        subject: SimpleResponse,
+    ) -> Result<PredicateResult<SimpleResponse>, PredicateFailed<SimpleResponse>> {
+        if !self.held.swap(true, Ordering::SeqCst) {
+            pending::<()>().await;
+        }
+        Ok(PredicateResult::Match(subject))
+    }
+}
+
+/// Requests for one key that share a cache, an upstream and a concurrency limit.
+struct Requests<P> {
+    backend: Arc<MokaBackend>,
+    upstream: ManualUpstream,
+    manager: Arc<BroadcastConcurrencyManager<SimpleResponse>>,
+    response_predicate: Arc<P>,
+    policy: Arc<PolicyConfig>,
+}
+
+impl<P> Requests<P>
+where
+    P: Predicate<Subject = SimpleResponse> + Send + Sync + 'static,
+{
+    fn new(limit: u8, response_predicate: P) -> Self {
+        let limit = ConcurrencyLimit::new(limit).unwrap();
+        Self {
+            backend: Arc::new(MokaBackend::builder().max_entries(10).build()),
+            upstream: ManualUpstream::default(),
+            manager: Arc::new(BroadcastConcurrencyManager::new()),
+            response_predicate: Arc::new(response_predicate),
+            policy: Arc::new(PolicyConfig::builder().concurrency(limit).build()),
+        }
+    }
+
+    /// Starts a request and runs it until it waits.
+    async fn start(&self) -> JoinHandle<u32> {
+        let future = CacheFuture::new(
+            self.backend.clone(),
+            SimpleRequest(1),
+            self.upstream.clone(),
+            Neutral::<SimpleRequest>::new(),
+            self.response_predicate.clone(),
+            FixedKeyExtractor { reject: false },
+            self.policy.clone(),
+            DisabledOffload,
+            self.manager.clone(),
+        )
+        .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0);
+        let request = tokio::spawn(async move { future.await.0.0 });
+        settle().await;
+        request
+    }
+
+    /// Removes the stored entry, so that the next request is a miss.
+    async fn evict(&self) {
+        self.backend.remove(&fixed_cache_key()).await.unwrap();
+    }
+}
+
+fn stored() -> ConfigurableResponsePredicate {
+    ConfigurableResponsePredicate {
+        cacheable: true,
+        fails: false,
+    }
+}
+
+/// Runs every other task until it waits: the tests use one thread and no timers.
+async fn settle() {
+    for _ in 0..50 {
+        yield_now().await;
+    }
+}
+
+async fn cancel(request: JoinHandle<u32>) {
+    request.abort();
+    assert!(request.await.unwrap_err().is_cancelled());
+    settle().await;
+}
+
+#[tokio::test]
+async fn one_waiter_takes_over_from_a_cancelled_leader() {
+    let requests = Requests::new(1, stored());
+    let leader = requests.start().await;
+    let waiters = [
+        requests.start().await,
+        requests.start().await,
+        requests.start().await,
+    ];
+    assert_eq!(requests.upstream.calls(), 1);
+
+    cancel(leader).await;
+    assert_eq!(requests.upstream.calls(), 2, "one new leader");
+
+    requests.upstream.answer(1, 7);
+    settle().await;
+    for waiter in waiters {
+        assert!(waiter.is_finished());
+        assert_eq!(waiter.await.unwrap(), 7);
+    }
+    assert_eq!(requests.upstream.calls(), 2, "the limit still holds");
+}
+
+#[tokio::test]
+async fn a_waiter_takes_over_again_and_again() {
+    let requests = Requests::new(1, stored());
+    let mut queue = Vec::new();
+    for _ in 0..3 {
+        queue.push(requests.start().await);
+    }
+
+    // The waiters wake in the order in which they came
+    for call in 0..2 {
+        assert_eq!(requests.upstream.calls(), call + 1);
+        cancel(queue.remove(0)).await;
+    }
+    assert_eq!(requests.upstream.calls(), 3);
+    requests.upstream.answer(2, 9);
+    settle().await;
+    assert_eq!(queue.remove(0).await.unwrap(), 9);
+}
+
+#[tokio::test]
+async fn a_waiter_takes_over_when_the_response_check_is_cancelled() {
+    let requests = Requests::new(1, HoldFirst::default());
+    let leader = requests.start().await;
+    let waiter = requests.start().await;
+
+    requests.upstream.answer(0, 1);
+    settle().await;
+    assert!(!leader.is_finished(), "its response predicate holds");
+
+    cancel(leader).await;
+    assert_eq!(requests.upstream.calls(), 2);
+    requests.upstream.answer(1, 2);
+    settle().await;
+    assert!(waiter.is_finished());
+    assert_eq!(waiter.await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn the_other_leader_still_answers() {
+    let requests = Requests::new(2, stored());
+    let first = requests.start().await;
+    let second = requests.start().await;
+    let waiter = requests.start().await;
+    assert_eq!(requests.upstream.calls(), 2);
+
+    cancel(first).await;
+    assert_eq!(requests.upstream.calls(), 2, "the waiter keeps waiting");
+    assert!(!waiter.is_finished());
+
+    // The slot of the cancelled leader is free
+    let third = requests.start().await;
+    assert_eq!(requests.upstream.calls(), 3);
+
+    requests.upstream.answer(1, 5);
+    settle().await;
+    assert!(waiter.is_finished());
+    assert_eq!(waiter.await.unwrap(), 5);
+    assert_eq!(second.await.unwrap(), 5);
+    requests.upstream.answer(2, 6);
+    assert_eq!(third.await.unwrap(), 6);
+}
+
+/// Two leaders, the first answers; then two new leaders and a waiter for the same key.
+/// Returns the late leader of the old group and the waiter of the new one.
+async fn late_leader<P>(requests: &Requests<P>) -> (JoinHandle<u32>, JoinHandle<u32>)
+where
+    P: Predicate<Subject = SimpleResponse> + Send + Sync + 'static,
+{
+    let first = requests.start().await;
+    let late = requests.start().await;
+    requests.upstream.answer(0, 1);
+    assert_eq!(first.await.unwrap(), 1);
+    requests.evict().await;
+
+    for _ in 0..2 {
+        // Dropping a handle does not cancel the request
+        drop(requests.start().await);
+    }
+    let waiter = requests.start().await;
+    assert_eq!(requests.upstream.calls(), 4);
+    assert!(!waiter.is_finished());
+    (late, waiter)
+}
+
+#[tokio::test]
+async fn a_late_answer_does_not_reach_a_newer_group() {
+    let requests = Requests::new(2, stored());
+    let (late, waiter) = late_leader(&requests).await;
+
+    requests.upstream.answer(1, 2);
+    settle().await;
+    assert_eq!(late.await.unwrap(), 2);
+    assert!(!waiter.is_finished(), "it waits for its own group");
+
+    requests.upstream.answer(2, 3);
+    settle().await;
+    assert!(waiter.is_finished());
+    assert_eq!(waiter.await.unwrap(), 3);
+}
+
+#[tokio::test]
+async fn a_late_cancellation_does_not_close_a_newer_group() {
+    let requests = Requests::new(2, stored());
+    let (late, waiter) = late_leader(&requests).await;
+
+    cancel(late).await;
+    assert!(!waiter.is_finished());
+    assert_eq!(requests.upstream.calls(), 4);
+
+    requests.upstream.answer(2, 3);
+    settle().await;
+    assert!(waiter.is_finished());
+    assert_eq!(waiter.await.unwrap(), 3);
+}
+
+#[tokio::test]
+async fn waiters_call_the_upstream_when_the_response_is_not_stored() {
+    let not_stored = ConfigurableResponsePredicate {
+        cacheable: false,
+        fails: false,
+    };
+    let requests = Requests::new(1, not_stored);
+    let leader = requests.start().await;
+    let waiters = [requests.start().await, requests.start().await];
+
+    requests.upstream.answer(0, 1);
+    settle().await;
+    assert_eq!(leader.await.unwrap(), 1);
+    assert_eq!(requests.upstream.calls(), 3, "each waiter calls it");
+    requests.upstream.answer(1, 2);
+    requests.upstream.answer(2, 3);
+    let mut values = Vec::new();
+    for waiter in waiters {
+        values.push(waiter.await.unwrap());
+    }
+    assert_eq!(values, [2, 3]);
+}

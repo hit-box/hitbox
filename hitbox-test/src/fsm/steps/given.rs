@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use crate::fsm::world::{CacheState, FsmConfig, FsmWorld};
 use anyhow::{Error, anyhow};
 use cucumber::given;
@@ -166,17 +168,26 @@ fn concurrency_limit(world: &mut FsmWorld, limit: u8) -> Result<(), Error> {
 }
 
 // =============================================================================
+// Cancellation Steps
+// =============================================================================
+
+/// Requests are counted from 1, the time from the start of the request.
+#[given(expr = "request {int} is cancelled after {int}ms")]
+fn request_cancelled(world: &mut FsmWorld, request: usize, after_ms: u64) -> Result<(), Error> {
+    let index = request
+        .checked_sub(1)
+        .ok_or_else(|| anyhow!("Requests are counted from 1"))?;
+    world
+        .cancel_after
+        .insert(index, Duration::from_millis(after_ms));
+    Ok(())
+}
+
+// =============================================================================
 // Broadcast Channel Error Simulation Steps (for edge cases)
 // Note: These are placeholders - actual implementation would require
 // injecting mock concurrency managers
 // =============================================================================
-
-#[given(expr = "broadcast channel will be closed")]
-fn broadcast_will_close(_world: &mut FsmWorld) -> Result<(), Error> {
-    // TODO: This requires injecting a mock concurrency manager
-    // that forces channel closed behavior
-    Ok(())
-}
 
 #[given(expr = "broadcast channel will lag")]
 fn broadcast_will_lag(_world: &mut FsmWorld) -> Result<(), Error> {

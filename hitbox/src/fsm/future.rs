@@ -566,7 +566,7 @@ where
                     let await_response_state = state.take().expect(POLL_AFTER_READY_ERROR);
 
                     await_response_state
-                        .transition(result, &*this.concurrency_manager)
+                        .transition(result, this.policy.as_ref(), &*this.concurrency_manager)
                         .into_state(&*this.span)
                 }
                 StateProj::ConvertResponse {
@@ -687,12 +687,7 @@ where
                     let check_state = state.take().expect(POLL_AFTER_READY_ERROR);
 
                     check_state
-                        .transition(
-                            policy,
-                            response_tags,
-                            this.backend.clone(),
-                            &*this.concurrency_manager,
-                        )
+                        .transition(policy, response_tags, this.backend.clone())
                         .into_state(&*this.span)
                 }
                 StateProj::UpdateCache {
