@@ -39,7 +39,7 @@ impl Operation {
                                 let predicate = predicate.into_predicates(Box::new(
                                     NeutralRequestPredicate::<ReqBody>::new(),
                                 ))?;
-                                Ok(Box::new(Or::new(predicate, acc)))
+                                Ok(Box::new(Or::new(acc, predicate)))
                             },
                         )?;
                         Ok(Box::new(And::new(inner, any)))
@@ -48,7 +48,7 @@ impl Operation {
             }
             Operation::And(predicates) => predicates
                 .into_iter()
-                .try_rfold(inner, |inner, predicate| predicate.into_predicates(inner)),
+                .try_fold(inner, |inner, predicate| predicate.into_predicates(inner)),
             Operation::Not(expression) => {
                 let predicate =
                     expression.into_predicates(Box::new(NeutralRequestPredicate::<_>::new()))?;

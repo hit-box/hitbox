@@ -17,7 +17,7 @@ where
     ReqBody::Error: Send,
     ReqBody::Data: Send,
 {
-    headers.into_iter().try_rfold(
+    headers.into_iter().try_fold(
         inner,
         |inner, (header_name, header_value)| -> Result<RequestPredicate<ReqBody>, ConfigError> {
             let name = parse_header_name(&header_name)?;

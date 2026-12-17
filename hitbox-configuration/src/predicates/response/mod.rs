@@ -71,7 +71,7 @@ impl Operation {
                                 let predicate = expression
                                     .into_predicates(Box::new(NeutralResponsePredicate::new())
                                         as ResponsePredicate<ReqBody>)?;
-                                Ok(Box::new(Or::new(predicate, acc)))
+                                Ok(Box::new(Or::new(acc, predicate)))
                             },
                         )?;
                         Ok(Box::new(And::new(inner, any)))
@@ -132,7 +132,7 @@ impl Response {
         let neutral_predicate: ResponsePredicate<Req> =
             Box::new(NeutralResponsePredicate::<Req>::new());
         match self {
-            Response::Flat(predicates) => predicates.into_iter().try_rfold(
+            Response::Flat(predicates) => predicates.into_iter().try_fold(
                 neutral_predicate,
                 |inner, predicate| -> Result<ResponsePredicate<Req>, ConfigError> {
                     predicate.into_predicates(inner)

@@ -19,7 +19,7 @@ where
     ReqBody::Error: std::fmt::Debug + Send,
     ReqBody::Data: Send,
 {
-    headers.into_iter().try_rfold(
+    headers.into_iter().try_fold(
         inner,
         |inner, (header_name, header_value)| -> Result<ResponsePredicate<ReqBody>, ConfigError> {
             let name = parse_header_name(&header_name)?;

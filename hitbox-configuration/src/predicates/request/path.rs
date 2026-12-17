@@ -65,7 +65,7 @@ impl PathOperation {
                 )
                 .collect::<Result<Vec<_>, _>>()?
                 .into_iter()
-                .reduce(|acc, predicate| Box::new(Or::new(predicate, acc)))
+                .reduce(|acc, predicate| Box::new(Or::new(acc, predicate)))
                 .map(|any_path| -> RequestPredicate<ReqBody> {
                     Box::new(And::new(inner, any_path))
                 })
