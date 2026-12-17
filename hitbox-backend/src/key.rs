@@ -138,6 +138,8 @@ fn wire_mismatch(found: &str) -> FormatError {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
     use crate::golden::assert_golden;
     use hitbox_core::{CacheTag, KeyKind, KeyScope};
@@ -171,8 +173,24 @@ mod tests {
         .with_kind(KeyKind::Tag)
     }
 
+    /// The key that a config gives for two extractors with one part each.
+    fn common_key() -> CacheKey {
+        CacheKey::from_groups(
+            "",
+            0,
+            [
+                vec![KeyPart::new("method", Some("GET"))],
+                vec![KeyPart::new("id", Some("42"))],
+            ],
+        )
+        .scoped(KeyScope::Position(0), 0)
+    }
+
     #[test]
     fn bitcode_layout_is_stable() {
+        let bytes = CacheKeyFormat::Bitcode.serialize(&common_key()).unwrap();
+        assert_eq!(bytes.len(), 26);
+        assert_golden("key_bitcode_common.bin", &bytes);
         let bytes = CacheKeyFormat::Bitcode.serialize(&key()).unwrap();
         assert_eq!(bytes[0], WIRE_VERSION);
         assert_golden("key_bitcode.bin", &bytes);
@@ -371,6 +389,43 @@ mod tests {
                 );
                 assert_eq!(&format.deserialize(&first_bytes).unwrap(), first);
                 assert_eq!(&format.deserialize(&second_bytes).unwrap(), second);
+            }
+        }
+    }
+
+    /// The short forms of the Bitcode layout: each default field and each group shape on its own.
+    #[test]
+    fn both_formats_round_trip_default_and_set_fields() {
+        let part = || KeyPart::new("id", Some("1"));
+        let shapes = [
+            vec![],
+            vec![vec![]],
+            vec![vec![part()]],
+            vec![vec![part()], vec![part()]],
+            vec![vec![part(), part()]],
+            vec![vec![part(), part()], vec![]],
+            vec![vec![], vec![part(), part()]],
+        ];
+        let mut keys = Vec::new();
+        for groups in shapes {
+            for (prefix, version, scope_version) in
+                [("", 0, 0), ("a", 0, 0), ("", 1, 0), ("", 0, 1)]
+            {
+                for kind in [KeyKind::Data, KeyKind::Tag] {
+                    keys.push(
+                        CacheKey::from_groups(prefix, version, groups.clone())
+                            .scoped(KeyScope::None, scope_version)
+                            .with_kind(kind),
+                    );
+                }
+            }
+        }
+        for format in [CacheKeyFormat::Bitcode, CacheKeyFormat::UrlEncoded] {
+            let mut seen = HashSet::new();
+            for key in &keys {
+                let bytes = format.serialize(key).unwrap();
+                assert_eq!(&format.deserialize(&bytes).unwrap(), key, "{format:?}");
+                assert!(seen.insert(bytes), "{format:?}: {key} is not unique");
             }
         }
     }
