@@ -14,6 +14,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Bump minimum `redis` dependency to 1.2 and migrate from deprecated `ClusterClientBuilder::read_from_replicas()` to `read_routing_strategy(RandomReplicaStrategy)` ([#277](https://github.com/hit-box/hitbox/pull/277))
 - **Breaking:** values default to `MessagePackFormat` instead of `BincodeFormat`, and tags are stored as postcard. MessagePack writes struct fields by name; `PostcardFormat` stores structs smaller but fails at runtime on `#[serde(untagged)]`, `#[serde(flatten)]`, `#[serde(skip_serializing_if)]` and `serde_json::Value`. Flush the database when you change the value format or compressor ([#319](https://github.com/hit-box/hitbox/pull/319))
 
+### Fixed
+- A write replaces the complete entry in one `MULTI` transaction, so an old timeout, stale time or tags do not stay ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- An entry with a lifetime of one second or less never expired: entries now store their expire time, and a read does not use `PTTL` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+
 ## [0.2.1] - 2026-02-09
 
 ### Fixed

@@ -7,8 +7,7 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use hitbox::{BackendLabel, CacheKey, CacheValue, Raw};
 use hitbox_backend::{
-    Backend, BackendError, BackendResult, CacheKeyFormat, Compressor, DeleteStatus,
-    PassthroughCompressor,
+    Backend, BackendResult, CacheKeyFormat, Compressor, DeleteStatus, PassthroughCompressor,
     format::{Format, MessagePackFormat},
 };
 use redis::Client;
@@ -393,15 +392,17 @@ impl RedisConnection {
 ///
 /// # Performance
 ///
-/// - **Read operations**: Single pipelined request (`HMGET` + `PTTL`)
-/// - **Write operations**: Single pipelined request (`HSET` + `PEXPIRE`)
+/// - **Read operations**: Single command (`HMGET`)
+/// - **Write operations**: Single transaction (`DEL` + `HSET` + `PEXPIRE`) that replaces
+///   the complete entry
 /// - **Connection**: Established lazily on first use, multiplexed for concurrent access
 ///
 /// # Caveats
 ///
 /// - **Connection failure**: First cache operation will fail if Redis is unreachable
-/// - **Expire time approximation**: The `expire` timestamp returned on read is
-///   calculated as `now + PTTL`, which may drift by the network round-trip time
+/// - **Clocks**: The entry stores its expire time, and the reader compares it with its own
+///   clock. Keep the clocks of the application servers synchronized. The timeout of the
+///   Redis key only removes old entries
 ///
 /// [`Format`]: hitbox_backend::format::Format
 /// [`MessagePackFormat`]: hitbox_backend::format::MessagePackFormat
@@ -817,21 +818,22 @@ where
         let mut con = self.get_connection().await?.clone();
         let cache_key = self.key_format.serialize(key)?;
 
-        // Pipeline: HMGET (data, stale, created, tags) + PTTL with typed decoding
-        let ((data, stale_ms, created_ms, tags_bytes), pttl): (
-            (Option<Vec<u8>>, Option<i64>, Option<i64>, Option<Vec<u8>>),
-            i64,
+        // One command reads the complete entry: data, expire, stale, created, tags
+        let (data, expire_ms, stale_ms, created_ms, tags_bytes): (
+            Option<Vec<u8>>,
+            Option<i64>,
+            Option<i64>,
+            Option<i64>,
+            Option<Vec<u8>>,
         ) = con
-            .query_pipeline(
-                redis::pipe()
-                    .cmd("HMGET")
+            .query_cmd(
+                redis::cmd("HMGET")
                     .arg(&cache_key)
                     .arg("d")
+                    .arg("e")
                     .arg("s")
                     .arg("c")
-                    .arg("t")
-                    .cmd("PTTL")
-                    .arg(&cache_key),
+                    .arg("t"),
             )
             .await
             .map_err(Error::from)?;
@@ -842,13 +844,14 @@ where
             None => return Ok(None),
         };
 
+        // The stored time decides: Redis may remove the key later than that
+        let expire = expire_ms.and_then(DateTime::from_timestamp_millis);
+        if expire.is_some_and(|expire| expire <= Utc::now()) {
+            return Ok(None);
+        }
+
         // Convert stale millis to DateTime
         let stale = stale_ms.and_then(DateTime::from_timestamp_millis);
-
-        // Calculate expire from PTTL (milliseconds remaining)
-        // PTTL returns: -2 if key doesn't exist, -1 if no TTL, else milliseconds
-        let now = Utc::now();
-        let expire = (pttl > 0).then(|| now + chrono::Duration::milliseconds(pttl));
 
         // Restore created timestamp, fallback to epoch so any tag invalidation wins
         let created = created_ms
@@ -869,13 +872,16 @@ where
         let mut con = self.get_connection().await?.clone();
         let cache_key = self.key_format.serialize(key)?;
 
-        // Build HSET command with data, created, and optionally stale/tags fields
+        // Build HSET command with data, created, and optionally expire/stale/tags fields
         let mut cmd = redis::cmd("HSET");
         cmd.arg(&cache_key)
             .arg("d")
             .arg(value.data().as_ref())
             .arg("c")
             .arg(value.created().timestamp_millis());
+        if let Some(expire) = value.expire() {
+            cmd.arg("e").arg(expire.timestamp_millis());
+        }
         if let Some(stale) = value.stale() {
             cmd.arg("s").arg(stale.timestamp_millis());
         }
@@ -883,21 +889,17 @@ where
             cmd.arg("t").arg(tags_bytes);
         }
 
-        // Pipeline: HSET + optional PEXPIRE (computed from value.ttl())
+        // A transaction replaces the entry: HSET alone keeps the old timeout and old fields
         let mut pipe = redis::pipe();
+        pipe.atomic();
+        pipe.cmd("DEL").arg(&cache_key).ignore();
         pipe.add_command(cmd).ignore();
-        if let Some(ttl_duration) = value.ttl() {
+        if let Some(expire) = value.expire() {
+            // Zero or less removes the key, so an expired value leaves no entry
+            let remaining = expire.signed_duration_since(Utc::now());
             pipe.cmd("PEXPIRE")
                 .arg(&cache_key)
-                .arg(u64::try_from(ttl_duration.as_millis()).map_err(|_| {
-                    BackendError::InternalError(Box::new(std::io::Error::new(
-                        std::io::ErrorKind::InvalidInput,
-                        format!(
-                            "TTL overflow: {}ms exceeds u64 range",
-                            ttl_duration.as_millis()
-                        ),
-                    )))
-                })?)
+                .arg(remaining.num_milliseconds())
                 .ignore();
         }
 

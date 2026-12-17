@@ -422,7 +422,7 @@ async fn test_parallel_both_hit_l1_fresher_ttl() {
 
 #[tokio::test]
 async fn test_parallel_both_hit_equal_ttl() {
-    use chrono::Utc;
+    use chrono::{DateTime, Utc};
 
     let policy = ParallelReadPolicy::new();
     let l1 = TestBackend::new();
@@ -430,13 +430,13 @@ async fn test_parallel_both_hit_equal_ttl() {
     let offload = TestOffloadManager;
 
     let key = CacheKey::from_str("test", "key1");
-    let now = Utc::now();
-    let expiry = now + chrono::Duration::seconds(30);
+    let expiry = DateTime::from_timestamp_millis(Utc::now().timestamp_millis() + 30_000).unwrap();
 
-    // Both have same TTL
+    // Both have same TTL. L1 stores it in milliseconds, as Redis does
     let l1_value = CacheValue::new(Bytes::from("from_l1"), Some(expiry), None);
 
-    let l2_value = CacheValue::new(Bytes::from("from_l2"), Some(expiry), None);
+    let l2_expiry = expiry + chrono::Duration::microseconds(900);
+    let l2_value = CacheValue::new(Bytes::from("from_l2"), Some(l2_expiry), None);
 
     l1.write(&key, l1_value).await.unwrap();
     l2.write(&key, l2_value).await.unwrap();
@@ -533,5 +533,45 @@ async fn test_parallel_both_hit_l1_no_expiry() {
 
     assert!(read_result.value.is_some());
     // L1 has no expiry (infinite) - should prefer L1
+    assert_eq!(read_result.value.unwrap().data(), &Bytes::from("from_l1"));
+}
+
+/// An expired value has no remaining TTL, which is not the same as no expiry.
+#[tokio::test]
+async fn test_parallel_both_hit_l2_expired() {
+    use chrono::Utc;
+
+    let policy = ParallelReadPolicy::new();
+    let l1 = TestBackend::new();
+    let l2 = TestBackend::new();
+    let offload = TestOffloadManager;
+
+    let key = CacheKey::from_str("test", "key1");
+    let now = Utc::now();
+
+    let l1_value = CacheValue::new(
+        Bytes::from("from_l1"),
+        Some(now + chrono::Duration::seconds(60)),
+        None,
+    );
+    let l2_value = CacheValue::new(
+        Bytes::from("from_l2"),
+        Some(now - chrono::Duration::seconds(1)),
+        None,
+    );
+
+    l1.write(&key, l1_value).await.unwrap();
+    l2.write(&key, l2_value).await.unwrap();
+
+    let l1_clone = l1.clone();
+    let l2_clone = l2.clone();
+    let read_l1 = |k: CacheKey| async move { (l1_clone.read(&k).await, default_ctx()) };
+    let read_l2 = |k: CacheKey| async move { (l2_clone.read(&k).await, default_ctx()) };
+
+    let read_result = policy
+        .execute_with(key, read_l1, read_l2, &offload)
+        .await
+        .unwrap();
+
     assert_eq!(read_result.value.unwrap().data(), &Bytes::from("from_l1"));
 }

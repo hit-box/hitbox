@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `CacheConfig` gains `RequestTagExtractor` / `ResponseTagExtractor` associated types and `request_tag_extractors()` / `response_tag_extractors()` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Fixed
+- `CacheValue::ttl()` keeps fractions of a second; it was `None` below one second ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - `Extractor::get` called on a reference to an extractor (`impl Extractor for &T`) called itself without end; it now calls the extractor behind the reference ([#344](https://github.com/hit-box/hitbox/pull/344))
 
 ### Added

@@ -33,7 +33,10 @@ cluster = ["redis/cluster-async"]
 
 [dev-dependencies]
 # chrono = { workspace = true }
+hitbox-core = { path = "../hitbox-core", version = "0.2" }
 hitbox-moka = { path = "../hitbox-moka", version = "0.2" }
+testcontainers = { version = "0.27", default-features = false }
+testcontainers-modules = { version = "0.15", default-features = false, features = ["redis"] }
 tokio = { workspace = true, features = [
     "time",
     "macros",

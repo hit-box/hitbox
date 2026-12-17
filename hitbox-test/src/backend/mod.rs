@@ -89,6 +89,7 @@ pub async fn run_backend_tests<B: CacheBackend + Send + Sync>(backend: &B) {
     test_stale_metadata_exact_match(backend).await;
     test_expire_and_stale_combined(backend).await;
     test_no_metadata(backend).await;
+    test_write_replaces_metadata(backend).await;
     test_tags_round_trip(backend).await;
     test_request_only_tags_round_trip(backend).await;
     test_invalidate_then_invalidated(backend).await;
@@ -312,22 +313,9 @@ async fn test_binary_data<B: CacheBackend>(backend: &B) {
 // TTL/Stale Metadata Tests
 // =============================================================================
 
-/// Maximum allowed drift for expire time comparisons (1 second).
-/// Some backends (like Redis) derive expire from TTL, causing small drift.
-const EXPIRE_DRIFT_TOLERANCE_MS: i64 = 1000;
-
-/// Check if two DateTimes are within tolerance (for expire comparisons)
-fn expire_times_match(actual: Option<DateTime<Utc>>, expected: Option<DateTime<Utc>>) -> bool {
-    match (actual, expected) {
-        (Some(a), Some(e)) => (a - e).num_milliseconds().abs() <= EXPIRE_DRIFT_TOLERANCE_MS,
-        (None, None) => true,
-        _ => false,
-    }
-}
-
 /// Check if two DateTimes match at millisecond precision.
 /// Some backends store timestamps at millisecond precision, losing sub-ms data.
-fn stale_times_match(actual: Option<DateTime<Utc>>, expected: Option<DateTime<Utc>>) -> bool {
+fn times_match(actual: Option<DateTime<Utc>>, expected: Option<DateTime<Utc>>) -> bool {
     match (actual, expected) {
         (Some(a), Some(e)) => a.timestamp_millis() == e.timestamp_millis(),
         (None, None) => true,
@@ -350,7 +338,7 @@ async fn test_expire_metadata_exact_match<B: CacheBackend>(backend: &B) {
         .await
         .expect("failed to write");
 
-    // Read and verify expire time (with tolerance for TTL-based backends)
+    // Read and verify exact expire time
     let mut ctx: BoxContext = CacheContext::default().boxed();
     let result: Option<CacheValue<TestResponse>> = backend
         .get::<TestResponse>(&key, &mut ctx)
@@ -361,9 +349,8 @@ async fn test_expire_metadata_exact_match<B: CacheBackend>(backend: &B) {
     let cached = result.unwrap();
     assert_eq!(*cached.data(), response, "data should match");
     assert!(
-        expire_times_match(cached.expire(), Some(expire_time)),
-        "expire time should match (within {}ms tolerance): actual={:?}, expected={:?}",
-        EXPIRE_DRIFT_TOLERANCE_MS,
+        times_match(cached.expire(), Some(expire_time)),
+        "expire time should match (at ms precision): actual={:?}, expected={:?}",
         cached.expire(),
         expire_time
     );
@@ -397,14 +384,14 @@ async fn test_stale_metadata_exact_match<B: CacheBackend>(backend: &B) {
     let cached = result.unwrap();
     assert_eq!(*cached.data(), response, "data should match");
     assert!(
-        stale_times_match(cached.stale(), Some(stale_time)),
+        times_match(cached.stale(), Some(stale_time)),
         "stale time should match (at ms precision): actual={:?}, expected={:?}",
         cached.stale(),
         stale_time
     );
     assert!(
-        expire_times_match(cached.expire(), Some(expire_time)),
-        "expire time should match (within tolerance): actual={:?}, expected={:?}",
+        times_match(cached.expire(), Some(expire_time)),
+        "expire time should match (at ms precision): actual={:?}, expected={:?}",
         cached.expire(),
         expire_time
     );
@@ -437,13 +424,13 @@ async fn test_expire_and_stale_combined<B: CacheBackend>(backend: &B) {
     let cached = result.unwrap();
     assert_eq!(*cached.data(), response, "data should match");
     assert!(
-        expire_times_match(cached.expire(), Some(expire_time)),
-        "expire time should match (within tolerance): actual={:?}, expected={:?}",
+        times_match(cached.expire(), Some(expire_time)),
+        "expire time should match (at ms precision): actual={:?}, expected={:?}",
         cached.expire(),
         expire_time
     );
     assert!(
-        stale_times_match(cached.stale(), Some(stale_time)),
+        times_match(cached.stale(), Some(stale_time)),
         "stale time should match (at ms precision): actual={:?}, expected={:?}",
         cached.stale(),
         stale_time
@@ -482,6 +469,38 @@ async fn test_no_metadata<B: CacheBackend>(backend: &B) {
     assert_eq!(*cached.data(), response, "data should match");
     assert!(cached.expire().is_none(), "expire should be None");
     assert!(cached.stale().is_none(), "stale should be None");
+}
+
+/// A write replaces the complete entry: no time and no tag of the old one stays.
+async fn test_write_replaces_metadata<B: CacheBackend>(backend: &B) {
+    let key = CacheKey::from_str("test", "replace-metadata");
+    let now = Utc::now();
+    let old = CacheValue::new(
+        TestResponse::new(204, "old", vec![1]),
+        Some(now + chrono::Duration::hours(2)),
+        Some(now + chrono::Duration::hours(1)),
+    )
+    .with_tags(CacheTags::response_only(vec![CacheTag::new("etag:old")]));
+    let new = CacheValue::new(TestResponse::new(205, "new", vec![2]), None, None);
+
+    for value in [&old, &new] {
+        let mut ctx: BoxContext = CacheContext::default().boxed();
+        backend
+            .set::<TestResponse>(&key, value, &mut ctx)
+            .await
+            .expect("failed to write");
+    }
+
+    let mut ctx: BoxContext = CacheContext::default().boxed();
+    let cached = backend
+        .get::<TestResponse>(&key, &mut ctx)
+        .await
+        .expect("failed to read")
+        .expect("value should exist");
+    assert_eq!(cached.data(), new.data(), "data should be new");
+    assert_eq!(cached.expire(), None, "old expire should be gone");
+    assert_eq!(cached.stale(), None, "old stale should be gone");
+    assert_eq!(cached.tags(), None, "old tags should be gone");
 }
 
 // =============================================================================
