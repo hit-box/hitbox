@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MessagePackFormat`: self-describing MessagePack with named fields through rmp-serde, so `flatten`, `untagged`, tagged enums, `skip_serializing_if` and `serde_json::Value` work, called directly through `FormatSerializer::MessagePack` and `FormatDeserializer::MessagePack`; rejects input with bytes left after the value ([#322](https://github.com/hit-box/hitbox/pull/322))
 
 ### Changed
+- A refill of a `CompositionBackend` runs under its write policy also when the backend is used directly, as behind a trait object ([#367](https://github.com/hit-box/hitbox/pull/367))
 - **Breaking:** the default `CacheBackend::set` writes also with a `ReadMode::Refill` context, and the default `get` leaves the refill to its caller: a `CompositionBackend` gives each level its own context, so a refill reaches only the layers it is for; a custom layered backend must not pass a refill context to a plain layer ([#367](https://github.com/hit-box/hitbox/pull/367))
 - **Breaking:** `Bitcode` keys store the prefix, the versions and the kind only when they are set, and need no group lengths for one part per extractor: GET + id takes 26 bytes, not 34 ([#362](https://github.com/hit-box/hitbox/pull/362))
 - **Breaking:** `UrlEncoded` keys hold their metadata in one short header, such as `_h=1:data:pos.0:0::0:1.1&method=GET&id=42`, write a space as `+` and keep `/`, `:`, `,` and `@` ([#361](https://github.com/hit-box/hitbox/pull/361))

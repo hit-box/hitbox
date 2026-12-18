@@ -882,62 +882,27 @@ where
         T: CacheableResponse,
         T::Cached: Cacheable,
     {
-        // A refill: the context that `get` returned says which layers to write. Each
-        // level has its own context, so the layer that provided the entry gets no write.
-        if let Some(level) = ctx.as_any().downcast_ref::<CompositionContext>()
-            && level.read_mode() == ReadMode::Refill
+        // A refill: the context that `get` returned says which layers to write. The
+        // layered format puts only those parts into the envelope, and `Backend::write`
+        // writes them under the write policy, as behind a trait object. The layer that
+        // provided the entry gets no write.
+        if ctx.read_mode() == ReadMode::Refill
+            && ctx.as_any().downcast_ref::<CompositionContext>().is_some()
         {
-            let refills_l1 = level.refills_l1();
-            let inside = level
-                .refills_inside()
-                .then(|| (level.layer, level.inner().clone_box()));
-
-            if refills_l1 {
-                // L1 takes the entry as a new one
-                let l1_bytes = self
-                    .format
-                    .serialize_layer(
-                        CompositionLayer::L1,
-                        &mut |serializer| {
-                            serializer.serialize(value.data())?;
-                            Ok(())
-                        },
-                        &CacheContext::default(),
-                    )
-                    .map_err(|e| BackendError::InternalError(Box::new(e)))?;
-
-                let l1_len = l1_bytes.len();
-                let l1_value = CacheValue::with_created(
-                    l1_bytes,
-                    value.created(),
-                    value.expire(),
-                    value.stale(),
+            let envelope = self
+                .format
+                .with_serializer(
+                    &mut |serializer| {
+                        serializer.serialize(value.data())?;
+                        Ok(())
+                    },
+                    &**ctx,
                 )
-                .with_optional_tags(value.tags().cloned());
-
-                // Write to L1 with metrics
-                let labels = MetricLabels::new(&self.l1_label);
-                let timer = Timer::new();
-                let result = self.l1.write(key, l1_value).await;
-                crate::metrics::record_write(labels, timer.elapsed());
-                match &result {
-                    Ok(()) => crate::metrics::record_write_bytes(labels, l1_len),
-                    Err(_) => crate::metrics::record_write_error(labels),
-                }
-                result?;
-            }
-
-            // The layer that answered is a layered backend with its own layers to refill
-            match inside {
-                Some((CompositionLayer::L1, mut link)) => {
-                    self.l1.set::<T>(key, value, &mut link).await?
-                }
-                Some((CompositionLayer::L2, mut link)) => {
-                    self.l2.set::<T>(key, value, &mut link).await?
-                }
-                None => {}
-            }
-            return Ok(());
+                .map_err(|e| BackendError::InternalError(Box::new(e)))?;
+            let envelope =
+                CacheValue::with_created(envelope, value.created(), value.expire(), value.stale())
+                    .with_optional_tags(value.tags().cloned());
+            return Backend::write(self, key, envelope).await;
         }
 
         // Normal mode: write to both layers

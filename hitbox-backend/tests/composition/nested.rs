@@ -393,6 +393,92 @@ async fn run_refill_inside_first_layer_test<B: CacheBackend + Send + Sync>(
     assert!(!l3.has(&key), "L3 is not part of the refill");
 }
 
+/// Shared test logic: only L3 has the entry, and the levels above it refill. Returns
+/// whether L1 and L2 have the entry after the refill, once `settled` says so.
+async fn run_refill_under_write_policy_test<B: CacheBackend + Send + Sync>(
+    cache: B,
+    [l1, l2, l3]: [&TestBackend; 3],
+    settled: impl Fn(bool, bool) -> bool,
+    key_suffix: &str,
+) -> (bool, bool) {
+    use hitbox_core::ReadMode;
+
+    let key = CacheKey::from_str("test", &format!("refill_write_policy_{}", key_suffix));
+    let value = CacheValue::new(
+        TestValue {
+            data: "from_l3".to_string(),
+        },
+        Some(Utc::now() + chrono::Duration::seconds(60)),
+        None,
+    );
+
+    // Only L3 has the entry. A write through the composition would run under the
+    // write policy too, so store it in L3 itself
+    let mut ctx: BoxContext = CacheContext::default().boxed();
+    l3.set::<TestValue>(&key, &value, &mut ctx).await.unwrap();
+
+    // Read through composition (should hit L3)
+    let mut ctx: BoxContext = CacheContext::default().boxed();
+    let cached_value = cache
+        .get::<TestValue>(&key, &mut ctx)
+        .await
+        .unwrap()
+        .expect("Should get value from L3");
+    assert_eq!(ctx.read_mode(), ReadMode::Refill, "Both levels refill");
+
+    // Simulate CacheFuture calling set() with the context of the read
+    let l3_before = l3.get_raw(&key).unwrap();
+    cache
+        .set::<TestValue>(&key, &cached_value, &mut ctx)
+        .await
+        .unwrap();
+
+    // A write that the policy offloads completes in the background
+    for _ in 0..100 {
+        if settled(l1.has(&key), l2.has(&key)) {
+            break;
+        }
+        tokio::task::yield_now().await;
+    }
+    assert_eq!(
+        l3.get_raw(&key).unwrap().data(),
+        l3_before.data(),
+        "L3 provided the entry and keeps it"
+    );
+    (l1.has(&key), l2.has(&key))
+}
+
+/// `L1 + (L2 + L3)` with `Always` on both levels, as a concrete type and behind trait
+/// objects. Returns what [`run_refill_under_write_policy_test`] sees for each.
+async fn refill_under_write_policy(
+    loser: hitbox_backend::composition::policy::RaceWriteLoserPolicy,
+    settled: impl Fn(bool, bool) -> bool + Copy,
+) -> [(bool, bool); 2] {
+    use hitbox_backend::composition::policy::{RaceWritePolicy, RefillPolicy};
+
+    let build = || {
+        let layers = [TestBackend::new(), TestBackend::new(), TestBackend::new()];
+        let inner =
+            CompositionBackend::new(layers[1].clone(), layers[2].clone(), TestOffloadManager)
+                .refill(RefillPolicy::Always);
+        let outer = CompositionBackend::new(layers[0].clone(), inner, TestOffloadManager)
+            .refill(RefillPolicy::Always)
+            .write(RaceWritePolicy::new().loser_policy(loser));
+        (outer, layers)
+    };
+
+    let (outer, [l1, l2, l3]) = build();
+    let direct =
+        run_refill_under_write_policy_test(outer, [&l1, &l2, &l3], settled, "direct").await;
+
+    let (outer, [l1, l2, l3]) = build();
+    let outer: Arc<SyncBackend> = Arc::new(outer);
+    let boxed =
+        run_refill_under_write_policy_test(outer, [&l1, &l2, &l3], settled, "arc_sync").await;
+
+    [direct, boxed]
+}
+
 // =============================================================================
 // Deep Nested Refill Tests - Concrete Types (Static Dispatch)
 // =============================================================================
@@ -485,6 +571,24 @@ async fn test_refill_inside_a_layered_first_layer() {
         CompositionBackend::new(upper, l3.clone(), TestOffloadManager).refill(RefillPolicy::Never);
 
     run_refill_inside_first_layer_test(outer, [&l1, &l2, &l3], "static").await;
+}
+
+#[tokio::test]
+async fn test_refill_runs_under_the_write_policy() {
+    use hitbox_backend::composition::policy::RaceWriteLoserPolicy;
+
+    // The race policy offloads the losing write: both copies arrive in both modes
+    let offloaded =
+        refill_under_write_policy(RaceWriteLoserPolicy::Offload, |l1, l2| l1 && l2).await;
+    assert_eq!(offloaded, [(true, true); 2], "[direct, trait object]");
+
+    // The race policy drops the losing write: both modes skip the same copy
+    let dropped = refill_under_write_policy(RaceWriteLoserPolicy::Drop, |_, _| true).await;
+    assert_eq!(
+        dropped[0], dropped[1],
+        "A direct refill and a refill behind a trait object write the same layers"
+    );
+    assert!(dropped[0].0 || dropped[0].1, "The race winner is refilled");
 }
 
 // =============================================================================
