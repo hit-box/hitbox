@@ -12,7 +12,7 @@ use hitbox::policy::{ConcurrencyLimit, EnabledCacheConfig, PolicyConfig, StalePo
 use hitbox::{CacheContext, SelectiveConfig};
 use hitbox_backend::composition::CompositionPolicy;
 use hitbox_backend::composition::policy::RefillPolicy;
-use hitbox_backend::{CacheBackend, CompositionBackend};
+use hitbox_backend::{CacheBackend, CompositionBackend, SyncBackend};
 use hitbox_core::tag::{CacheTag, TagExtractor};
 use hitbox_core::{
     CacheKey, CachePolicy, CacheValue, CacheablePolicyData, CacheableRequest, CacheableResponse,
@@ -390,6 +390,49 @@ impl Offload<'static> for TestOffload {
 }
 
 // =============================================================================
+// One request of a scenario
+// =============================================================================
+
+/// What one request of [`FsmWorld::run_requests`] needs, apart from the backend.
+struct OneRequest {
+    value: u32,
+    upstream: ConfigurableUpstream,
+    request_pred: Arc<ConfigurableRequestPredicate>,
+    response_pred: Arc<ConfigurableResponsePredicate>,
+    error_pred: Arc<ConfigurableErrorPredicate>,
+    extractor: Arc<FixedKeyExtractor>,
+    request_tags: Arc<FixedRequestTags>,
+    response_tags: Arc<FixedResponseTags>,
+    policy: Arc<PolicyConfig>,
+    concurrency_manager: Arc<BroadcastConcurrencyManager<SimpleResponse>>,
+}
+
+impl OneRequest {
+    /// Sends the request through the cache with this backend.
+    async fn send<B>(self, backend: Arc<B>) -> (SimpleResponse, CacheContext)
+    where
+        B: CacheBackend + 'static,
+    {
+        CacheFuture::new_with_tags(
+            backend,
+            SimpleRequest(self.value),
+            self.upstream,
+            self.request_pred,
+            self.response_pred,
+            self.extractor,
+            self.request_tags,
+            self.response_tags,
+            self.policy,
+            hitbox_core::DisabledOffload, // No offload for tests
+            self.concurrency_manager,
+        )
+        .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0)
+        .with_error_predicates(self.error_pred)
+        .await
+    }
+}
+
+// =============================================================================
 // FSM Configuration
 // =============================================================================
 
@@ -441,6 +484,9 @@ impl FsmConfig {
 pub struct CompositionConfig {
     /// Whether to use CompositionBackend instead of single MokaBackend
     pub enabled: bool,
+    /// Whether the CompositionBackend is behind a trait object, as the configuration
+    /// builds it
+    pub trait_object: bool,
     /// Refill policy for composition backend
     pub refill_policy: RefillPolicy,
     /// Cache state for L1 (when composition is enabled)
@@ -615,6 +661,7 @@ impl FsmWorld {
 
             // Create appropriate backend based on composition configuration
             let composition_enabled = self.composition.enabled;
+            let composition_trait_object = self.composition.trait_object;
             let refill_policy = self.composition.refill_policy;
             let l1 = self.l1_backend.clone();
             let l2 = self.l2_backend.clone();
@@ -630,55 +677,35 @@ impl FsmWorld {
 
                 let upstream = ConfigurableUpstream::new(upstream_call_count, upstream_delay_ms);
 
+                let request = OneRequest {
+                    value: request_value,
+                    upstream,
+                    request_pred,
+                    response_pred,
+                    error_pred,
+                    extractor,
+                    request_tags,
+                    response_tags,
+                    policy,
+                    concurrency_manager,
+                };
+
                 // Run the cache future with span capture enabled
                 tracing::dispatcher::with_default(&dispatch, || {
                     // Use block_in_place to allow sync closure to await
                     tokio::task::block_in_place(|| {
                         let request = async {
-                            if composition_enabled {
-                                // Use CompositionBackend
-                                let composition = CompositionBackend::new(l1, l2, TestOffload)
-                                    .with_policy(CompositionPolicy::new().refill(refill_policy));
-                                let backend = Arc::new(composition);
-
-                                let cache_future = CacheFuture::new_with_tags(
-                                    backend,
-                                    SimpleRequest(request_value),
-                                    upstream,
-                                    request_pred,
-                                    response_pred,
-                                    extractor,
-                                    request_tags,
-                                    response_tags,
-                                    policy,
-                                    hitbox_core::DisabledOffload, // No offload for tests
-                                    concurrency_manager,
-                                )
-                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0)
-                                .with_error_predicates(error_pred);
-
-                                cache_future.await
-                            } else {
+                            if !composition_enabled {
                                 // Use single MokaBackend
-                                let backend = Arc::new(single_backend);
-
-                                let cache_future = CacheFuture::new_with_tags(
-                                    backend,
-                                    SimpleRequest(request_value),
-                                    upstream,
-                                    request_pred,
-                                    response_pred,
-                                    extractor,
-                                    request_tags,
-                                    response_tags,
-                                    policy,
-                                    hitbox_core::DisabledOffload, // No offload for tests
-                                    concurrency_manager,
-                                )
-                                .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0)
-                                .with_error_predicates(error_pred);
-
-                                cache_future.await
+                                return request.send(Arc::new(single_backend)).await;
+                            }
+                            let composition = CompositionBackend::new(l1, l2, TestOffload)
+                                .with_policy(CompositionPolicy::new().refill(refill_policy));
+                            if composition_trait_object {
+                                let backend: Arc<SyncBackend> = Arc::new(composition);
+                                request.send(Arc::new(backend)).await
+                            } else {
+                                request.send(Arc::new(composition)).await
                             }
                         };
                         tokio::runtime::Handle::current().block_on(async {

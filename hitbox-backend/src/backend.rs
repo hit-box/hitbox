@@ -12,7 +12,7 @@ use bytes::Bytes;
 use chrono::{DateTime, Utc};
 use hitbox_core::{
     BackendLabel, BoxContext, CacheKey, CacheStatus, CacheTag, CacheValue, Cacheable,
-    CacheableResponse, Raw, ReadMode, ResponseSource, tag::CacheTags,
+    CacheableResponse, Raw, ResponseSource, tag::CacheTags,
 };
 use postcard::{take_from_bytes, to_allocvec};
 
@@ -453,12 +453,6 @@ pub trait CacheBackend: Backend {
                         None => cached_value,
                     };
 
-                    // Refill L1 if read mode is Refill (data came from L2).
-                    // CompositionFormat will create L1-only envelope, so only L1 gets populated.
-                    if ctx.read_mode() == ReadMode::Refill {
-                        let _ = self.set::<T>(key, &cached_value, ctx).await;
-                    }
-
                     ctx.set_status(CacheStatus::Hit);
                     ctx.set_source(ResponseSource::Backend(backend_label));
                     Ok(Some(cached_value))
@@ -487,13 +481,6 @@ pub trait CacheBackend: Backend {
         T::Cached: Cacheable,
     {
         async move {
-            // Skip write if this is a refill operation reaching the source backend.
-            // The source backend already has this data - it provided it during get().
-            // CompositionBackend handles L1 refill via its own set() implementation.
-            if ctx.read_mode() == ReadMode::Refill {
-                return Ok(());
-            }
-
             let backend_label = self.label();
             let labels = MetricLabels::new(backend_label.as_str());
             let format = self.value_format();

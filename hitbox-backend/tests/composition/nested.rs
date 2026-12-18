@@ -169,6 +169,13 @@ async fn run_refill_3_levels_test<B: CacheBackend + Send + Sync>(
     assert!(l1.has(&key), "L1 should be refilled after set()");
     assert!(l2.has(&key), "L2 should be refilled after set()");
     assert!(l3.has(&key), "L3 should still have data");
+    for layer in [l1, l2] {
+        assert_eq!(
+            layer.get_raw(&key).unwrap().expire(),
+            value.expire(),
+            "A refilled layer keeps the expiry time"
+        );
+    }
 
     // Step 6: Verify data can be read from L1 now (proving refill worked)
     let mut ctx: BoxContext = CacheContext::default().boxed();
@@ -273,17 +280,16 @@ async fn run_no_refill_never_policy_test<B: CacheBackend + Send + Sync>(
     assert!(!l2.has(&key), "L2 should NOT be refilled with Never policy");
 }
 
-/// Shared test logic for Never policy skipping refill even with Refill mode
-async fn run_never_policy_skips_refill_test<B: CacheBackend + Send + Sync>(
+/// Shared test logic: after a hit on L3 each level follows its own refill policy
+async fn run_refill_per_level_test<B: CacheBackend + Send + Sync>(
     cache: B,
-    l1: &TestBackend,
-    l2: &TestBackend,
-    _l3: &TestBackend,
+    [l1, l2, l3]: [&TestBackend; 3],
+    refilled: [bool; 2],
     key_suffix: &str,
 ) {
     use hitbox_core::ReadMode;
 
-    let key = CacheKey::from_str("test", &format!("no_refill_forced_{}", key_suffix));
+    let key = CacheKey::from_str("test", &format!("refill_per_level_{}", key_suffix));
     let value = CacheValue::new(
         TestValue {
             data: "from_l3".to_string(),
@@ -307,25 +313,84 @@ async fn run_never_policy_skips_refill_test<B: CacheBackend + Send + Sync>(
     let mut ctx: BoxContext = CacheContext::default().boxed();
     let result = cache.get::<TestValue>(&key, &mut ctx).await.unwrap();
     let cached_value = result.expect("Should get value from L3");
+    assert_eq!(
+        ctx.read_mode(),
+        ReadMode::Refill,
+        "One level has a layer to refill"
+    );
 
-    // Manually set Refill mode to simulate edge case
-    ctx.set_read_mode(ReadMode::Refill);
-
-    // Call set() with Refill mode - should still NOT refill due to Never policy
+    // Simulate CacheFuture calling set() with the context of the read
+    let l3_before = l3.get_raw(&key).unwrap();
     cache
         .set::<TestValue>(&key, &cached_value, &mut ctx)
         .await
         .unwrap();
 
-    // L1 and L2 should NOT be refilled (Never policy overrides Refill mode)
-    assert!(
-        !l1.has(&key),
-        "L1 should NOT be refilled - Never policy should prevent it"
+    assert_eq!(l1.has(&key), refilled[0], "L1 follows the outer policy");
+    assert_eq!(l2.has(&key), refilled[1], "L2 follows the inner policy");
+    assert_eq!(
+        l3.get_raw(&key).unwrap().data(),
+        l3_before.data(),
+        "L3 provided the entry and keeps it"
     );
-    assert!(
-        !l2.has(&key),
-        "L2 should NOT be refilled - Never policy should prevent it"
+}
+
+/// Shared test logic: the first layer is a layered backend, and its second layer has the
+/// entry, so the refill belongs to the level inside
+async fn run_refill_inside_first_layer_test<B: CacheBackend + Send + Sync>(
+    cache: B,
+    [l1, l2, l3]: [&TestBackend; 3],
+    key_suffix: &str,
+) {
+    use hitbox_core::ReadMode;
+
+    let key = CacheKey::from_str("test", &format!("refill_inside_l1_{}", key_suffix));
+    let value = CacheValue::new(
+        TestValue {
+            data: "from_l2".to_string(),
+        },
+        Some(Utc::now() + chrono::Duration::seconds(60)),
+        None,
     );
+
+    // Write through composition
+    let mut ctx: BoxContext = CacheContext::default().boxed();
+    cache
+        .set::<TestValue>(&key, &value, &mut ctx)
+        .await
+        .unwrap();
+
+    // Clear L1
+    l1.clear();
+
+    // Read through composition (should hit L2, inside the first layer of the outer backend)
+    let mut ctx: BoxContext = CacheContext::default().boxed();
+    let result = cache.get::<TestValue>(&key, &mut ctx).await.unwrap();
+    let cached_value = result.expect("Should get value from L2");
+    assert_eq!(
+        ctx.read_mode(),
+        ReadMode::Refill,
+        "The level inside the first layer has a layer to refill"
+    );
+
+    // The entry leaves the other layers, to show which layers the refill writes
+    l2.clear();
+    l3.clear();
+
+    // Simulate CacheFuture calling set() with the context of the read
+    cache
+        .set::<TestValue>(&key, &cached_value, &mut ctx)
+        .await
+        .unwrap();
+
+    assert!(l1.has(&key), "L1 is refilled by the level it belongs to");
+    assert_eq!(
+        l1.get_raw(&key).unwrap().expire(),
+        value.expire(),
+        "A refilled layer keeps the expiry time"
+    );
+    assert!(!l2.has(&key), "L2 provided the entry and is not written");
+    assert!(!l3.has(&key), "L3 is not part of the refill");
 }
 
 // =============================================================================
@@ -384,19 +449,42 @@ async fn test_deep_nested_no_refill_with_never_policy() {
 }
 
 #[tokio::test]
-async fn test_never_policy_skips_refill_even_with_refill_mode() {
+async fn test_each_level_follows_its_own_refill_policy() {
+    use hitbox_backend::composition::policy::RefillPolicy::{Always, Never};
+
+    for (outer_policy, inner_policy, refilled) in [
+        (Never, Always, [false, true]),
+        (Always, Never, [true, false]),
+    ] {
+        let l1 = TestBackend::new();
+        let l2 = TestBackend::new();
+        let l3 = TestBackend::new();
+
+        let inner = CompositionBackend::new(l2.clone(), l3.clone(), TestOffloadManager)
+            .refill(inner_policy);
+        let outer =
+            CompositionBackend::new(l1.clone(), inner, TestOffloadManager).refill(outer_policy);
+
+        run_refill_per_level_test(outer, [&l1, &l2, &l3], refilled, "static").await;
+    }
+}
+
+#[tokio::test]
+async fn test_refill_inside_a_layered_first_layer() {
     use hitbox_backend::composition::policy::RefillPolicy;
 
     let l1 = TestBackend::new();
     let l2 = TestBackend::new();
     let l3 = TestBackend::new();
 
-    let inner = CompositionBackend::new(l2.clone(), l3.clone(), TestOffloadManager)
-        .refill(RefillPolicy::Never);
+    // (L1 + L2) + L3, as a chain of `compose` calls builds it. The policy of the level
+    // that has L1 decides
+    let upper = CompositionBackend::new(l1.clone(), l2.clone(), TestOffloadManager)
+        .refill(RefillPolicy::Always);
     let outer =
-        CompositionBackend::new(l1.clone(), inner, TestOffloadManager).refill(RefillPolicy::Never);
+        CompositionBackend::new(upper, l3.clone(), TestOffloadManager).refill(RefillPolicy::Never);
 
-    run_never_policy_skips_refill_test(outer, &l1, &l2, &l3, "static").await;
+    run_refill_inside_first_layer_test(outer, [&l1, &l2, &l3], "static").await;
 }
 
 // =============================================================================
@@ -468,23 +556,69 @@ async fn test_deep_nested_no_refill_with_never_policy_arc_sync() {
 }
 
 #[tokio::test]
-async fn test_never_policy_skips_refill_even_with_refill_mode_arc_sync() {
+async fn test_each_level_follows_its_own_refill_policy_arc_sync() {
+    use hitbox_backend::composition::policy::RefillPolicy::{Always, Never};
+
+    for (outer_policy, inner_policy, refilled) in [
+        (Never, Always, [false, true]),
+        (Always, Never, [true, false]),
+    ] {
+        let l1 = TestBackend::new();
+        let l2 = TestBackend::new();
+        let l3 = TestBackend::new();
+
+        let l1_arc: Arc<SyncBackend> = Arc::new(l1.clone());
+        let l2_arc: Arc<SyncBackend> = Arc::new(l2.clone());
+        let l3_arc: Arc<SyncBackend> = Arc::new(l3.clone());
+
+        // Each layered backend is a trait object too, as the configuration builds them
+        let inner: Arc<SyncBackend> = Arc::new(
+            CompositionBackend::new(l2_arc, l3_arc, TestOffloadManager).refill(inner_policy),
+        );
+        let outer: Arc<SyncBackend> = Arc::new(
+            CompositionBackend::new(l1_arc, inner, TestOffloadManager).refill(outer_policy),
+        );
+
+        run_refill_per_level_test(outer, [&l1, &l2, &l3], refilled, "arc_sync").await;
+    }
+}
+
+#[tokio::test]
+async fn test_deep_nested_refill_3_levels_behind_trait_objects() {
     use hitbox_backend::composition::policy::RefillPolicy;
 
     let l1 = TestBackend::new();
     let l2 = TestBackend::new();
     let l3 = TestBackend::new();
 
-    let l1_arc: Arc<SyncBackend> = Arc::new(l1.clone());
-    let l2_arc: Arc<SyncBackend> = Arc::new(l2.clone());
-    let l3_arc: Arc<SyncBackend> = Arc::new(l3.clone());
+    let inner: Arc<SyncBackend> = Arc::new(
+        CompositionBackend::new(l2.clone(), l3.clone(), TestOffloadManager)
+            .refill(RefillPolicy::Always),
+    );
+    let outer: Arc<SyncBackend> = Arc::new(
+        CompositionBackend::new(l1.clone(), inner, TestOffloadManager).refill(RefillPolicy::Always),
+    );
 
-    let inner =
-        CompositionBackend::new(l2_arc, l3_arc, TestOffloadManager).refill(RefillPolicy::Never);
-    let outer =
-        CompositionBackend::new(l1_arc, inner, TestOffloadManager).refill(RefillPolicy::Never);
+    run_refill_3_levels_test(outer, &l1, &l2, &l3, "trait_objects").await;
+}
 
-    run_never_policy_skips_refill_test(outer, &l1, &l2, &l3, "arc_sync").await;
+#[tokio::test]
+async fn test_refill_inside_a_layered_first_layer_behind_trait_objects() {
+    use hitbox_backend::composition::policy::RefillPolicy;
+
+    let l1 = TestBackend::new();
+    let l2 = TestBackend::new();
+    let l3 = TestBackend::new();
+
+    let upper: Arc<SyncBackend> = Arc::new(
+        CompositionBackend::new(l1.clone(), l2.clone(), TestOffloadManager)
+            .refill(RefillPolicy::Always),
+    );
+    let outer: Arc<SyncBackend> = Arc::new(
+        CompositionBackend::new(upper, l3.clone(), TestOffloadManager).refill(RefillPolicy::Never),
+    );
+
+    run_refill_inside_first_layer_test(outer, [&l1, &l2, &l3], "trait_objects").await;
 }
 
 // =============================================================================

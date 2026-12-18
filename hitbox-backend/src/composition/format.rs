@@ -3,14 +3,16 @@
 //! This module contains `CompositionFormat` which handles multi-layer serialization
 //! for the composition backend, packing data for both L1 and L2 layers.
 
+use std::io;
 use std::sync::Arc;
 
 use bytes::Bytes;
-use hitbox_core::{BoxContext, CacheValue, Raw, ReadMode};
+use hitbox_core::{BoxContext, CacheContext, CacheValue, Raw, ReadMode};
 use smol_str::SmolStr;
 
 use super::context::{CompositionContext, CompositionLayer, upgrade_context};
 use super::envelope::CompositionEnvelope;
+use super::policy::RefillPolicy;
 use crate::Compressor;
 use crate::context::Context;
 use crate::format::{Format, FormatDeserializer, FormatError, FormatSerializer, FormatTypeId};
@@ -33,6 +35,8 @@ pub struct CompositionFormat {
     l1_label: SmolStr,
     /// Pre-computed metrics label for L2: "{composition_name}.{l2_name}"
     l2_label: SmolStr,
+    /// The refill policy of the backend, for the contexts that this format makes
+    refill_policy: RefillPolicy,
 }
 
 impl CompositionFormat {
@@ -52,7 +56,18 @@ impl CompositionFormat {
             l2_compressor,
             l1_label,
             l2_label,
+            refill_policy: RefillPolicy::default(),
         }
+    }
+
+    /// Update the refill policy (called when the policy of the backend changes).
+    pub fn set_refill_policy(&mut self, refill_policy: RefillPolicy) {
+        self.refill_policy = refill_policy;
+    }
+
+    /// The refill policy of the backend that owns this format.
+    pub fn refill_policy(&self) -> RefillPolicy {
+        self.refill_policy
     }
 
     /// Update the metrics labels (called when composition name changes).
@@ -167,6 +182,55 @@ impl CompositionFormat {
         Ok((l1_compressed, l2_compressed))
     }
 
+    /// The envelope of a refill: only the parts that the context of this level asks for.
+    ///
+    /// The first layer takes the entry as a new one when the second layer provided it. A
+    /// layer that provided the entry and is a layered backend itself gets the envelope
+    /// that the context of its own level asks for.
+    fn refill_envelope(
+        &self,
+        f: &mut dyn FnMut(&mut FormatSerializer) -> Result<(), FormatError>,
+        level: &CompositionContext,
+    ) -> Result<Raw, FormatError> {
+        // The part of the layer that provided the entry, for the level inside it
+        let mut inside = |layer| {
+            level
+                .refills_inside()
+                .then(|| self.serialize_layer(layer, f, &**level.inner()))
+                .transpose()
+        };
+        let (l1, l2) = match level.layer {
+            CompositionLayer::L1 => (inside(CompositionLayer::L1)?, None),
+            CompositionLayer::L2 => {
+                let l2 = inside(CompositionLayer::L2)?;
+                let l1 = level
+                    .refills_l1()
+                    .then(|| {
+                        self.serialize_layer(CompositionLayer::L1, f, &CacheContext::default())
+                    })
+                    .transpose()?;
+                (l1, l2)
+            }
+        };
+        let part = |bytes| CacheValue::new(bytes, None, None);
+        let envelope = match (l1, l2) {
+            (Some(l1), Some(l2)) => CompositionEnvelope::Both {
+                l1: part(l1),
+                l2: part(l2),
+            },
+            (Some(l1), None) => CompositionEnvelope::L1(part(l1)),
+            (None, Some(l2)) => CompositionEnvelope::L2(part(l2)),
+            (None, None) => {
+                return Err(FormatError::Serialize(Box::new(io::Error::other(
+                    "the context asks for no layer to refill",
+                ))));
+            }
+        };
+        envelope
+            .serialize()
+            .map_err(|e| FormatError::Serialize(Box::new(e)))
+    }
+
     /// Deserialize data from a specific layer.
     ///
     /// This is used by `CacheBackend::get` for static dispatch where we read from
@@ -217,33 +281,11 @@ impl Format for CompositionFormat {
         f: &mut dyn FnMut(&mut FormatSerializer) -> Result<(), FormatError>,
         context: &dyn Context,
     ) -> Result<Raw, FormatError> {
-        // Check if this is a refill operation (writing L2 data back to L1)
-        // CompositionFormat is low-level code that knows about CompositionContext
-        if let Some(comp_ctx) = context.as_any().downcast_ref::<CompositionContext>()
-            && comp_ctx.read_mode() == ReadMode::Refill
+        // A refill writes only the layers that the context of this level asks for
+        if let Some(level) = context.as_any().downcast_ref::<CompositionContext>()
+            && level.read_mode() == ReadMode::Refill
         {
-            // For refill operations, create an L1-only envelope
-            // This data came from L2, so serialize and compress it for L1 storage
-            let l1_labels = MetricLabels::new(&self.l1_label);
-            let serialize_timer = Timer::new();
-            let l1_serialized = self
-                .l1_format
-                .with_serializer(f, context)
-                .inspect_err(|_| crate::metrics::record_serialize_error(l1_labels))?;
-            crate::metrics::record_serialize(l1_labels, serialize_timer.elapsed());
-
-            let compress_timer = Timer::new();
-            let l1_compressed = self
-                .l1_compressor
-                .compress(l1_serialized)
-                .map_err(|e| FormatError::Serialize(Box::new(e)))?;
-            crate::metrics::record_compress(l1_labels, compress_timer.elapsed());
-
-            let composition = CompositionEnvelope::L1(CacheValue::new(l1_compressed, None, None));
-
-            return composition
-                .serialize()
-                .map_err(|e| FormatError::Serialize(Box::new(e)));
+            return self.refill_envelope(f, level);
         }
 
         // Normal write path: Create Both envelope with data for both layers

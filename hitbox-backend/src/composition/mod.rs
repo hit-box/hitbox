@@ -64,12 +64,13 @@ use chrono::{DateTime, Utc};
 use envelope::CompositionEnvelope;
 use hitbox_core::{
     BackendLabel, BoxContext, CacheContext, CacheKey, CacheStatus, CacheTag, CacheValue, Cacheable,
-    CacheableResponse, Offload, Raw, ResponseSource,
+    CacheableResponse, Context, Offload, Raw, ReadMode, ResponseSource,
 };
 use policy::{
     CompositionReadPolicy, CompositionWritePolicy, OptimisticParallelWritePolicy, ReadResult,
     RefillPolicy, SequentialReadPolicy,
 };
+use smallbox::smallbox;
 use smol_str::SmolStr;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -254,10 +255,12 @@ where
         NewR: CompositionReadPolicy,
         NewW: CompositionWritePolicy,
     {
+        let mut format = self.format;
+        format.set_refill_policy(policy.refill);
         CompositionBackend {
             l1: self.l1,
             l2: self.l2,
-            format: self.format,
+            format,
             offload: self.offload,
             read_policy: policy.read,
             write_policy: policy.write,
@@ -342,6 +345,8 @@ where
     /// ```
     pub fn refill(mut self, refill_policy: RefillPolicy) -> Self {
         self.refill_policy = refill_policy;
+        // The format makes the contexts that ask for a refill
+        self.format.set_refill_policy(refill_policy);
         self
     }
 }
@@ -776,8 +781,8 @@ where
                     crate::metrics::record_read_bytes(labels, raw_data.len());
 
                     // Deserialize using CompositionFormat (records decompress/deserialize metrics)
-                    // Note: deserialize_layer upgrades context to CompositionContext with L2 layer,
-                    // which sets ReadMode::Refill - CacheFuture will handle the actual refill
+                    // Note: when L2 is a layered backend, deserialize_layer upgrades the context
+                    // to the CompositionContext of that level, which says what it refills
                     let mut deserialized_opt: Option<T::Cached> = None;
                     match format_for_l2.deserialize_layer(
                         raw_data,
@@ -849,10 +854,17 @@ where
         if let Some(ref _cache_value) = value {
             ctx.merge_from(&*inner_ctx, &self.label);
 
-            // If L2 hit and refill policy is Always, set ReadMode::Refill
-            // CacheFuture will handle the actual refill via set()
-            if source == CompositionLayer::L2 && self.refill_policy == RefillPolicy::Always {
-                ctx.set_read_mode(hitbox_core::ReadMode::Refill);
+            // The context of this level says what to refill: L1 after an L2 hit, and what
+            // the context of the layer that answered asks for, when that layer, L1 or L2,
+            // is a layered backend itself. CacheFuture starts the refill via set()
+            let refills_l1 =
+                source == CompositionLayer::L2 && self.refill_policy == RefillPolicy::Always;
+            if refills_l1 || inner_ctx.read_mode() == ReadMode::Refill {
+                let mut level = CompositionContext::wrap(inner_ctx, source, self.format.clone());
+                // The inner context started as a copy of the outer one
+                level.set_status(ctx.status());
+                level.set_source(ctx.source().clone());
+                *ctx = smallbox!(level);
             }
         }
 
@@ -870,109 +882,62 @@ where
         T: CacheableResponse,
         T::Cached: Cacheable,
     {
-        use hitbox_core::ReadMode;
-
-        // Check if this is a refill operation (triggered by CacheFuture after L2 hit)
-        // This happens when CacheBackend::get() sets ReadMode::Refill
-        if ctx.read_mode() == ReadMode::Refill {
-            match self.refill_policy {
-                RefillPolicy::Always => {
-                    // Refill L1 only - write serialized data to L1
-                    let l1_bytes = self
-                        .format
-                        .serialize_layer(
-                            CompositionLayer::L1,
-                            &mut |serializer| {
-                                serializer.serialize(value.data())?;
-                                Ok(())
-                            },
-                            &**ctx,
-                        )
-                        .map_err(|e| BackendError::InternalError(Box::new(e)))?;
-
-                    let l1_len = l1_bytes.len();
-                    let l1_value = CacheValue::with_created(
-                        l1_bytes,
-                        value.created(),
-                        value.expire(),
-                        value.stale(),
-                    )
-                    .with_optional_tags(value.tags().cloned());
-
-                    // Write to L1 with metrics
-                    let labels = MetricLabels::new(&self.l1_label);
-                    let timer = Timer::new();
-                    let result = self.l1.write(key, l1_value).await;
-                    crate::metrics::record_write(labels, timer.elapsed());
-                    match &result {
-                        Ok(()) => crate::metrics::record_write_bytes(labels, l1_len),
-                        Err(_) => crate::metrics::record_write_error(labels),
-                    }
-                    result?;
-
-                    // Recursively call L2.set() for nested refill
-                    // L2 (if it's a CompositionBackend) will handle its own refill logic
-                    return self.l2.set::<T>(key, value, ctx).await;
-                }
-                RefillPolicy::Never => {
-                    // With Never policy, don't refill at all
-                    // L2 already has the data (it's the source), so skip write
-                    return Ok(());
-                }
-            }
-        }
-
-        // Check if this is a nested refill operation via CompositionContext
-        // Each CompositionContext wraps an inner context and tracks which layer provided data
-        if let Some(comp_ctx) = ctx.as_any().downcast_ref::<CompositionContext>()
-            && comp_ctx.layer == CompositionLayer::L2
+        // A refill: the context that `get` returned says which layers to write. Each
+        // level has its own context, so the layer that provided the entry gets no write.
+        if let Some(level) = ctx.as_any().downcast_ref::<CompositionContext>()
+            && level.read_mode() == ReadMode::Refill
         {
-            match self.refill_policy {
-                RefillPolicy::Always => {
-                    // This level needs refill: write to L1 only
-                    let l1_bytes = self
-                        .format
-                        .serialize_layer(
-                            CompositionLayer::L1,
-                            &mut |serializer| {
-                                serializer.serialize(value.data())?;
-                                Ok(())
-                            },
-                            &**ctx,
-                        )
-                        .map_err(|e| BackendError::InternalError(Box::new(e)))?;
+            let refills_l1 = level.refills_l1();
+            let inside = level
+                .refills_inside()
+                .then(|| (level.layer, level.inner().clone_box()));
 
-                    let l1_len = l1_bytes.len();
-                    let l1_value = CacheValue::with_created(
-                        l1_bytes,
-                        value.created(),
-                        value.expire(),
-                        value.stale(),
+            if refills_l1 {
+                // L1 takes the entry as a new one
+                let l1_bytes = self
+                    .format
+                    .serialize_layer(
+                        CompositionLayer::L1,
+                        &mut |serializer| {
+                            serializer.serialize(value.data())?;
+                            Ok(())
+                        },
+                        &CacheContext::default(),
                     )
-                    .with_optional_tags(value.tags().cloned());
+                    .map_err(|e| BackendError::InternalError(Box::new(e)))?;
 
-                    // Write to L1 with metrics
-                    let labels = MetricLabels::new(&self.l1_label);
-                    let timer = Timer::new();
-                    let result = self.l1.write(key, l1_value).await;
-                    crate::metrics::record_write(labels, timer.elapsed());
-                    match &result {
-                        Ok(()) => crate::metrics::record_write_bytes(labels, l1_len),
-                        Err(_) => crate::metrics::record_write_error(labels),
-                    }
-                    result?;
+                let l1_len = l1_bytes.len();
+                let l1_value = CacheValue::with_created(
+                    l1_bytes,
+                    value.created(),
+                    value.expire(),
+                    value.stale(),
+                )
+                .with_optional_tags(value.tags().cloned());
 
-                    // Recursively call L2.set() with inner context for nested refill
-                    // Inner context may be another CompositionContext (nested) or CacheContext (leaf)
-                    let mut inner_ctx = comp_ctx.inner().clone_box();
-                    return self.l2.set::<T>(key, value, &mut inner_ctx).await;
+                // Write to L1 with metrics
+                let labels = MetricLabels::new(&self.l1_label);
+                let timer = Timer::new();
+                let result = self.l1.write(key, l1_value).await;
+                crate::metrics::record_write(labels, timer.elapsed());
+                match &result {
+                    Ok(()) => crate::metrics::record_write_bytes(labels, l1_len),
+                    Err(_) => crate::metrics::record_write_error(labels),
                 }
-                RefillPolicy::Never => {
-                    // Skip L1 write (no refill), but recurse to L2 for nested handling
-                    let mut inner_ctx = comp_ctx.inner().clone_box();
-                    return self.l2.set::<T>(key, value, &mut inner_ctx).await;
-                }
+                result?;
             }
+
+            // The layer that answered is a layered backend with its own layers to refill
+            match inside {
+                Some((CompositionLayer::L1, mut link)) => {
+                    self.l1.set::<T>(key, value, &mut link).await?
+                }
+                Some((CompositionLayer::L2, mut link)) => {
+                    self.l2.set::<T>(key, value, &mut link).await?
+                }
+                None => {}
+            }
+            return Ok(());
         }
 
         // Normal mode: write to both layers

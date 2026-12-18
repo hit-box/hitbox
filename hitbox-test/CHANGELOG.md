@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `backend_format` benchmark: a postcard row, groups with a valid JSON body (1 KB to 1 MB, 6 headers) and with 20 headers, and each backend is dropped after its row ([#311](https://github.com/hit-box/hitbox/pull/311))
 
 ### Added
+- Tests and FSM scenarios for the refill of layered backends used directly, behind trait objects and nested, with a step that puts the layered backend behind a trait object ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - Tests and an FSM scenario for a new response after a hit on a lower layer of a layered backend ([#366](https://github.com/hit-box/hitbox/pull/366))
 - Tests and FSM scenarios for cancelled requests with a concurrency limit, with a step that cancels a request ([#365](https://github.com/hit-box/hitbox/pull/365))
 - Initial release

@@ -15,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `MessagePackFormat`: self-describing MessagePack with named fields through rmp-serde, so `flatten`, `untagged`, tagged enums, `skip_serializing_if` and `serde_json::Value` work, called directly through `FormatSerializer::MessagePack` and `FormatDeserializer::MessagePack`; rejects input with bytes left after the value ([#322](https://github.com/hit-box/hitbox/pull/322))
 
 ### Changed
+- **Breaking:** the default `CacheBackend::set` writes also with a `ReadMode::Refill` context, and the default `get` leaves the refill to its caller: a `CompositionBackend` gives each level its own context, so a refill reaches only the layers it is for; a custom layered backend must not pass a refill context to a plain layer ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - **Breaking:** `Bitcode` keys store the prefix, the versions and the kind only when they are set, and need no group lengths for one part per extractor: GET + id takes 26 bytes, not 34 ([#362](https://github.com/hit-box/hitbox/pull/362))
 - **Breaking:** `UrlEncoded` keys hold their metadata in one short header, such as `_h=1:data:pos.0:0::0:1.1&method=GET&id=42`, write a space as `+` and keep `/`, `:`, `,` and `@` ([#361](https://github.com/hit-box/hitbox/pull/361))
 - The `Bitcode` key format uses the derive macros of bitcode in place of its private API; key bytes do not change ([#360](https://github.com/hit-box/hitbox/pull/360))
@@ -36,6 +37,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `BincodeFormat` and the `Bincode` variants of `FormatSerializer`, `FormatDeserializer` and `FormatTypeId`: bincode 2 is unmaintained (RUSTSEC-2025-0141), so 0.4 removes them. Use `MessagePackFormat` or `PostcardFormat` ([#323](https://github.com/hit-box/hitbox/pull/323))
 
 ### Fixed
+- `RefillPolicy::Always` now refills behind a trait object, as `hitbox-configuration` builds layered backends, and each nested level follows its own policy, also when the layered backend is the first layer, as a chain of `compose` calls builds it; nested layers used directly no longer write the layer that provided the entry again ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - `ParallelReadPolicy` compares expire times, so an expired value is not preferred as one without expiry ([#364](https://github.com/hit-box/hitbox/pull/364))
 - Bincode, JSON and RON formats and the gzip and zstd compressors return buffers without spare capacity, so in-process backends such as moka no longer hold up to 2× the memory their byte limit counts ([#302](https://github.com/hit-box/hitbox/pull/302))
 - `CompositionBackend` behind a trait object, as hitbox-configuration builds it, or nested in another composition stores the creation time, expiry, stale time and tags of an entry in every layer; they were lost, so an expired, stale or invalidated entry was still served ([#356](https://github.com/hit-box/hitbox/pull/356))
