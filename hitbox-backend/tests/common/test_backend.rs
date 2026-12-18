@@ -13,9 +13,12 @@ use std::sync::Arc;
 /// Simple in-memory backend for testing using DashMap.
 ///
 /// This backend is thread-safe and can be cloned cheaply (Arc internally).
+/// It uses JSON without compression unless told otherwise.
 #[derive(Clone)]
 pub struct TestBackend {
     store: Arc<DashMap<CacheKey, CacheValue<Raw>>>,
+    format: Arc<dyn Format>,
+    compressor: Arc<dyn Compressor>,
 }
 
 impl TestBackend {
@@ -23,6 +26,25 @@ impl TestBackend {
     pub fn new() -> Self {
         Self {
             store: Arc::new(DashMap::new()),
+            format: Arc::new(JsonFormat),
+            compressor: Arc::new(PassthroughCompressor),
+        }
+    }
+
+    /// Use this value format.
+    pub fn with_format(self, format: impl Format + 'static) -> Self {
+        Self {
+            format: Arc::new(format),
+            ..self
+        }
+    }
+
+    /// Use this compressor.
+    #[cfg_attr(not(feature = "gzip"), allow(dead_code))]
+    pub fn with_compressor(self, compressor: impl Compressor + 'static) -> Self {
+        Self {
+            compressor: Arc::new(compressor),
+            ..self
         }
     }
 
@@ -69,7 +91,7 @@ impl Backend for TestBackend {
     }
 
     fn value_format(&self) -> &dyn Format {
-        &JsonFormat
+        &*self.format
     }
 
     fn key_format(&self) -> &CacheKeyFormat {
@@ -77,7 +99,7 @@ impl Backend for TestBackend {
     }
 
     fn compressor(&self) -> &dyn Compressor {
-        &PassthroughCompressor
+        &*self.compressor
     }
 
     fn label(&self) -> BackendLabel {

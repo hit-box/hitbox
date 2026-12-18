@@ -38,6 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `BincodeFormat` and the `Bincode` variants of `FormatSerializer`, `FormatDeserializer` and `FormatTypeId`: bincode 2 is unmaintained (RUSTSEC-2025-0141), so 0.4 removes them. Use `MessagePackFormat` or `PostcardFormat` ([#323](https://github.com/hit-box/hitbox/pull/323))
 
 ### Fixed
+- A `CompositionBackend` of two compositions no longer stores the first one's bytes in the second when their formats or compressors differ; a value written through `(a + b) + (c + d)` could be read back wrong from `c` or `d` ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - `RefillPolicy::Always` now refills behind a trait object, as `hitbox-configuration` builds layered backends, and each nested level follows its own policy, also when the layered backend is the first layer, as a chain of `compose` calls builds it; nested layers used directly no longer write the layer that provided the entry again ([#367](https://github.com/hit-box/hitbox/pull/367))
 - `ParallelReadPolicy` compares expire times, so an expired value is not preferred as one without expiry ([#364](https://github.com/hit-box/hitbox/pull/364))
 - Bincode, JSON and RON formats and the gzip and zstd compressors return buffers without spare capacity, so in-process backends such as moka no longer hold up to 2× the memory their byte limit counts ([#302](https://github.com/hit-box/hitbox/pull/302))

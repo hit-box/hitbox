@@ -86,10 +86,15 @@ impl CompositionFormat {
         }
     }
 
-    /// Check if L1 and L2 formats are the same type.
-    /// Returns true if both formats have the same FormatTypeId.
+    /// Check if L2 can store the bytes that the L1 format writes.
+    ///
+    /// Only two equal built-in formats qualify. A `Custom` id does not show the
+    /// settings behind it: every `CompositionFormat` reports
+    /// `Custom("composition")`, and two of them can wrap different formats or
+    /// compressors.
     fn same_format(&self) -> bool {
-        self.l1_format.format_type_id() == self.l2_format.format_type_id()
+        let l1 = self.l1_format.format_type_id();
+        !matches!(l1, FormatTypeId::Custom(_)) && l1 == self.l2_format.format_type_id()
     }
 
     /// Serialize data for a specific layer.
@@ -516,6 +521,47 @@ mod tests {
             }
             _ => panic!("Expected Both variant"),
         }
+    }
+
+    fn pair(format: Arc<dyn Format>) -> CompositionFormat {
+        CompositionFormat::new(
+            format.clone(),
+            format,
+            Arc::new(PassthroughCompressor),
+            Arc::new(PassthroughCompressor),
+            SmolStr::new_static("pair.l1"),
+            SmolStr::new_static("pair.l2"),
+        )
+    }
+
+    #[test]
+    fn test_child_compositions_write_their_own_payloads() {
+        let json_pair = pair(Arc::new(JsonFormat));
+        let postcard_pair = pair(Arc::new(PostcardFormat));
+        let composition = CompositionFormat::new(
+            Arc::new(json_pair),
+            Arc::new(postcard_pair.clone()),
+            Arc::new(PassthroughCompressor),
+            Arc::new(PassthroughCompressor),
+            SmolStr::new_static("test.l1"),
+            SmolStr::new_static("test.l2"),
+        );
+
+        let data = TestData::large();
+        let serialized = composition
+            .serialize(&data, &CacheContext::default())
+            .unwrap();
+
+        // Both children report `Custom("composition")`. The L2 payload must
+        // still be the Postcard pair's own bytes.
+        let CompositionEnvelope::Both { l2, .. } =
+            CompositionEnvelope::deserialize(&serialized).unwrap()
+        else {
+            panic!("Expected Both variant");
+        };
+        let mut ctx: BoxContext = CacheContext::default().boxed();
+        let from_l2: TestData = postcard_pair.deserialize(l2.data(), &mut ctx).unwrap();
+        assert_eq!(from_l2, data);
     }
 
     #[test]
