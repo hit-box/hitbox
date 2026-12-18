@@ -6,6 +6,7 @@
 use chrono::Utc;
 use std::sync::Arc;
 
+use hitbox_backend::format::PostcardFormat;
 use hitbox_backend::{CacheBackend, CompositionBackend, SyncBackend};
 use hitbox_core::tag::{CacheTag, TagExtractor};
 use hitbox_core::{
@@ -14,6 +15,8 @@ use hitbox_core::{
 };
 use serde::{Deserialize, Serialize};
 
+#[cfg(feature = "gzip")]
+use hitbox_backend::GzipCompressor;
 #[cfg(feature = "rkyv_format")]
 use rkyv::{Archive, Serialize as RkyvSerialize};
 
@@ -1081,4 +1084,100 @@ async fn test_nested_composition_delete_cascades() {
     assert!(!l1.has(&key), "L1 should be deleted");
     assert!(!l2.has(&key), "L2 should be deleted");
     assert!(!l3.has(&key), "L3 should be deleted");
+}
+
+// =============================================================================
+// Child Compositions With Their Own Formats
+// =============================================================================
+
+/// `(a + b) + (c + d)` with direct layers.
+fn nest([a, b, c, d]: [TestBackend; 4]) -> impl CacheBackend {
+    CompositionBackend::new(
+        CompositionBackend::new(a, b, TestOffloadManager),
+        CompositionBackend::new(c, d, TestOffloadManager),
+        TestOffloadManager,
+    )
+}
+
+/// `(a + b) + (c + d)` with every composition behind a trait object.
+fn nest_boxed([a, b, c, d]: [TestBackend; 4]) -> Arc<SyncBackend> {
+    let first: Arc<SyncBackend> = Arc::new(CompositionBackend::new(a, b, TestOffloadManager));
+    let second: Arc<SyncBackend> = Arc::new(CompositionBackend::new(c, d, TestOffloadManager));
+    Arc::new(CompositionBackend::new(first, second, TestOffloadManager))
+}
+
+/// Writes through the composition, removes the entry from the first child
+/// and reads it back from the second child.
+async fn read_from_second_child<B: CacheBackend + Send + Sync>(
+    cache: B,
+    first_child: [TestBackend; 2],
+    mode: &str,
+) {
+    let key = CacheKey::from_str("test", "child_formats");
+    let value = CacheValue::new(
+        TestValue {
+            data: "from_second_child".to_string(),
+        },
+        Some(Utc::now() + chrono::Duration::seconds(60)),
+        None,
+    );
+
+    let mut ctx: BoxContext = CacheContext::default().boxed();
+    cache
+        .set::<TestValue>(&key, &value, &mut ctx)
+        .await
+        .unwrap();
+    for layer in first_child {
+        layer.clear();
+    }
+
+    let mut ctx: BoxContext = CacheContext::default().boxed();
+    let result = cache.get::<TestValue>(&key, &mut ctx).await;
+    let read = result.map(|entry| entry.map(|entry| entry.data().data.clone()));
+    assert!(
+        matches!(
+            read.as_ref().map(Option::as_deref),
+            Ok(Some("from_second_child"))
+        ),
+        "{mode}: the second child should return the entry, got {read:?}"
+    );
+}
+
+/// Runs the check with direct layers and behind trait objects. Both children
+/// report `Custom("composition")` as their format id.
+async fn check_child_compositions(children: impl Fn() -> [TestBackend; 4]) {
+    let direct = children();
+    let first_child = [direct[0].clone(), direct[1].clone()];
+    read_from_second_child(nest(direct), first_child, "direct").await;
+
+    let boxed = children();
+    let first_child = [boxed[0].clone(), boxed[1].clone()];
+    read_from_second_child(nest_boxed(boxed), first_child, "trait objects").await;
+}
+
+#[tokio::test]
+async fn test_child_compositions_use_their_own_formats() {
+    check_child_compositions(|| {
+        [
+            TestBackend::new(),
+            TestBackend::new(),
+            TestBackend::new().with_format(PostcardFormat),
+            TestBackend::new().with_format(PostcardFormat),
+        ]
+    })
+    .await;
+}
+
+#[cfg(feature = "gzip")]
+#[tokio::test]
+async fn test_child_compositions_use_their_own_compressors() {
+    check_child_compositions(|| {
+        [
+            TestBackend::new(),
+            TestBackend::new(),
+            TestBackend::new().with_compressor(GzipCompressor::new()),
+            TestBackend::new().with_compressor(GzipCompressor::new()),
+        ]
+    })
+    .await;
 }
