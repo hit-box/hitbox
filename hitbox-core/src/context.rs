@@ -61,9 +61,10 @@ pub enum ReadMode {
     /// Direct read - return value without side effects.
     #[default]
     Direct,
-    /// Refill mode - write value back to source layer after reading.
+    /// Refill mode - the backend that read the value has layers to copy it to.
     ///
-    /// Used in composition backends to populate L1 with data read from L2.
+    /// A composition backend returns it from `get` when L2 provided the value and L1
+    /// is to be populated. A `set` with the same context writes only those layers.
     Refill,
 }
 

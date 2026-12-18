@@ -206,6 +206,12 @@ fn composition_enabled(world: &mut FsmWorld) -> Result<(), Error> {
     Ok(())
 }
 
+#[given(expr = "composition backend is behind a trait object")]
+fn composition_trait_object(world: &mut FsmWorld) -> Result<(), Error> {
+    world.composition.trait_object = true;
+    Ok(())
+}
+
 #[given(expr = "refill policy is {string}")]
 fn refill_policy(world: &mut FsmWorld, policy: String) -> Result<(), Error> {
     world.composition.refill_policy = match policy.as_str() {

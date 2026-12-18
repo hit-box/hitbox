@@ -76,6 +76,54 @@ Feature: Composition Backend with L1/L2 Refill
       | Response                |
 
   # =============================================================================
+  # L2 Hit behind a Trait Object - the Same Refill
+  # =============================================================================
+
+  @fsm @composition @refill @trait-object
+  Scenario: L2 hit behind a trait object triggers L1 refill with RefillPolicy::Always
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And composition backend is behind a trait object
+    And refill policy is "Always"
+    And L1 is empty
+    And L2 contains fresh value 200
+    And concurrency control is disabled
+    When 1 request is made with value 100
+    Then upstream should not be called
+    And all responses should equal 200
+    And cache status should be "Hit"
+    And L1 should contain value 200
+    And L2 should contain value 200
+    And FSM states should be:
+      | Initial                 |
+      | CheckRequestCachePolicy |
+      | PollCache               |
+      | UpdateCache             |
+      | Response                |
+
+  @fsm @composition @refill @never @trait-object
+  Scenario: L2 hit behind a trait object does not trigger L1 refill with RefillPolicy::Never
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And composition backend is behind a trait object
+    And refill policy is "Never"
+    And L1 is empty
+    And L2 contains fresh value 200
+    And concurrency control is disabled
+    When 1 request is made with value 100
+    Then upstream should not be called
+    And all responses should equal 200
+    And cache status should be "Hit"
+    And L1 should be empty
+    And L2 should contain value 200
+    And FSM states should be:
+      | Initial                 |
+      | CheckRequestCachePolicy |
+      | PollCache               |
+      | ConvertResponse         |
+      | Response                |
+
+  # =============================================================================
   # Both L1 and L2 Miss
   # =============================================================================
 
