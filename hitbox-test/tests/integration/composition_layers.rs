@@ -634,3 +634,118 @@ async fn chained_layers_take_the_revalidated_response() {
 async fn chained_boxed_layers_take_the_revalidated_response() {
     revalidated_response_replaces_every_layer(chained_boxed).await;
 }
+
+/// A refill of two copies under a race write policy. One destination waits until the
+/// test lets it finish, so each layer can win the race.
+mod race_write_policy {
+    use super::*;
+    use hitbox_backend::composition::policy::{RaceWriteLoserPolicy, RaceWritePolicy};
+    use tokio::sync::Notify;
+
+    /// One refill destination pauses until the test lets it finish.
+    #[derive(Clone)]
+    struct Destination {
+        layer: Layer,
+        gate: Option<Arc<Notify>>,
+    }
+
+    #[async_trait]
+    impl Backend for Destination {
+        async fn read(&self, key: &CacheKey) -> BackendResult<Option<CacheValue<Raw>>> {
+            self.layer.read(key).await
+        }
+
+        async fn write(&self, key: &CacheKey, value: CacheValue<Raw>) -> BackendResult<()> {
+            if let Some(gate) = &self.gate {
+                gate.notified().await;
+            }
+            self.layer.write(key, value).await
+        }
+
+        async fn remove(&self, key: &CacheKey) -> BackendResult<DeleteStatus> {
+            self.layer.remove(key).await
+        }
+    }
+
+    impl CacheBackend for Destination {}
+
+    /// One hit refills the race winner. The loser follows the loser policy, the source
+    /// is not written, and the next hit is served from the highest layer that has the
+    /// entry.
+    async fn check<B: CacheBackend + 'static>(
+        cache: Layered<B>,
+        gate: Arc<Notify>,
+        winner: usize,
+        policy: RaceWriteLoserPolicy,
+    ) {
+        assert_eq!(cache.ask(9).await, (8, CacheStatus::Hit));
+        let mut writes = vec![0, 0, 0];
+        writes[winner] = 1;
+        assert_eq!(cache.writes(), writes);
+        // Opens the gate. A dropped write does not wait, so the permit stays for the next
+        // write to the held layer: the refill of A after B won with `Drop`
+        gate.notify_one();
+        if policy == RaceWriteLoserPolicy::Offload {
+            writes = vec![1, 1, 0];
+            while cache.writes() != writes {
+                tokio::task::yield_now().await;
+            }
+        }
+        assert_eq!(cache.writes(), writes);
+        // Sequential reads stop at A. A miss followed by a B hit asks for A once.
+        assert_eq!(cache.ask(10).await, (8, CacheStatus::Hit));
+        writes[0] = 1;
+        assert_eq!(cache.writes(), writes);
+        assert_eq!(cache.calls(), 0);
+    }
+
+    /// `A + (B + C)` with `Always` on both levels, only C populated, and a race write
+    /// policy on the outer level. `winner` is the layer, A or B, that is not held.
+    async fn run(boxed: bool, winner: usize, policy: RaceWriteLoserPolicy) {
+        let [a, b, c] = layers();
+        c.set::<SimpleResponse>(
+            &key(),
+            &CacheValue::new(8u32, None, None),
+            &mut CacheContext::default().boxed(),
+        )
+        .await
+        .unwrap();
+        c.writes.store(0, Ordering::SeqCst);
+        let gate = Arc::new(Notify::new());
+        let dest = |layer: &Layer, index| Destination {
+            layer: layer.clone(),
+            gate: (winner != index).then(|| gate.clone()),
+        };
+        let inner = dest(&b, 1)
+            .compose(c.clone(), TestOffload)
+            .refill(RefillPolicy::Always);
+        let outer = dest(&a, 0)
+            .compose(inner, TestOffload)
+            .refill(RefillPolicy::Always)
+            .write(RaceWritePolicy::new().loser_policy(policy));
+        let layers = [a, b, c];
+        if boxed {
+            let backend: Arc<SyncBackend> = Arc::new(outer);
+            check(Layered::new(backend, &layers), gate, winner, policy).await;
+        } else {
+            check(Layered::new(outer, &layers), gate, winner, policy).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn both_race_winners_respect_the_loser_policy_and_leave_the_source_alone() {
+        for boxed in [false, true] {
+            for winner in [0, 1] {
+                for policy in [RaceWriteLoserPolicy::Drop, RaceWriteLoserPolicy::Offload] {
+                    tokio::time::timeout(Duration::from_secs(2), run(boxed, winner, policy))
+                        .await
+                        .unwrap_or_else(|_| {
+                            panic!(
+                                "timed out for boxed={boxed}, winner={winner}, policy={policy:?}"
+                            )
+                        });
+                }
+            }
+        }
+    }
+}
