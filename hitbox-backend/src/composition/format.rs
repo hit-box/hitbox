@@ -164,7 +164,7 @@ impl CompositionFormat {
         crate::metrics::record_compress(l1_labels, l1_compress_timer.elapsed());
 
         // Serialize and compress for L2
-        // If L1 and L2 use the same format, reuse the serialized data (skip second serialization)
+        // Serialize once for two equal built-in formats (see `same_format`)
         let l2_serialized = if self.same_format() {
             l1_serialized
         } else {
@@ -313,7 +313,7 @@ impl Format for CompositionFormat {
         crate::metrics::record_compress(l1_labels, l1_compress_timer.elapsed());
 
         // Serialize and compress for L2
-        // If L1 and L2 use the same format, reuse the serialized data instead of serializing again
+        // Serialize once for two equal built-in formats (see `same_format`)
         let l2_serialized = if self.same_format() {
             l1_serialized
         } else {
