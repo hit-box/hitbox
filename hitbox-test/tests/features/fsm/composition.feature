@@ -127,3 +127,23 @@ Feature: Composition Backend with L1/L2 Refill
       | PollCache               |
       | HandleStale             |
       | Response                |
+
+  # =============================================================================
+  # Stale L2 Hit - Revalidation Replaces the Entry in Both Layers
+  # =============================================================================
+
+  @fsm @composition @stale @revalidate
+  Scenario: Revalidated response of a stale L2 hit is stored in both layers
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And stale policy is "Revalidate"
+    And refill policy is "Always"
+    And L1 is empty
+    And L2 contains stale value 200
+    And concurrency control is disabled
+    When 1 request is made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And L1 should contain value 100
+    And L2 should contain value 100
