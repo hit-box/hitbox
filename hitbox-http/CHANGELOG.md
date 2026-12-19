@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
+- **Breaking:** extractors run in the order they are added; the last one ran first. A body extractor added last reads the body only of a request that the others accept; cache keys do not change ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - Predicate docs say "match" instead of "cacheable" ([#358](https://github.com/hit-box/hitbox/pull/358))
 - **Breaking:** predicates and their `check` methods return `PredicateResult::Match` and `NoMatch` (were `Cacheable` and `NonCacheable`) ([#353](https://github.com/hit-box/hitbox/pull/353))
 - **Breaking:** a 5xx response is an upstream error (`CacheableResponse::is_error`): it is served and never stored, whatever the response predicates say, and a refresh that gets one keeps the cached entry ([#352](https://github.com/hit-box/hitbox/pull/352))

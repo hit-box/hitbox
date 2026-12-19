@@ -33,6 +33,12 @@
 //! # let _: &Query<Query<Path<Method<NeutralExtractor<Empty<Bytes>>>>>> = &extractor;
 //! ```
 //!
+//! # Order
+//!
+//! Extractors run in the order they are added, and the first one that rejects ends
+//! the chain. Add the body extractor last: it then reads the body only of a request
+//! that all the others accept.
+//!
 //! # Cache Key Structure
 //!
 //! Each extractor adds [`KeyPart`]s to the cache key. A `KeyPart` has:

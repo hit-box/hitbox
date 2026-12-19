@@ -96,8 +96,8 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let version = format!("{:?}", subject.parts().version);
         let mut parts = self.inner.get(subject).await?;
+        let version = format!("{:?}", parts.subject().parts().version);
         parts.push(KeyPart::new("version", Some(version)));
         Ok(parts)
     }

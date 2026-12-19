@@ -298,12 +298,13 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let extracted_parts = match self.config.select(&subject.parts().headers) {
-            Ok(parts) => parts,
-            Err(rejection) => return Err(ExtractorRejected::new(subject, rejection)),
-        };
         let mut parts = self.inner.get(subject).await?;
-        parts.extend(extracted_parts);
-        Ok(parts)
+        match self.config.select(&parts.subject().parts().headers) {
+            Ok(extracted_parts) => {
+                parts.extend(extracted_parts);
+                Ok(parts)
+            }
+            Err(rejection) => Err(ExtractorRejected::new(parts.take_subject().0, rejection)),
+        }
     }
 }

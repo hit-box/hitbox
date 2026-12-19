@@ -158,9 +158,12 @@ pub struct ConfigEndpoint {
     /// Response predicates. They run in the order they are written.
     #[serde(default)]
     pub response: MaybeUndefined<Response>,
-    /// Key extractors. They run in the order they are written, which is the
-    /// order of the parts in the cache key: a reorder makes the stored entries
-    /// of the endpoint miss.
+    /// Key extractors. They run in the order they are written, and the first
+    /// one that rejects the request ends the list. Put `Body` last: it then
+    /// reads the body only of a request that the others accept.
+    ///
+    /// The order is also the order of the parts in the cache key: a reorder
+    /// makes the stored entries of the endpoint miss.
     #[serde(default)]
     pub extractors: MaybeUndefined<Vec<Extractor>>,
     /// Per-side tag extractor configuration. See [`TagsConfig`] for the
