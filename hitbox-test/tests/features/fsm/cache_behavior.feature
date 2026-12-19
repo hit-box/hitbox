@@ -343,6 +343,36 @@ Feature: Cache FSM Behavior
       | Response                                     |                                             |                                             |
 
   # =============================================================================
+  # Cache Miss - Dogpile Prevention: Slow Cache Write
+  # =============================================================================
+
+  # The response is there after 200ms and stored after 450ms. Request 2 comes between,
+  # request 3 comes later
+  @fsm @miss @dogpile @await @slow-write
+  Scenario: Request during the cache write gets the response that is being stored
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And cache is empty
+    And concurrency limit is 1
+    And upstream response delay is 200ms
+    And cache write takes 250ms
+    And request delay between concurrent requests is 300ms
+    When 3 requests are made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 100
+    And FSM states for each request should be:
+      | Request 1                                    | Request 2                                   | Request 3               |
+      | Initial                                      | Initial                                     | Initial                 |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                     | CheckRequestCachePolicy |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = await}    | PollCache               |
+      | PollUpstream                                 | AwaitResponse                               | ConvertResponse         |
+      | CheckResponseCachePolicy                     | Response                                    | Response                |
+      | UpdateCache                                  |                                             |                         |
+      | Response                                     |                                             |                         |
+
+  # =============================================================================
   # Cache Miss - Dogpile Prevention: Non-cacheable Response
   # =============================================================================
 
@@ -630,6 +660,25 @@ Feature: Cache FSM Behavior
     When 2 requests are made with value 100
     Then 1 request should be cancelled
     And upstream should be called 2 times
+    And all responses should equal 100
+    And cache should contain value 100
+
+  # =============================================================================
+  # Cache Hit - Expired, Dogpile Prevention: Slow Cache Write
+  # =============================================================================
+
+  @fsm @hit @expired @dogpile @await @slow-write
+  Scenario: Expired cache - request during the cache write gets the new response
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And cache contains expired value 50
+    And concurrency limit is 1
+    And upstream response delay is 200ms
+    And cache write takes 250ms
+    And request delay between concurrent requests is 300ms
+    When 3 requests are made with value 100
+    Then upstream should be called 1 time
     And all responses should equal 100
     And cache should contain value 100
 

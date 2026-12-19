@@ -22,6 +22,12 @@ fn request_delay(world: &mut FsmWorld, delay_ms: u64) -> Result<(), Error> {
     Ok(())
 }
 
+#[given(expr = "cache write takes {int}ms")]
+fn cache_write_delay(world: &mut FsmWorld, delay_ms: u64) -> Result<(), Error> {
+    world.cache_write_delay = Some(Duration::from_millis(delay_ms));
+    Ok(())
+}
+
 // =============================================================================
 // Cache Policy Steps
 // =============================================================================
