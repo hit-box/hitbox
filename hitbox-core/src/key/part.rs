@@ -158,6 +158,51 @@ impl<T> KeyParts<T> {
         }
     }
 
+    /// The subject that the inner extractors handed back.
+    ///
+    /// An extractor that wraps another calls it first and reads its own data
+    /// here, so the extractors of a chain run in the order they were added.
+    pub fn subject(&self) -> &T {
+        &self.subject
+    }
+
+    /// Takes the subject out, for an extractor that consumes it, such as one
+    /// that reads a request body.
+    ///
+    /// Put the subject back with [`with_subject`](KeyParts::with_subject), or
+    /// return it in an [`ExtractorRejected`](crate::ExtractorRejected) and drop
+    /// the parts.
+    ///
+    /// ```
+    /// use hitbox_core::{KeyPart, KeyParts};
+    ///
+    /// let mut parts = KeyParts::new(String::from("body"));
+    /// parts.push(KeyPart::new("method", Some("GET")));
+    ///
+    /// let (body, parts) = parts.take_subject();
+    /// let mut parts = parts.with_subject(body.to_uppercase());
+    /// parts.push(KeyPart::new("len", Some(body.len().to_string())));
+    ///
+    /// assert_eq!(parts.subject(), "BODY");
+    /// let (_, key) = parts.into_cache_key();
+    /// assert_eq!(key.to_string(), "method=GET|len=4");
+    /// ```
+    pub fn take_subject(self) -> (T, KeyParts<()>) {
+        let KeyParts {
+            subject,
+            parts,
+            groups,
+            tag_texts,
+        } = self;
+        let rest = KeyParts {
+            subject: (),
+            parts,
+            groups,
+            tag_texts,
+        };
+        (subject, rest)
+    }
+
     /// Adds a group of one key part: the contribution of an extractor that
     /// always adds exactly one part.
     pub fn push(&mut self, part: KeyPart) {
@@ -239,5 +284,18 @@ impl<T> KeyParts<T> {
                 )),
             },
         )
+    }
+}
+
+impl KeyParts<()> {
+    /// Puts a subject into parts that [`take_subject`](KeyParts::take_subject)
+    /// took it from.
+    pub fn with_subject<T>(self, subject: T) -> KeyParts<T> {
+        KeyParts {
+            subject,
+            parts: self.parts,
+            groups: self.groups,
+            tag_texts: self.tag_texts,
+        }
     }
 }

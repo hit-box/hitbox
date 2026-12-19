@@ -66,6 +66,7 @@ policy:
 Every list runs in the order it is written. Put cheap predicates, such as
 `Method` and `Path`, before a `Body` predicate: a `Body` predicate that cannot
 evaluate the body, such as `jq` on a body that is not JSON, sends the request
-to the upstream without trying the next endpoints. The order of `extractors`
-is the order of the parts in the cache key, so a reorder makes the stored
-entries of the endpoint miss.
+to the upstream without trying the next endpoints. Put a `Body` extractor last
+for the same reason: it reads the body only of a request that the other
+extractors accept. The order of `extractors` is also the order of the parts in
+the cache key, so a reorder makes the stored entries of the endpoint miss.

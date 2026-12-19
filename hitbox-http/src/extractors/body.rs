@@ -413,6 +413,9 @@ impl IntoBodyExtraction for BodyConfig<RegexMode> {
 /// The entire body is buffered into memory during extraction.
 /// The body is returned as [`BufferedBody::Complete`](crate::BufferedBody::Complete)
 /// after extraction.
+///
+/// Extractors run in the order they are added. Add this one last, so that a request
+/// that another extractor rejects goes to the upstream with its body unread.
 #[derive(Debug)]
 pub struct Body<E> {
     inner: E,
@@ -576,6 +579,9 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
+        // The inner extractors run first: the body is read only for a request
+        // that all of them accept
+        let (subject, key_parts) = self.inner.get(subject).await?.take_subject();
         let (mut parts, body) = subject.into_parts();
 
         // Collect body
@@ -649,7 +655,7 @@ where
             Ok(extracted_parts) => extracted_parts,
             Err(rejection) => return Err(ExtractorRejected::new(request, rejection)),
         };
-        let mut key_parts = self.inner.get(request).await?;
+        let mut key_parts = key_parts.with_subject(request);
         key_parts.extend_with_tag_text(extracted_parts);
         Ok(key_parts)
     }

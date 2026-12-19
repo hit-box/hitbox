@@ -52,6 +52,28 @@ fn tag_text_changes_only_the_tag() {
     assert_eq!(tags, ["method=GET", "a=1", "b=2", "c=\"3\""]);
 }
 
+/// The groups, also an empty one, and the tag texts stay with the parts.
+#[test]
+fn parts_stay_when_the_subject_is_taken_and_put_back() {
+    let build = || {
+        let mut parts = KeyParts::new("request");
+        parts.push(part("method", "GET"));
+        parts.extend([]);
+        parts.extend_with_tag_text([(part("id", "\"42\""), Some("42".to_owned()))]);
+        let (subject, parts) = parts.take_subject();
+        assert_eq!(subject, "request");
+        parts.with_subject("response")
+    };
+    assert_eq!(*build().subject(), "response");
+
+    let (_, key) = build().into_cache_key();
+    assert_eq!(key.to_string(), "method=GET||id=\"42\"");
+
+    let (_, tags) = build().into_tags();
+    let tags: Vec<String> = tags.unwrap().iter().map(ToString::to_string).collect();
+    assert_eq!(tags, ["method=GET", "id=42"]);
+}
+
 /// Up to four group lengths are stored inline; more go to the heap and
 /// count in the memory size.
 #[test]
