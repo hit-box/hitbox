@@ -8,6 +8,7 @@
 
 use std::collections::HashMap;
 use std::fmt::{self, Debug};
+use std::future::ready;
 use std::pin::Pin;
 use std::sync::Arc;
 use std::task::{Context, Poll};
@@ -21,15 +22,13 @@ use hitbox_core::tag::{CacheTag, CacheTags};
 use hitbox_core::{
     BoxContext, CacheContext, CachePolicy, CacheValue, Cacheable, CacheablePolicyData,
     EntityPolicyConfig, NonCacheableReason, NonCacheableRequest, Predicate, ReadMode,
-    RequestCachePolicy, ResponseCachePolicy, Upstream, finalize_context,
+    RequestCachePolicy, ResponseCachePolicy, ResponseSource, Upstream, finalize_context,
 };
 use pin_project::pin_project;
 use tracing::{Instrument, Level, Span, debug, field, instrument::Instrumented, span, warn};
 
 use crate::backend::CacheBackend;
-use crate::concurrency::{
-    ConcurrencyDecision, ConcurrencyError, ConcurrencyManager, ConcurrencyPermit,
-};
+use crate::concurrency::{Awaited, ConcurrencyDecision, ConcurrencyManager, ConcurrencyPermit};
 use crate::fsm::transitions::{
     AwaitResponseTransition, CheckRequestCachePolicyTransition, CheckResponseCachePolicyTransition,
     ConvertResponseTransition, HandleStaleTransition, InitialTransition, PollCacheTransition,
@@ -64,7 +63,7 @@ pub type CacheResult<T> = Result<Option<CacheValue<T>>, BackendError>;
 pub type PollCacheFuture<T> = BoxFuture<'static, (CacheResult<T>, BoxContext)>;
 /// Future that updates the cache and returns (backend_result, response, context).
 pub type UpdateCacheFuture<T> = BoxFuture<'static, (Result<(), BackendError>, T, BoxContext)>;
-pub type AwaitResponseFuture<T> = BoxFuture<'static, Result<T, ConcurrencyError>>;
+pub type AwaitResponseFuture<T> = BoxFuture<'static, Awaited<T>>;
 /// Permit of a request that leads the upstream call, if the policy limits concurrency.
 pub type Permit<T> = Option<Box<dyn ConcurrencyPermit<T>>>;
 /// Future that checks request cache policy and extracts request tags
@@ -76,6 +75,16 @@ pub type TagInvalidationResult = Result<HashMap<CacheTag, DateTime<Utc>>, Backen
 // =============================================================================
 // PollCacheWithTagsFuture - parallel cache + tag fetch
 // =============================================================================
+
+/// What a request found for its key, and whether its tags are still valid.
+pub struct CacheLookup<T> {
+    pub result: CacheResult<T>,
+    /// The invalidation times of the request tags and of the tags of the entry.
+    pub tag_invalidation: Option<TagInvalidationResult>,
+    /// The tags of the request, for the next lookup.
+    pub request_tags: Vec<CacheTag>,
+    pub ctx: BoxContext,
+}
 
 /// Future that polls the cache read together with tag-invalidation checks.
 ///
@@ -90,10 +99,13 @@ pub type TagInvalidationResult = Result<HashMap<CacheTag, DateTime<Utc>>, Backen
 /// On a cache miss the response-tag query is never issued (nothing to
 /// check); a request-tag query already in flight still resolves.
 pub struct PollCacheWithTagsFuture<T> {
-    inner: BoxFuture<'static, (CacheResult<T>, Option<TagInvalidationResult>, BoxContext)>,
+    inner: BoxFuture<'static, CacheLookup<T>>,
 }
 
-impl<T> PollCacheWithTagsFuture<T> {
+impl<T> PollCacheWithTagsFuture<T>
+where
+    T: Send + 'static,
+{
     /// Build the combined cache-read + tag-invalidation future.
     ///
     /// `tag_invalidation_enabled` gates both sides: when false, no tag
@@ -110,66 +122,94 @@ impl<T> PollCacheWithTagsFuture<T> {
         B: CacheBackend + Send + Sync + 'static,
         // `Cacheable` on `T` itself (not just `Res::Cached`) keeps the
         // `Cached = T` binding well-formed when `rkyv_format` adds bounds.
-        T: Cacheable + Send + 'static,
+        T: Cacheable,
     {
         let inner = Box::pin(async move {
-            let check = tag_invalidation_enabled;
-            let want_req = check && !request_tags.is_empty();
-
-            // Cache read + (optional) request-tag query, concurrently.
-            let (cache_result, req_tag_result): (CacheResult<T>, Option<TagInvalidationResult>) = {
-                let get_fut = backend.get::<Res>(&cache_key, &mut ctx);
-                if want_req {
-                    let (c, t) = join(get_fut, backend.invalidated(&request_tags)).await;
-                    (c, Some(t))
-                } else {
-                    (get_fut.await, None)
-                }
-            };
-
-            // Lazy response-tag check: only on a hit, only when enabled,
-            // only if the stored entry actually carries response tags.
-            let tag_result = if !check {
-                None
-            } else if let Ok(Some(ref cached_value)) = cache_result {
-                let resp_tags = cached_value
-                    .tags()
-                    .and_then(|t| t.response.clone())
-                    .unwrap_or_default();
-                if resp_tags.is_empty() {
-                    req_tag_result
-                } else {
-                    let resp = backend.invalidated(&resp_tags).await;
-                    Some(merge_tag_results(req_tag_result, resp))
-                }
-            } else {
-                req_tag_result
-            };
-
-            (cache_result, tag_result, ctx)
+            let read = backend.get::<Res>(&cache_key, &mut ctx);
+            let (result, tag_invalidation) =
+                with_tags(read, &*backend, &request_tags, tag_invalidation_enabled).await;
+            CacheLookup {
+                result,
+                tag_invalidation,
+                request_tags,
+                ctx,
+            }
         });
         Self { inner }
     }
 
-    /// Build a cache-only future — no tag invalidation, zero overhead.
-    pub fn without_tags(cache_future: PollCacheFuture<T>) -> Self
+    /// Checks the tags of a response that another request stores now, as
+    /// [`build`](Self::build) does for an entry that the cache has.
+    pub fn in_flight<B>(
+        backend: Arc<B>,
+        cache_value: CacheValue<T>,
+        mut ctx: BoxContext,
+        request_tags: Vec<CacheTag>,
+        tag_invalidation_enabled: bool,
+    ) -> Self
     where
-        T: Send + 'static,
+        B: CacheBackend + Send + Sync + 'static,
     {
+        // No backend has it yet
+        ctx.set_source(ResponseSource::Upstream);
         let inner = Box::pin(async move {
-            let (result, ctx) = cache_future.await;
-            (result, None, ctx)
+            let read = ready(Ok(Some(cache_value)));
+            let (result, tag_invalidation) =
+                with_tags(read, &*backend, &request_tags, tag_invalidation_enabled).await;
+            CacheLookup {
+                result,
+                tag_invalidation,
+                request_tags,
+                ctx,
+            }
         });
         Self { inner }
     }
 }
 
-impl<T> std::future::Future for PollCacheWithTagsFuture<T> {
-    type Output = (CacheResult<T>, Option<TagInvalidationResult>, BoxContext);
+impl<T> Future for PollCacheWithTagsFuture<T> {
+    type Output = CacheLookup<T>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         self.get_mut().inner.as_mut().poll(cx)
     }
+}
+
+/// Runs `read`, and asks the backend when the tags of the request and of the entry
+/// were invalidated.
+async fn with_tags<T, B>(
+    read: impl Future<Output = CacheResult<T>>,
+    backend: &B,
+    request_tags: &[CacheTag],
+    enabled: bool,
+) -> (CacheResult<T>, Option<TagInvalidationResult>)
+where
+    B: CacheBackend,
+{
+    if !enabled {
+        return (read.await, None);
+    }
+    // Cache read + (optional) request-tag query, concurrently.
+    let (result, request) = if request_tags.is_empty() {
+        (read.await, None)
+    } else {
+        let (result, request) = join(read, backend.invalidated(request_tags)).await;
+        (result, Some(request))
+    };
+    // Lazy response-tag check: only on a hit, and only if the entry
+    // actually carries response tags.
+    let response_tags = match &result {
+        Ok(Some(cache_value)) => cache_value.tags().and_then(|tags| tags.response.clone()),
+        _ => None,
+    };
+    let tag_invalidation = match response_tags {
+        Some(tags) if !tags.is_empty() => {
+            let response = backend.invalidated(&tags).await;
+            Some(merge_tag_results(request, response))
+        }
+        _ => request,
+    };
+    (result, tag_invalidation)
 }
 
 /// Merge request-side and response-side tag-invalidation results.
@@ -745,19 +785,20 @@ impl<T> CheckResponseCachePolicy<T> {
 
         match policy {
             ResponseCachePolicy::Cacheable(cache_value) => {
-                let mut permit = self.permit;
-                if let Some(permit) = &mut permit {
-                    permit.resolve(&cache_value);
-                }
                 let cache_key = self.cache_key;
                 let mut ctx = self.ctx;
-                // Attach response tags before write if any were extracted.
+                // Attach response tags, if any were extracted, before the response is
+                // shared and written.
                 let cache_value = match response_tags {
                     Some(response_tags) => {
                         cache_value.with_tags(CacheTags::response_only(response_tags))
                     }
                     None => cache_value,
                 };
+                let mut permit = self.permit;
+                if let Some(permit) = &mut permit {
+                    permit.resolve(&cache_value);
+                }
                 let update_cache_future = Box::pin(async move {
                     let update_cache_result =
                         backend.set::<Res>(&cache_key, &cache_value, &mut ctx).await;
@@ -1003,17 +1044,14 @@ impl<Req, U> PollCache<Req, U> {
 
     /// Transition from PollCache state after future completes.
     ///
-    /// On cache miss or expired, checks concurrency policy and transitions directly
-    /// to either `AwaitResponse` or `PollUpstream`.
-    ///
-    /// `tag_invalidation` is the result of querying request-tag invalidation timestamps
-    /// in parallel with the cache read. If any tag was invalidated after the entry's
-    /// `created` timestamp, the entry is treated as expired.
+    /// An entry whose tags were invalidated after its `created` timestamp is treated as
+    /// expired. Without an entry that the request can use, the concurrency manager says
+    /// how the request gets a response: it calls the upstream, waits for a request that
+    /// does, or uses a response that another request stores now. Such a response is
+    /// polled like an entry, so the same rules apply to it.
     pub fn transition<Res, B, C>(
         self,
-        cache_result: CacheResult<Res::Cached>,
-        tag_invalidation: Option<TagInvalidationResult>,
-        mut ctx: BoxContext,
+        lookup: CacheLookup<Res::Cached>,
         backend: Arc<B>,
         policy: &PolicyConfig,
         concurrency_manager: &C,
@@ -1025,200 +1063,132 @@ impl<Req, U> PollCache<Req, U> {
         U: Upstream<Req, Response = Res>,
         C: ConcurrencyManager<Res>,
     {
-        let cached = cache_result
+        let CacheLookup {
+            result,
+            tag_invalidation,
+            request_tags,
+            mut ctx,
+        } = lookup;
+        let cached = result
             .inspect_err(|err| warn!("Cache error: {err:?}"))
             .unwrap_or_default();
 
-        match cached {
-            Some(cached_value) => {
-                // Check tag invalidation BEFORE TTL-based cache state.
-                // If any request tag was invalidated after the entry was created,
-                // treat the entry as expired (force upstream fetch).
-                if let Some(tag_result) = tag_invalidation {
-                    match tag_result {
-                        Ok(timestamps) if !timestamps.is_empty() => {
-                            let entry_created = cached_value.created();
-                            if expired_by_tags(entry_created, timestamps.values().copied()) {
-                                debug!(
-                                    "Cache entry invalidated by tag (created={}, latest_tag_ts={:?})",
-                                    entry_created,
-                                    timestamps.values().max()
-                                );
-                                let mut ctx = without_refill(ctx);
-                                ctx.set_status(CacheStatus::Miss);
-                                return self.transition_to_upstream(
-                                    ctx,
-                                    policy,
-                                    concurrency_manager,
-                                );
-                            }
-                        }
-                        Err(err) => {
-                            warn!("Tag invalidation check failed: {err:?}");
-                            let mut ctx = without_refill(ctx);
-                            ctx.set_status(CacheStatus::Miss);
-                            return self.transition_to_upstream(ctx, policy, concurrency_manager);
-                        }
-                        _ => {}
-                    }
+        // The creation time of an entry that this request cannot use
+        let mut refused = None;
+        if let Some(cached_value) = cached {
+            let created = cached_value.created();
+            // Check tag invalidation BEFORE TTL-based cache state.
+            let cache_state = if invalidated_by_tags(created, tag_invalidation) {
+                CacheState::Expired(cached_value)
+            } else {
+                cached_value.cache_state()
+            };
+            ctx.set_status(CacheStatus::Hit);
+
+            match cache_state {
+                CacheState::Actual(value) if ctx.read_mode() == ReadMode::Refill => {
+                    let cache_key = self.cache_key;
+                    let update_cache_future = Box::pin(async move {
+                        let update_result = backend.set::<Res>(&cache_key, &value, &mut ctx).await;
+                        let response = Res::from_cached(value.into_inner()).await;
+                        (update_result, response, ctx)
+                    });
+                    return PollCacheTransition::UpdateCache {
+                        update_cache_future,
+                    };
                 }
-
-                let cache_state = cached_value.cache_state();
-                ctx.set_status(CacheStatus::Hit);
-
-                match cache_state {
-                    CacheState::Actual(value) => {
-                        if ctx.read_mode() == ReadMode::Refill {
-                            let cache_key = self.cache_key;
-                            let update_cache_future = Box::pin(async move {
-                                let update_result =
-                                    backend.set::<Res>(&cache_key, &value, &mut ctx).await;
-                                let response = Res::from_cached(value.into_inner()).await;
-                                (update_result, response, ctx)
-                            });
-                            PollCacheTransition::UpdateCache {
-                                update_cache_future,
-                            }
-                        } else {
-                            let cache_key = self.cache_key;
-                            // Zero-cost conversion using GAT - no boxing!
-                            let response_future =
-                                ConvertResponseFuture::new(value.into_inner(), ctx);
-                            PollCacheTransition::ConvertResponse {
-                                response_future,
-                                cache_key,
-                            }
-                        }
-                    }
-                    CacheState::Stale(value) => {
-                        let cache_key = self.cache_key;
-                        let request = self.request;
-                        let upstream = self.upstream;
-                        // A revalidation writes a new entry
-                        let ctx = without_refill(ctx);
+                CacheState::Actual(value) => {
+                    return PollCacheTransition::ConvertResponse {
                         // Zero-cost conversion using GAT - no boxing!
-                        let response_future = ConvertResponseFuture::new(value.into_inner(), ctx);
-                        PollCacheTransition::HandleStale {
-                            response_future,
-                            request,
-                            cache_key,
-                            upstream,
-                        }
-                    }
-                    CacheState::Expired(_value) => {
-                        let mut ctx = without_refill(ctx);
-                        ctx.set_status(CacheStatus::Miss);
-                        self.transition_to_upstream(ctx, policy, concurrency_manager)
-                    }
+                        response_future: ConvertResponseFuture::new(value.into_inner(), ctx),
+                        cache_key: self.cache_key,
+                    };
+                }
+                CacheState::Stale(value) => {
+                    // A revalidation writes a new entry
+                    let ctx = without_refill(ctx);
+                    return PollCacheTransition::HandleStale {
+                        // Zero-cost conversion using GAT - no boxing!
+                        response_future: ConvertResponseFuture::new(value.into_inner(), ctx),
+                        request: self.request,
+                        cache_key: self.cache_key,
+                        upstream: self.upstream,
+                    };
+                }
+                CacheState::Expired(_) => {
+                    ctx = without_refill(ctx);
+                    ctx.set_status(CacheStatus::Miss);
+                    refused = Some(created);
                 }
             }
-            None => self.transition_to_upstream(ctx, policy, concurrency_manager),
         }
-    }
 
-    /// Helper to transition to upstream based on concurrency policy.
-    fn transition_to_upstream<Res, C>(
-        self,
-        ctx: BoxContext,
-        policy: &PolicyConfig,
-        concurrency_manager: &C,
-    ) -> PollCacheTransition<Res, Req, U>
-    where
-        Res: CacheableResponse,
-        U: Upstream<Req, Response = Res>,
-        C: ConcurrencyManager<Res>,
-    {
-        let access = UpstreamAccess::ask(
-            self.request,
-            self.upstream,
-            &self.cache_key,
-            policy,
-            concurrency_manager,
-            &self.span,
-        );
-        match access {
-            UpstreamAccess::Call {
-                upstream_future,
-                permit,
-            } => PollCacheTransition::PollUpstream {
-                upstream_future,
-                permit,
-                ctx,
-                cache_key: self.cache_key,
-            },
-            UpstreamAccess::Wait {
-                await_response_future,
-                request,
-                upstream,
-            } => PollCacheTransition::AwaitResponse {
-                await_response_future,
-                request,
-                ctx,
-                cache_key: self.cache_key,
-                upstream,
-            },
-        }
-    }
-}
-
-/// How a request without a stored response gets one: it calls the upstream, or it waits
-/// for a request that does.
-enum UpstreamAccess<Res, Req, U>
-where
-    Res: CacheableResponse,
-    U: Upstream<Req, Response = Res>,
-{
-    Call {
-        upstream_future: U::Future,
-        permit: Permit<Res::Cached>,
-    },
-    Wait {
-        await_response_future: AwaitResponseFuture<Res>,
-        request: Req,
-        upstream: U,
-    },
-}
-
-impl<Res, Req, U> UpstreamAccess<Res, Req, U>
-where
-    Res: CacheableResponse,
-    U: Upstream<Req, Response = Res>,
-{
-    /// Asks the concurrency manager, if the policy limits concurrency, and records its
-    /// decision to `span`.
-    fn ask<C>(
-        request: Req,
-        upstream: U,
-        cache_key: &CacheKey,
-        policy: &PolicyConfig,
-        concurrency_manager: &C,
-        span: &Span,
-    ) -> Self
-    where
-        C: ConcurrencyManager<Res>,
-    {
         let (decision, permit) = match policy {
             PolicyConfig::Enabled(EnabledCacheConfig {
                 concurrency: Some(concurrency),
                 ..
-            }) => match concurrency_manager.check(cache_key, *concurrency) {
+            }) => match concurrency_manager.check(&self.cache_key, *concurrency, refused) {
                 ConcurrencyDecision::Proceed(permit) => ("proceed", Some(permit)),
                 ConcurrencyDecision::ProceedWithoutPermit => ("proceed_without_permit", None),
+                ConcurrencyDecision::Hit(cache_value) => {
+                    self.span.record("concurrency.decision", "hit");
+                    return PollCacheTransition::PollCache {
+                        poll_cache: PollCacheWithTagsFuture::in_flight(
+                            backend,
+                            cache_value,
+                            ctx,
+                            request_tags,
+                            policy.tag_invalidation_enabled(),
+                        ),
+                        request: self.request,
+                        cache_key: self.cache_key,
+                        upstream: self.upstream,
+                    };
+                }
                 ConcurrencyDecision::Await(await_response_future) => {
-                    span.record("concurrency.decision", "await");
-                    return Self::Wait {
+                    self.span.record("concurrency.decision", "await");
+                    return PollCacheTransition::AwaitResponse {
                         await_response_future,
-                        request,
-                        upstream,
+                        request: self.request,
+                        ctx,
+                        cache_key: self.cache_key,
+                        upstream: self.upstream,
                     };
                 }
             },
-            _ => ("disabled", None),
+            PolicyConfig::Enabled(_) | PolicyConfig::Disabled => ("disabled", None),
         };
-        span.record("concurrency.decision", decision);
-        Self::Call {
-            upstream_future: upstream.call(request),
+        self.span.record("concurrency.decision", decision);
+        PollCacheTransition::PollUpstream {
+            upstream_future: self.upstream.call(self.request),
             permit,
+            ctx,
+            cache_key: self.cache_key,
+        }
+    }
+}
+
+/// Whether the tags expire an entry created at `created`. A failed check expires it too.
+fn invalidated_by_tags(
+    created: DateTime<Utc>,
+    tag_invalidation: Option<TagInvalidationResult>,
+) -> bool {
+    match tag_invalidation {
+        None => false,
+        Some(Ok(timestamps)) => {
+            let invalidated = expired_by_tags(created, timestamps.values().copied());
+            if invalidated {
+                debug!(
+                    "Cache entry invalidated by tag (created={}, latest_tag_ts={:?})",
+                    created,
+                    timestamps.values().max()
+                );
+            }
+            invalidated
+        }
+        Some(Err(err)) => {
+            warn!("Tag invalidation check failed: {err:?}");
+            true
         }
     }
 }
@@ -1432,81 +1402,36 @@ impl<Req, U> AwaitResponse<Req, U> {
 
     /// Transition from AwaitResponse state after future completes.
     ///
-    /// On success, returns the response directly. When every leading request was
-    /// cancelled, asks the concurrency manager again: one waiter takes over, the others
-    /// wait for it. On any other concurrency error, falls back to calling upstream.
-    pub fn transition<Res, C>(
-        self,
-        result: Result<Res, ConcurrencyError>,
-        policy: &PolicyConfig,
-        concurrency_manager: &C,
-    ) -> AwaitResponseTransition<Res, Req, U>
+    /// Returns the response of a leading request. When the leading requests were
+    /// cancelled, or have no response to share, this request calls the upstream.
+    pub fn transition<Res>(self, awaited: Awaited<Res>) -> AwaitResponseTransition<Res, Req, U>
     where
         Res: CacheableResponse,
         U: Upstream<Req, Response = Res>,
-        C: ConcurrencyManager<Res>,
     {
-        let ctx = self.ctx;
-
-        let access = match result {
-            Ok(response) => {
+        let permit = match awaited {
+            Awaited::Response(response) => {
                 return AwaitResponseTransition::Response(Response {
                     response,
-                    ctx,
+                    ctx: self.ctx,
                     span: Span::none(),
                 });
             }
-            Err(ConcurrencyError::Cancelled) => {
-                debug!("The leading request was cancelled, asking for a permit again");
-                UpstreamAccess::ask(
-                    self.request,
-                    self.upstream,
-                    &self.cache_key,
-                    policy,
-                    concurrency_manager,
-                    &self.span,
-                )
+            Awaited::Lead(permit) => {
+                debug!("The leading request was cancelled, this request takes over");
+                self.span.record("concurrency.decision", "proceed");
+                Some(permit)
             }
-            Err(ConcurrencyError::Lagged(n)) => {
-                debug!(
-                    "Concurrency channel lagged by {} messages, falling back to upstream",
-                    n
-                );
-                UpstreamAccess::Call {
-                    upstream_future: self.upstream.call(self.request),
-                    permit: None,
-                }
-            }
-            Err(ConcurrencyError::Closed) => {
+            Awaited::NotShared => {
                 debug!("The leading request has no response to share, falling back to upstream");
-                UpstreamAccess::Call {
-                    upstream_future: self.upstream.call(self.request),
-                    permit: None,
-                }
+                None
             }
         };
-
-        match access {
-            UpstreamAccess::Call {
-                upstream_future,
-                permit,
-            } => AwaitResponseTransition::PollUpstream {
-                upstream_future,
-                permit,
-                ctx,
-                cache_key: self.cache_key,
-            },
-            UpstreamAccess::Wait {
-                await_response_future,
-                request,
-                upstream,
-            } => AwaitResponseTransition::AwaitResponse {
-                await_response_future,
-                request,
-                ctx,
-                cache_key: self.cache_key,
-                upstream,
-            },
+        AwaitResponseTransition::PollUpstream {
+            upstream_future: self.upstream.call(self.request),
+            permit,
+            ctx: self.ctx,
+            cache_key: self.cache_key,
         }
     }
 }

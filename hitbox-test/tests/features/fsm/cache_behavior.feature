@@ -363,14 +363,67 @@ Feature: Cache FSM Behavior
     And all responses should equal 100
     And cache should contain value 100
     And FSM states for each request should be:
-      | Request 1                                    | Request 2                                   | Request 3               |
-      | Initial                                      | Initial                                     | Initial                 |
-      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                     | CheckRequestCachePolicy |
-      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = await}    | PollCache               |
-      | PollUpstream                                 | AwaitResponse                               | ConvertResponse         |
-      | CheckResponseCachePolicy                     | Response                                    | Response                |
-      | UpdateCache                                  |                                             |                         |
-      | Response                                     |                                             |                         |
+      | Request 1                                    | Request 2                              | Request 3               |
+      | Initial                                      | Initial                                | Initial                 |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                | CheckRequestCachePolicy |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = hit} | PollCache               |
+      | PollUpstream                                 | PollCache                              | ConvertResponse         |
+      | CheckResponseCachePolicy                     | ConvertResponse                        | Response                |
+      | UpdateCache                                  | Response                               |                         |
+      | Response                                     |                                        |                         |
+
+  # The response of request 1 is stale at 250ms, and its write ends at 450ms
+  @fsm @miss @dogpile @stale @slow-write
+  Scenario: Request during the cache write revalidates a stale response
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And cache is empty
+    And responses are stale after 50ms
+    And stale policy is "Revalidate"
+    And concurrency limit is 1
+    And upstream response delay is 200ms
+    And cache write takes 250ms
+    And request delay between concurrent requests is 350ms
+    When 2 requests are made with value 100
+    Then upstream should be called 2 times
+    And all responses should equal 100
+    And FSM states for each request should be:
+      | Request 1                                    | Request 2                              |
+      | Initial                                      | Initial                                |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = hit} |
+      | PollUpstream                                 | PollCache                              |
+      | CheckResponseCachePolicy                     | HandleStale                            |
+      | UpdateCache                                  | PollUpstream                           |
+      | Response                                     | CheckResponseCachePolicy               |
+      |                                              | UpdateCache                            |
+      |                                              | Response                               |
+
+  @fsm @miss @dogpile @expired @slow-write
+  Scenario: Request during the cache write does not get an expired response
+    Given cache policy is "Enabled"
+    And request is cacheable
+    And response is cacheable
+    And cache is empty
+    And responses expire after 50ms
+    And concurrency limit is 1
+    And upstream response delay is 200ms
+    And cache write takes 250ms
+    And request delay between concurrent requests is 350ms
+    When 2 requests are made with value 100
+    Then upstream should be called 2 times
+    And all responses should equal 100
+    And FSM states for each request should be:
+      | Request 1                                    | Request 2                                  |
+      | Initial                                      | Initial                                    |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                    |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = hit}     |
+      | PollUpstream                                 | PollCache {concurrency.decision = proceed} |
+      | CheckResponseCachePolicy                     | PollUpstream                               |
+      | UpdateCache                                  | CheckResponseCachePolicy                   |
+      | Response                                     | UpdateCache                                |
+      |                                              | Response                                   |
 
   # =============================================================================
   # Cache Miss - Dogpile Prevention: Non-cacheable Response
@@ -465,35 +518,6 @@ Feature: Cache FSM Behavior
       |                                              | CheckResponseCachePolicy                     | Response                                    |
       |                                              | UpdateCache                                  |                                             |
       |                                              | Response                                     |                                             |
-
-  # =============================================================================
-  # Cache Miss - Dogpile Prevention: Await Broadcast Lagged
-  # Note: These scenarios require special setup to force channel lagged
-  # =============================================================================
-
-  @fsm @miss @dogpile @await @broadcast-lagged @allow.failed
-  Scenario: Waiter falls back to upstream when channel lagged - response non-cacheable
-    Given cache policy is "Enabled"
-    And request is cacheable
-    And response is non-cacheable
-    And cache is empty
-    And concurrency limit is 1
-    And broadcast channel will lag
-    When 2 requests are made with value 100
-    Then upstream should be called 2 times
-    And all responses should equal 100
-
-  @fsm @miss @dogpile @await @broadcast-lagged @allow.failed
-  Scenario: Waiter falls back to upstream when channel lagged - response cacheable
-    Given cache policy is "Enabled"
-    And request is cacheable
-    And response is cacheable
-    And cache is empty
-    And concurrency limit is 1
-    And broadcast channel will lag
-    When 2 requests are made with value 100
-    Then upstream should be called 2 times
-    And all responses should equal 100
 
   # =============================================================================
   # Cache Hit - Actual/Fresh
@@ -681,34 +705,6 @@ Feature: Cache FSM Behavior
     Then upstream should be called 1 time
     And all responses should equal 100
     And cache should contain value 100
-
-  # =============================================================================
-  # Cache Hit - Expired, Dogpile Prevention: Await Lagged
-  # =============================================================================
-
-  @fsm @hit @expired @dogpile @await @broadcast-lagged @allow.failed
-  Scenario: Expired cache - waiter falls back when channel lagged - response non-cacheable
-    Given cache policy is "Enabled"
-    And request is cacheable
-    And response is non-cacheable
-    And cache contains expired value 200
-    And concurrency limit is 1
-    And broadcast channel will lag
-    When 2 requests are made with value 100
-    Then upstream should be called 2 times
-    And all responses should equal 100
-
-  @fsm @hit @expired @dogpile @await @broadcast-lagged @allow.failed
-  Scenario: Expired cache - waiter falls back when channel lagged - response cacheable
-    Given cache policy is "Enabled"
-    And request is cacheable
-    And response is cacheable
-    And cache contains expired value 200
-    And concurrency limit is 1
-    And broadcast channel will lag
-    When 2 requests are made with value 100
-    Then upstream should be called 2 times
-    And all responses should equal 100
 
   # =============================================================================
   # Concurrency Limit Variations

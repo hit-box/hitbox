@@ -211,6 +211,13 @@ where
         ctx: BoxContext,
         cache_key: CacheKey,
     },
+    /// Cache miss/expired, but another request stores a response now - poll it as a hit
+    PollCache {
+        poll_cache: PollCacheWithTagsFuture<Res::Cached>,
+        request: Req,
+        cache_key: CacheKey,
+        upstream: U,
+    },
     /// Cache miss/expired with concurrency - await another request's response
     AwaitResponse {
         await_response_future: AwaitResponseFuture<Res>,
@@ -278,6 +285,15 @@ where
                     state: Some(state),
                 }
             }
+            PollCacheTransition::PollCache {
+                poll_cache,
+                request,
+                cache_key,
+                upstream,
+            } => State::PollCache {
+                poll_cache,
+                state: Some(PollCache::new(request, cache_key, upstream, parent)),
+            },
             PollCacheTransition::AwaitResponse {
                 await_response_future,
                 request,
@@ -305,6 +321,7 @@ where
             Self::ConvertResponse { .. } => f.write_str("PollCacheTransition::ConvertResponse"),
             Self::HandleStale { .. } => f.write_str("PollCacheTransition::HandleStale"),
             Self::PollUpstream { .. } => f.write_str("PollCacheTransition::PollUpstream"),
+            Self::PollCache { .. } => f.write_str("PollCacheTransition::PollCache"),
             Self::AwaitResponse { .. } => f.write_str("PollCacheTransition::AwaitResponse"),
         }
     }
@@ -436,14 +453,6 @@ where
         ctx: BoxContext,
         cache_key: CacheKey,
     },
-    /// Another request took over from a cancelled one - await its response
-    AwaitResponse {
-        await_response_future: AwaitResponseFuture<Res>,
-        request: Req,
-        ctx: BoxContext,
-        cache_key: CacheKey,
-        upstream: U,
-    },
 }
 
 impl<Res, Req, U> AwaitResponseTransition<Res, Req, U>
@@ -484,18 +493,6 @@ where
                     state: Some(state),
                 }
             }
-            AwaitResponseTransition::AwaitResponse {
-                await_response_future,
-                request,
-                ctx,
-                cache_key,
-                upstream,
-            } => State::AwaitResponse {
-                await_response_future,
-                state: Some(AwaitResponse::new(
-                    request, ctx, cache_key, upstream, parent,
-                )),
-            },
         }
     }
 }
@@ -509,7 +506,6 @@ where
         match self {
             Self::Response(_) => f.write_str("AwaitResponseTransition::Response"),
             Self::PollUpstream { .. } => f.write_str("AwaitResponseTransition::PollUpstream"),
-            Self::AwaitResponse { .. } => f.write_str("AwaitResponseTransition::AwaitResponse"),
         }
     }
 }

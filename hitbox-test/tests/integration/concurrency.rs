@@ -1,21 +1,29 @@
 //! Requests that share one upstream call for a key, through the plain cache future. When
 //! the leading request is cancelled, one waiter takes over, and a late leader never
-//! touches the requests that came after its own group. A response is there for each
-//! request until the cache has it.
+//! touches the requests that came after its own group. A response that the cache stores
+//! now is a cache hit: the stale policy, the expiry and the tags apply to it.
 
+use std::collections::HashMap;
 use std::future::pending;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::marker::PhantomData;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use futures::future::BoxFuture;
 use futures::{FutureExt, poll};
 use hitbox::concurrency::BroadcastConcurrencyManager;
 use hitbox::fsm::CacheFuture;
-use hitbox::policy::{ConcurrencyLimit, PolicyConfig};
-use hitbox::{CacheKey, CacheValue, DisabledOffload, KeyScope, Neutral, Predicate, Raw, Upstream};
+use hitbox::policy::{ConcurrencyLimit, PolicyConfig, PolicyConfigBuilder, StalePolicy};
+use hitbox::tag::{CacheTag, TagExtractor};
+use hitbox::{
+    CacheContext, CacheKey, CacheStatus, CacheValue, ExtractorRejected, KeyScope, Neutral,
+    Predicate, Raw, ResponseSource, Upstream,
+};
 use hitbox_backend::{Backend, BackendError, BackendResult, CacheBackend, DeleteStatus};
-use hitbox_core::{PredicateFailed, PredicateResult};
+use hitbox_core::{Offload, PredicateFailed, PredicateResult, SmolStr};
 use hitbox_moka::MokaBackend;
 use hitbox_test::fsm::world::{
     ConfigurableResponsePredicate, FSM_NAMESPACE, FixedKeyExtractor, SimpleRequest, SimpleResponse,
@@ -23,6 +31,9 @@ use hitbox_test::fsm::world::{
 };
 use tokio::sync::{Semaphore, oneshot};
 use tokio::task::{JoinHandle, yield_now};
+
+const REQUEST_TAG: &str = "request tag";
+const RESPONSE_TAG: &str = "response tag";
 
 /// An upstream whose calls the test answers one by one, in the order of the calls.
 #[derive(Clone, Default)]
@@ -108,9 +119,57 @@ impl Backend for HeldWrites {
     async fn remove(&self, key: &CacheKey) -> BackendResult<DeleteStatus> {
         self.backend.remove(key).await
     }
+
+    async fn invalidate(&self, tag: &CacheTag) -> BackendResult<()> {
+        self.backend.invalidate(tag).await
+    }
+
+    async fn invalidated(
+        &self,
+        tags: &[CacheTag],
+    ) -> BackendResult<HashMap<CacheTag, DateTime<Utc>>> {
+        self.backend.invalidated(tags).await
+    }
 }
 
 impl CacheBackend for HeldWrites {}
+
+/// Gives each request or response one tag.
+struct OneTag<S> {
+    tag: CacheTag,
+    subject: PhantomData<fn() -> S>,
+}
+
+impl<S> OneTag<S> {
+    fn new(tag: &str) -> Self {
+        Self {
+            tag: CacheTag::new(tag),
+            subject: PhantomData,
+        }
+    }
+}
+
+#[async_trait]
+impl<S: Send + 'static> TagExtractor for OneTag<S> {
+    type Subject = S;
+
+    async fn extract_tags(&self, subject: S) -> Result<(S, Vec<CacheTag>), ExtractorRejected<S>> {
+        Ok((subject, vec![self.tag.clone()]))
+    }
+}
+
+/// Counts the background refreshes and runs none.
+#[derive(Clone, Default)]
+struct CountRefreshes(Arc<AtomicUsize>);
+
+impl Offload<'static> for CountRefreshes {
+    fn spawn<F>(&self, _kind: impl Into<SmolStr>, _future: F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+}
 
 fn cache() -> MokaBackend {
     MokaBackend::builder().max_entries(10).build()
@@ -123,6 +182,7 @@ struct Requests<P, B = MokaBackend> {
     manager: Arc<BroadcastConcurrencyManager<SimpleResponse>>,
     response_predicate: Arc<P>,
     policy: Arc<PolicyConfig>,
+    refreshes: CountRefreshes,
 }
 
 impl<P> Requests<P>
@@ -147,24 +207,36 @@ where
             manager: Arc::new(BroadcastConcurrencyManager::new()),
             response_predicate: Arc::new(response_predicate),
             policy: Arc::new(PolicyConfig::builder().concurrency(limit).build()),
+            refreshes: CountRefreshes::default(),
         }
     }
 
     /// A request that runs only when the test polls it.
     fn request(&self) -> BoxFuture<'static, u32> {
-        let future = CacheFuture::new(
+        let request = self.request_with_context();
+        Box::pin(async move { request.await.0 })
+    }
+
+    /// Returns what the cache said about the response too.
+    fn request_with_context(&self) -> BoxFuture<'static, (u32, CacheContext)> {
+        let future = CacheFuture::new_with_tags(
             self.backend.clone(),
             SimpleRequest(1),
             self.upstream.clone(),
             Neutral::<SimpleRequest>::new(),
             self.response_predicate.clone(),
             FixedKeyExtractor { reject: false },
+            OneTag::<SimpleRequest>::new(REQUEST_TAG),
+            OneTag::<SimpleResponse>::new(RESPONSE_TAG),
             self.policy.clone(),
-            DisabledOffload,
+            self.refreshes.clone(),
             self.manager.clone(),
         )
         .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0);
-        Box::pin(async move { future.await.0.0 })
+        Box::pin(async move {
+            let (response, context) = future.await;
+            (response.0, context)
+        })
     }
 
     /// Starts a request and runs it until it waits.
@@ -398,6 +470,98 @@ async fn a_request_during_the_cache_write_gets_the_response() {
     assert!(hit.is_finished());
     assert_eq!(hit.await.unwrap(), 7);
     assert_eq!(requests.upstream.calls(), 1);
+}
+
+/// Requests whose first one, also returned, has the response 1 and stores it now.
+async fn during_the_write(
+    policy: impl FnOnce(PolicyConfigBuilder) -> PolicyConfigBuilder,
+) -> (
+    Requests<ConfigurableResponsePredicate, HeldWrites>,
+    JoinHandle<u32>,
+) {
+    let mut requests = Requests::with_backend(HeldWrites::new(), 1, stored());
+    let builder = PolicyConfig::builder()
+        .concurrency(ConcurrencyLimit::new(1).unwrap())
+        .ttl(Duration::from_secs(60));
+    requests.policy = Arc::new(policy(builder).build());
+    let leader = requests.start().await;
+    requests.upstream.answer(0, 1);
+    settle().await;
+    assert!(!leader.is_finished(), "the cache still stores the response");
+    (requests, leader)
+}
+
+/// The next request cannot use the response that the cache stores now. It calls the
+/// upstream, and the one after it waits for the new response.
+async fn the_response_is_refused(
+    requests: Requests<ConfigurableResponsePredicate, HeldWrites>,
+    old: JoinHandle<u32>,
+) {
+    let new = requests.start().await;
+    assert_eq!(requests.upstream.calls(), 2);
+    let waiter = requests.start().await;
+    assert!(!waiter.is_finished());
+    assert_eq!(requests.upstream.calls(), 2, "the limit still holds");
+
+    requests.upstream.answer(1, 2);
+    assert_eq!(waiter.await.unwrap(), 2);
+    requests.backend.gate.add_permits(2);
+    assert_eq!(old.await.unwrap(), 1);
+    assert_eq!(new.await.unwrap(), 2);
+}
+
+#[tokio::test]
+async fn a_response_during_the_cache_write_is_a_hit() {
+    let (requests, _leader) = during_the_write(|policy| policy).await;
+    let (response, context) = requests.request_with_context().await;
+    assert_eq!(response, 1);
+    assert_eq!(context.status, CacheStatus::Hit);
+    assert_eq!(context.source, ResponseSource::Upstream);
+    assert_eq!(requests.upstream.calls(), 1);
+}
+
+#[tokio::test]
+async fn an_expired_response_is_refused_during_the_cache_write() {
+    let (requests, leader) = during_the_write(|policy| policy.ttl(Duration::ZERO)).await;
+    the_response_is_refused(requests, leader).await;
+}
+
+#[tokio::test]
+async fn an_invalidated_tag_refuses_the_response_during_the_cache_write() {
+    for tag in [REQUEST_TAG, RESPONSE_TAG] {
+        let (requests, leader) = during_the_write(|policy| policy).await;
+        assert_eq!(requests.request().await, 1, "the tags are valid");
+
+        let tag = CacheTag::new(tag);
+        requests.backend.invalidate(&tag).await.unwrap();
+        the_response_is_refused(requests, leader).await;
+    }
+}
+
+#[tokio::test]
+async fn the_stale_policy_applies_during_the_cache_write() {
+    let stale = |stale_policy| {
+        during_the_write(move |policy| policy.stale(Duration::ZERO).stale_policy(stale_policy))
+    };
+
+    let (requests, _leader) = stale(StalePolicy::Return).await;
+    let (response, context) = requests.request_with_context().await;
+    assert_eq!((response, context.status), (1, CacheStatus::Stale));
+    assert_eq!(requests.refreshes.0.load(Ordering::SeqCst), 0);
+    assert_eq!(requests.upstream.calls(), 1);
+
+    let (requests, _leader) = stale(StalePolicy::OffloadRevalidate).await;
+    let (response, context) = requests.request_with_context().await;
+    assert_eq!((response, context.status), (1, CacheStatus::Stale));
+    assert_eq!(requests.refreshes.0.load(Ordering::SeqCst), 1);
+
+    let (requests, _leader) = stale(StalePolicy::Revalidate).await;
+    let late = requests.start().await;
+    assert!(!late.is_finished());
+    assert_eq!(requests.upstream.calls(), 2);
+    requests.upstream.answer(1, 2);
+    requests.backend.gate.add_permits(2);
+    assert_eq!(late.await.unwrap(), 2);
 }
 
 /// Starts a request after `end` ended the cache write of the request that leads.

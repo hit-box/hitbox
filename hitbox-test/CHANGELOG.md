@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- FSM scenarios for requests that come while a slow cache stores the response ([#370](https://github.com/hit-box/hitbox/pull/370))
+- FSM scenarios for requests that come while a slow cache stores the response, also a stale or expired one; the scenarios for a lagging broadcast channel are gone, as the channel no longer lags ([#370](https://github.com/hit-box/hitbox/pull/370))
 - Backend tests compare expire times to the millisecond and check that a write replaces the old times and tags ([#364](https://github.com/hit-box/hitbox/pull/364))
 - BDD scenario for invalidation by a tag from a jq string ([#363](https://github.com/hit-box/hitbox/pull/363))
 - FSM scenarios for upstream errors and the `Revalidate` stale policy, with error predicates that match or fail on demand ([#352](https://github.com/hit-box/hitbox/pull/352))

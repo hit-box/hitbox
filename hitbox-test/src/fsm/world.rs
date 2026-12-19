@@ -124,7 +124,7 @@ impl CacheableResponse for SimpleResponse {
         predicates: P,
         error_predicates: EP,
         tag_extractor: Option<TE>,
-        _config: &EntityPolicyConfig,
+        config: &EntityPolicyConfig,
     ) -> (ResponseCachePolicy<Self>, Vec<CacheTag>)
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
@@ -149,7 +149,7 @@ impl CacheableResponse for SimpleResponse {
                     None => (response, Vec::new()),
                 };
                 (
-                    ResponseCachePolicy::Cacheable(CacheValue::new(response.0, None, None)),
+                    ResponseCachePolicy::Cacheable(CacheValue::from_config(response.0, config)),
                     tags,
                 )
             }

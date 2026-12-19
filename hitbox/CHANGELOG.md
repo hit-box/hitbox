@@ -16,6 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `hitbox::tag` module re-exporting the tag primitives, and `TagInvalidation` in `hitbox::policy` ([#280](https://github.com/hit-box/hitbox/pull/280))
 
 ### Changed
+- **Breaking:** `ConcurrencyDecision` has a `Hit` variant for a response that is being stored, and `ConcurrencyManager::check` takes the creation time of a response that the request refused. `ConcurrencyDecision::Await` gives an `Awaited`, which replaces `ConcurrencyError`. The FSM holds a `ConcurrencyPermit` until the cache write ends ([#370](https://github.com/hit-box/hitbox/pull/370))
 - **Breaking:** `ConcurrencyDecision::Proceed` holds a `ConcurrencyPermit`, which takes over `resolve` and `cleanup` (now `close`) of `ConcurrencyManager`; a permit that is dropped means a cancelled request ([#365](https://github.com/hit-box/hitbox/pull/365))
 - **Breaking:** the re-exported `PredicateResult` has the variants `Match` and `NoMatch` (were `Cacheable` and `NonCacheable`) ([#353](https://github.com/hit-box/hitbox/pull/353))
 - **Breaking:** `Config` and `ConfigBuilder` gain a type parameter for the error predicate, and `CacheFuture` a defaulted one; `CacheFuture::revalidate` takes the error predicates ([#352](https://github.com/hit-box/hitbox/pull/352))
@@ -27,9 +28,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop the unused `hitbox-moka` dev-dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
 
 ### Fixed
-- Requests that come while a response is being stored get this response: a busy key with a concurrency limit of 1 could call the upstream twice on each expiry. A waiter that wakes late after a cancelled request shares the response of the new one. A `ConcurrencyPermit` is held until the cache write ends ([#370](https://github.com/hit-box/hitbox/pull/370))
+- A response that is being stored is a cache hit for new requests, with its expiry, stale policy and tags: a busy key with a concurrency limit of 1 could call the upstream twice on each expiry. Waiters of a cancelled request always share the response of the one that takes over ([#370](https://github.com/hit-box/hitbox/pull/370))
 - A response of the upstream after a hit on a lower layer of `CompositionBackend` (tag invalidated, stale or expired entry) is stored in every layer; behind a trait object it was not stored at all ([#366](https://github.com/hit-box/hitbox/pull/366))
-- Requests that wait for a cancelled one no longer hang: one of them takes over and the others wait for it (`ConcurrencyError::Cancelled`); a late request no longer answers the waiters of a newer one ([#365](https://github.com/hit-box/hitbox/pull/365))
+- Requests that wait for a cancelled one no longer hang: one of them takes over and the others wait for it; a late request no longer answers the waiters of a newer one ([#365](https://github.com/hit-box/hitbox/pull/365))
 - `ConfigBuilder::error_predicate()` docs: a jq check needs a content type check and a size limit before it ([#358](https://github.com/hit-box/hitbox/pull/358))
 - `OffloadManager` tracks each registered task until its future is dropped: `wait_all` no longer hangs when its last task ends during the check, panics, or is cancelled before its first poll, a task cancelled before its first poll never runs and frees its key only once its future is dropped, and with deduplication off every task under one key is waited for, counted and cancelled ([#355](https://github.com/hit-box/hitbox/pull/355))
 - A cache write that fails, because the backend can't encode or store the value, is logged at warn level instead of being dropped silently ([#310](https://github.com/hit-box/hitbox/pull/310))

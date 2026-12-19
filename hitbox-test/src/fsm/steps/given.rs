@@ -93,6 +93,18 @@ fn stale_policy(world: &mut FsmWorld, policy: String) -> Result<(), Error> {
     Ok(())
 }
 
+#[given(expr = "responses are stale after {int}ms")]
+fn stale_after(world: &mut FsmWorld, stale_ms: u64) -> Result<(), Error> {
+    world.config.stale = Some(Duration::from_millis(stale_ms));
+    Ok(())
+}
+
+#[given(expr = "responses expire after {int}ms")]
+fn expire_after(world: &mut FsmWorld, ttl_ms: u64) -> Result<(), Error> {
+    world.config.ttl = Some(Duration::from_millis(ttl_ms));
+    Ok(())
+}
+
 #[given(expr = "key extractor rejects the key")]
 fn key_rejected(world: &mut FsmWorld) -> Result<(), Error> {
     world.config.key_rejected = true;
@@ -186,19 +198,6 @@ fn request_cancelled(world: &mut FsmWorld, request: usize, after_ms: u64) -> Res
     world
         .cancel_after
         .insert(index, Duration::from_millis(after_ms));
-    Ok(())
-}
-
-// =============================================================================
-// Broadcast Channel Error Simulation Steps (for edge cases)
-// Note: These are placeholders - actual implementation would require
-// injecting mock concurrency managers
-// =============================================================================
-
-#[given(expr = "broadcast channel will lag")]
-fn broadcast_will_lag(_world: &mut FsmWorld) -> Result<(), Error> {
-    // TODO: This requires injecting a mock concurrency manager
-    // that forces channel lagged behavior
     Ok(())
 }
 
