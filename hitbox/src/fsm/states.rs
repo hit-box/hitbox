@@ -745,7 +745,8 @@ impl<T> CheckResponseCachePolicy<T> {
 
         match policy {
             ResponseCachePolicy::Cacheable(cache_value) => {
-                if let Some(permit) = self.permit {
+                let mut permit = self.permit;
+                if let Some(permit) = &mut permit {
                     permit.resolve(&cache_value);
                 }
                 let cache_key = self.cache_key;
@@ -760,6 +761,8 @@ impl<T> CheckResponseCachePolicy<T> {
                 let update_cache_future = Box::pin(async move {
                     let update_cache_result =
                         backend.set::<Res>(&cache_key, &cache_value, &mut ctx).await;
+                    // Until now a new request got the response from the permit
+                    drop(permit);
                     let upstream_result = Res::from_cached(cache_value.into_inner()).await;
                     (update_cache_result, upstream_result, ctx)
                 });

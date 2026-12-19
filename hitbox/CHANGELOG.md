@@ -27,6 +27,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Drop the unused `hitbox-moka` dev-dependency ([#315](https://github.com/hit-box/hitbox/pull/315))
 
 ### Fixed
+- Requests that come while a response is being stored get this response: a busy key with a concurrency limit of 1 could call the upstream twice on each expiry. A waiter that wakes late after a cancelled request shares the response of the new one. A `ConcurrencyPermit` is held until the cache write ends ([#370](https://github.com/hit-box/hitbox/pull/370))
 - A response of the upstream after a hit on a lower layer of `CompositionBackend` (tag invalidated, stale or expired entry) is stored in every layer; behind a trait object it was not stored at all ([#366](https://github.com/hit-box/hitbox/pull/366))
 - Requests that wait for a cancelled one no longer hang: one of them takes over and the others wait for it (`ConcurrencyError::Cancelled`); a late request no longer answers the waiters of a newer one ([#365](https://github.com/hit-box/hitbox/pull/365))
 - `ConfigBuilder::error_predicate()` docs: a jq check needs a content type check and a size limit before it ([#358](https://github.com/hit-box/hitbox/pull/358))

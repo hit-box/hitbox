@@ -1,6 +1,7 @@
-//! A request that leads the upstream call for a key and is cancelled, through the
-//! plain cache future: one waiter takes over, and a late leader never touches the
-//! requests that came after its own group.
+//! Requests that share one upstream call for a key, through the plain cache future. When
+//! the leading request is cancelled, one waiter takes over, and a late leader never
+//! touches the requests that came after its own group. A response is there for each
+//! request until the cache has it.
 
 use std::future::pending;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -8,18 +9,19 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use futures::future::BoxFuture;
-use hitbox::backend::Backend;
+use futures::{FutureExt, poll};
 use hitbox::concurrency::BroadcastConcurrencyManager;
 use hitbox::fsm::CacheFuture;
 use hitbox::policy::{ConcurrencyLimit, PolicyConfig};
-use hitbox::{DisabledOffload, KeyScope, Neutral, Predicate, Upstream};
+use hitbox::{CacheKey, CacheValue, DisabledOffload, KeyScope, Neutral, Predicate, Raw, Upstream};
+use hitbox_backend::{Backend, BackendError, BackendResult, CacheBackend, DeleteStatus};
 use hitbox_core::{PredicateFailed, PredicateResult};
 use hitbox_moka::MokaBackend;
 use hitbox_test::fsm::world::{
     ConfigurableResponsePredicate, FSM_NAMESPACE, FixedKeyExtractor, SimpleRequest, SimpleResponse,
     fixed_cache_key,
 };
-use tokio::sync::oneshot;
+use tokio::sync::{Semaphore, oneshot};
 use tokio::task::{JoinHandle, yield_now};
 
 /// An upstream whose calls the test answers one by one, in the order of the calls.
@@ -73,9 +75,50 @@ impl Predicate for HoldFirst {
     }
 }
 
+/// A cache whose writes wait for the test.
+struct HeldWrites {
+    backend: MokaBackend,
+    /// One permit lets one write through. A write fails when the semaphore is closed.
+    gate: Semaphore,
+}
+
+impl HeldWrites {
+    fn new() -> Self {
+        Self {
+            backend: cache(),
+            gate: Semaphore::new(0),
+        }
+    }
+}
+
+#[async_trait]
+impl Backend for HeldWrites {
+    async fn read(&self, key: &CacheKey) -> BackendResult<Option<CacheValue<Raw>>> {
+        self.backend.read(key).await
+    }
+
+    async fn write(&self, key: &CacheKey, value: CacheValue<Raw>) -> BackendResult<()> {
+        let permit = self.gate.acquire().await;
+        permit
+            .map_err(|closed| BackendError::InternalError(Box::new(closed)))?
+            .forget();
+        self.backend.write(key, value).await
+    }
+
+    async fn remove(&self, key: &CacheKey) -> BackendResult<DeleteStatus> {
+        self.backend.remove(key).await
+    }
+}
+
+impl CacheBackend for HeldWrites {}
+
+fn cache() -> MokaBackend {
+    MokaBackend::builder().max_entries(10).build()
+}
+
 /// Requests for one key that share a cache, an upstream and a concurrency limit.
-struct Requests<P> {
-    backend: Arc<MokaBackend>,
+struct Requests<P, B = MokaBackend> {
+    backend: Arc<B>,
     upstream: ManualUpstream,
     manager: Arc<BroadcastConcurrencyManager<SimpleResponse>>,
     response_predicate: Arc<P>,
@@ -87,9 +130,19 @@ where
     P: Predicate<Subject = SimpleResponse> + Send + Sync + 'static,
 {
     fn new(limit: u8, response_predicate: P) -> Self {
+        Self::with_backend(cache(), limit, response_predicate)
+    }
+}
+
+impl<P, B> Requests<P, B>
+where
+    P: Predicate<Subject = SimpleResponse> + Send + Sync + 'static,
+    B: CacheBackend + 'static,
+{
+    fn with_backend(backend: B, limit: u8, response_predicate: P) -> Self {
         let limit = ConcurrencyLimit::new(limit).unwrap();
         Self {
-            backend: Arc::new(MokaBackend::builder().max_entries(10).build()),
+            backend: Arc::new(backend),
             upstream: ManualUpstream::default(),
             manager: Arc::new(BroadcastConcurrencyManager::new()),
             response_predicate: Arc::new(response_predicate),
@@ -97,8 +150,8 @@ where
         }
     }
 
-    /// Starts a request and runs it until it waits.
-    async fn start(&self) -> JoinHandle<u32> {
+    /// A request that runs only when the test polls it.
+    fn request(&self) -> BoxFuture<'static, u32> {
         let future = CacheFuture::new(
             self.backend.clone(),
             SimpleRequest(1),
@@ -111,7 +164,12 @@ where
             self.manager.clone(),
         )
         .with_key_scope(KeyScope::name(FSM_NAMESPACE), 0);
-        let request = tokio::spawn(async move { future.await.0.0 });
+        Box::pin(async move { future.await.0.0 })
+    }
+
+    /// Starts a request and runs it until it waits.
+    async fn start(&self) -> JoinHandle<u32> {
+        let request = tokio::spawn(self.request());
         settle().await;
         request
     }
@@ -168,20 +226,18 @@ async fn one_waiter_takes_over_from_a_cancelled_leader() {
 #[tokio::test]
 async fn a_waiter_takes_over_again_and_again() {
     let requests = Requests::new(1, stored());
-    let mut queue = Vec::new();
-    for _ in 0..3 {
-        queue.push(requests.start().await);
-    }
-
-    // The waiters wake in the order in which they came
+    let mut leader = requests.start().await;
     for call in 0..2 {
+        let waiter = requests.start().await;
         assert_eq!(requests.upstream.calls(), call + 1);
-        cancel(queue.remove(0)).await;
+        cancel(leader).await;
+        leader = waiter;
     }
     assert_eq!(requests.upstream.calls(), 3);
     requests.upstream.answer(2, 9);
     settle().await;
-    assert_eq!(queue.remove(0).await.unwrap(), 9);
+    assert!(leader.is_finished());
+    assert_eq!(leader.await.unwrap(), 9);
 }
 
 #[tokio::test]
@@ -300,5 +356,73 @@ async fn waiters_call_the_upstream_when_the_response_is_not_stored() {
     for waiter in waiters {
         values.push(waiter.await.unwrap());
     }
+    // The waiters wake in any order
+    values.sort();
     assert_eq!(values, [2, 3]);
+}
+
+#[tokio::test]
+async fn a_waiter_that_wakes_late_gets_the_response_of_the_new_leader() {
+    let requests = Requests::new(1, stored());
+    let [mut leader, mut waiter, mut late] = [(); 3].map(|()| requests.request());
+    for request in [&mut leader, &mut waiter, &mut late] {
+        assert!(poll!(request).is_pending());
+    }
+
+    drop(leader);
+    assert!(poll!(&mut waiter).is_pending());
+    requests.upstream.answer(1, 7);
+    assert_eq!(waiter.await, 7);
+
+    // It did not run since the leader was cancelled
+    assert_eq!(late.now_or_never(), Some(7));
+    assert_eq!(requests.upstream.calls(), 2);
+}
+
+#[tokio::test]
+async fn a_request_during_the_cache_write_gets_the_response() {
+    let requests = Requests::with_backend(HeldWrites::new(), 1, stored());
+    let leader = requests.start().await;
+    let waiter = requests.start().await;
+    requests.upstream.answer(0, 7);
+    assert_eq!(waiter.await.unwrap(), 7);
+    assert!(!leader.is_finished(), "the cache still stores the response");
+
+    let late = requests.start().await;
+    assert!(late.is_finished());
+    assert_eq!(late.await.unwrap(), 7);
+
+    requests.backend.gate.add_permits(1);
+    assert_eq!(leader.await.unwrap(), 7);
+    let hit = requests.start().await;
+    assert!(hit.is_finished());
+    assert_eq!(hit.await.unwrap(), 7);
+    assert_eq!(requests.upstream.calls(), 1);
+}
+
+/// Starts a request after `end` ended the cache write of the request that leads.
+async fn after_the_write(end: impl AsyncFnOnce(&HeldWrites, JoinHandle<u32>)) {
+    let requests = Requests::with_backend(HeldWrites::new(), 1, stored());
+    let leader = requests.start().await;
+    requests.upstream.answer(0, 1);
+    settle().await;
+    end(&requests.backend, leader).await;
+
+    let next = requests.start().await;
+    assert!(!next.is_finished(), "the first response is not stored");
+    assert_eq!(requests.upstream.calls(), 2);
+}
+
+#[tokio::test]
+async fn a_request_cancelled_during_the_cache_write_takes_its_response_away() {
+    after_the_write(async |_, leader| cancel(leader).await).await;
+}
+
+#[tokio::test]
+async fn a_failed_cache_write_takes_the_response_away() {
+    after_the_write(async |backend, leader| {
+        backend.gate.close();
+        assert_eq!(leader.await.unwrap(), 1, "it is served nevertheless");
+    })
+    .await;
 }
