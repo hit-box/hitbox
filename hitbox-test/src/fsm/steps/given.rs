@@ -22,6 +22,12 @@ fn request_delay(world: &mut FsmWorld, delay_ms: u64) -> Result<(), Error> {
     Ok(())
 }
 
+#[given(expr = "cache write takes {int}ms")]
+fn cache_write_delay(world: &mut FsmWorld, delay_ms: u64) -> Result<(), Error> {
+    world.cache_write_delay = Some(Duration::from_millis(delay_ms));
+    Ok(())
+}
+
 // =============================================================================
 // Cache Policy Steps
 // =============================================================================
@@ -84,6 +90,18 @@ fn stale_policy(world: &mut FsmWorld, policy: String) -> Result<(), Error> {
         "OffloadRevalidate" => StalePolicy::OffloadRevalidate,
         _ => return Err(anyhow::anyhow!("Unknown stale policy: {}", policy)),
     };
+    Ok(())
+}
+
+#[given(expr = "responses are stale after {int}ms")]
+fn stale_after(world: &mut FsmWorld, stale_ms: u64) -> Result<(), Error> {
+    world.config.stale = Some(Duration::from_millis(stale_ms));
+    Ok(())
+}
+
+#[given(expr = "responses expire after {int}ms")]
+fn expire_after(world: &mut FsmWorld, ttl_ms: u64) -> Result<(), Error> {
+    world.config.ttl = Some(Duration::from_millis(ttl_ms));
     Ok(())
 }
 
@@ -180,19 +198,6 @@ fn request_cancelled(world: &mut FsmWorld, request: usize, after_ms: u64) -> Res
     world
         .cancel_after
         .insert(index, Duration::from_millis(after_ms));
-    Ok(())
-}
-
-// =============================================================================
-// Broadcast Channel Error Simulation Steps (for edge cases)
-// Note: These are placeholders - actual implementation would require
-// injecting mock concurrency managers
-// =============================================================================
-
-#[given(expr = "broadcast channel will lag")]
-fn broadcast_will_lag(_world: &mut FsmWorld) -> Result<(), Error> {
-    // TODO: This requires injecting a mock concurrency manager
-    // that forces channel lagged behavior
     Ok(())
 }
 

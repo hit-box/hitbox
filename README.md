@@ -253,10 +253,12 @@ When a cache entry expires or is missing, multiple simultaneous requests can tri
 
 Hitbox uses a configurable concurrency limit per cache key:
 - First N requests (where N = concurrency limit) proceed to upstream
-- Additional requests subscribe to a broadcast channel and wait
-- When any request completes, it broadcasts the result to all waiters
-- Waiters receive the response without calling upstream
-- If the fetching requests are cancelled, for example by a client disconnect, one waiter takes over
+- Additional requests wait for the response of any of them
+- When one completes, all waiters receive its response without calling upstream. A response that is not cached is not shared: each waiter calls upstream
+- While the cache stores this response, it is a cache hit for a new request: its expiry, stale policy and tags apply
+- If the fetching requests are cancelled, for example by a client disconnect, waiters take over, up to the limit
+
+The limit has one small gap: a request whose cache read misses just before the response is stored can still call upstream once more.
 
 With `concurrency: 1`, only one request fetches from upstream while others wait. But if that single request is slow, all waiting requests become slow too. Setting `concurrency: 2` or higher allows parallel fetches - the first to complete broadcasts to all waiters, reducing the impact of slow upstream responses.
 

@@ -4,6 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
+use async_trait::async_trait;
 use chrono::Utc;
 use cucumber::World;
 use hitbox::concurrency::BroadcastConcurrencyManager;
@@ -12,16 +13,19 @@ use hitbox::policy::{ConcurrencyLimit, EnabledCacheConfig, PolicyConfig, StalePo
 use hitbox::{CacheContext, SelectiveConfig};
 use hitbox_backend::composition::CompositionPolicy;
 use hitbox_backend::composition::policy::RefillPolicy;
-use hitbox_backend::{CacheBackend, CompositionBackend, SyncBackend};
+use hitbox_backend::format::Format;
+use hitbox_backend::{
+    Backend, BackendResult, CacheBackend, CompositionBackend, DeleteStatus, SyncBackend,
+};
 use hitbox_core::tag::{CacheTag, TagExtractor};
 use hitbox_core::{
     CacheKey, CachePolicy, CacheValue, CacheablePolicyData, CacheableRequest, CacheableResponse,
     EntityPolicyConfig, Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts,
     KeyScope, NonCacheableRequest, Offload, Predicate, PredicateFailed, PredicateFailure,
-    PredicateResult, RequestCachePolicy, ResponseCachePolicy, SmolStr, Upstream, check_error,
+    PredicateResult, Raw, RequestCachePolicy, ResponseCachePolicy, SmolStr, Upstream, check_error,
 };
 use hitbox_moka::MokaBackend;
-use tokio::time::timeout;
+use tokio::time::{sleep, timeout};
 
 use crate::tracing::{SpanCollector, create_span_collector};
 
@@ -120,7 +124,7 @@ impl CacheableResponse for SimpleResponse {
         predicates: P,
         error_predicates: EP,
         tag_extractor: Option<TE>,
-        _config: &EntityPolicyConfig,
+        config: &EntityPolicyConfig,
     ) -> (ResponseCachePolicy<Self>, Vec<CacheTag>)
     where
         P: Predicate<Subject = Self::Subject> + Send + Sync,
@@ -145,7 +149,7 @@ impl CacheableResponse for SimpleResponse {
                     None => (response, Vec::new()),
                 };
                 (
-                    ResponseCachePolicy::Cacheable(CacheValue::new(response.0, None, None)),
+                    ResponseCachePolicy::Cacheable(CacheValue::from_config(response.0, config)),
                     tags,
                 )
             }
@@ -393,6 +397,34 @@ impl Offload<'static> for TestOffload {
 // One request of a scenario
 // =============================================================================
 
+/// A backend that needs some time to store an entry.
+struct SlowWrites {
+    backend: MokaBackend,
+    delay: Duration,
+}
+
+#[async_trait]
+impl Backend for SlowWrites {
+    async fn read(&self, key: &CacheKey) -> BackendResult<Option<CacheValue<Raw>>> {
+        self.backend.read(key).await
+    }
+
+    async fn write(&self, key: &CacheKey, value: CacheValue<Raw>) -> BackendResult<()> {
+        sleep(self.delay).await;
+        self.backend.write(key, value).await
+    }
+
+    async fn remove(&self, key: &CacheKey) -> BackendResult<DeleteStatus> {
+        self.backend.remove(key).await
+    }
+
+    fn value_format(&self) -> &dyn Format {
+        self.backend.value_format()
+    }
+}
+
+impl CacheBackend for SlowWrites {}
+
 /// What one request of [`FsmWorld::run_requests`] needs, apart from the backend.
 struct OneRequest {
     value: u32,
@@ -549,6 +581,8 @@ pub struct FsmWorld {
     pub cache_state: CacheState,
     pub upstream_delay_ms: u64,
     pub request_delay_ms: u64,
+    /// How long the cache needs to store an entry. Not for a composition backend.
+    pub cache_write_delay: Option<Duration>,
     /// When to cancel a request, counted from its start. The key is its index, from 0.
     pub cancel_after: HashMap<usize, Duration>,
     pub results: TestResults,
@@ -589,6 +623,7 @@ impl FsmWorld {
             cache_state: CacheState::Empty,
             upstream_delay_ms: 100,
             request_delay_ms: 10,
+            cache_write_delay: None,
             cancel_after: HashMap::new(),
             results: TestResults::default(),
             backend: MokaBackend::builder().max_entries(100).build(),
@@ -658,6 +693,7 @@ impl FsmWorld {
             let upstream_delay_ms = self.upstream_delay_ms;
             let request_delay_ms = self.request_delay_ms;
             let cancel_after = self.cancel_after.get(&i).copied();
+            let cache_write_delay = self.cache_write_delay;
 
             // Create appropriate backend based on composition configuration
             let composition_enabled = self.composition.enabled;
@@ -697,7 +733,14 @@ impl FsmWorld {
                         let request = async {
                             if !composition_enabled {
                                 // Use single MokaBackend
-                                return request.send(Arc::new(single_backend)).await;
+                                let Some(delay) = cache_write_delay else {
+                                    return request.send(Arc::new(single_backend)).await;
+                                };
+                                let backend = SlowWrites {
+                                    backend: single_backend,
+                                    delay,
+                                };
+                                return request.send(Arc::new(backend)).await;
                             }
                             let composition = CompositionBackend::new(l1, l2, TestOffload)
                                 .with_policy(CompositionPolicy::new().refill(refill_policy));

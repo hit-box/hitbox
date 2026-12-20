@@ -542,14 +542,12 @@ where
                 StateProj::PollCache { poll_cache, state } => {
                     let state_ref = state.as_ref().expect(POLL_AFTER_READY_ERROR);
                     trace!(parent: &state_ref.span, "FSM state: PollCache");
-                    let (cache_result, tag_invalidation, ctx) = ready!(poll_cache.poll(cx));
+                    let lookup = ready!(poll_cache.poll(cx));
                     let poll_cache_state = state.take().expect(POLL_AFTER_READY_ERROR);
 
                     poll_cache_state
                         .transition(
-                            cache_result,
-                            tag_invalidation,
-                            ctx,
+                            lookup,
                             this.backend.clone(),
                             this.policy.as_ref(),
                             &*this.concurrency_manager,
@@ -562,11 +560,11 @@ where
                 } => {
                     let state_ref = state.as_ref().expect(POLL_AFTER_READY_ERROR);
                     trace!(parent: &state_ref.span, "FSM state: AwaitResponse");
-                    let result = ready!(await_response_future.poll(cx));
+                    let awaited = ready!(await_response_future.poll(cx));
                     let await_response_state = state.take().expect(POLL_AFTER_READY_ERROR);
 
                     await_response_state
-                        .transition(result, this.policy.as_ref(), &*this.concurrency_manager)
+                        .transition(awaited)
                         .into_state(&*this.span)
                 }
                 StateProj::ConvertResponse {
