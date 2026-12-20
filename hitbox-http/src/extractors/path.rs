@@ -339,14 +339,13 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        // A path that does not match rejects before the inner extractors run, so
-        // none of them reads the body for a request that bypasses the cache
-        let matched_parts = match self.source.key_parts(subject.parts().uri.path()) {
-            Ok(parts) => parts,
-            Err(rejection) => return Err(ExtractorRejected::new(subject, rejection)),
-        };
         let mut parts = self.inner.get(subject).await?;
-        parts.extend(matched_parts);
-        Ok(parts)
+        match self.source.key_parts(parts.subject().parts().uri.path()) {
+            Ok(matched_parts) => {
+                parts.extend(matched_parts);
+                Ok(parts)
+            }
+            Err(rejection) => Err(ExtractorRejected::new(parts.take_subject().0, rejection)),
+        }
     }
 }

@@ -147,6 +147,34 @@ async fn response_or_runs_in_order() {
     assert_eq!(body_first, Outcome::Failed);
 }
 
+/// Which extractor rejects a GET of `/users/42` with a body on which the jq
+/// filter fails, and whether the body was read.
+async fn check_extractors(section: &str) -> (&'static str, bool) {
+    let rejected = endpoint(section)
+        .extractors
+        .get(CacheableHttpRequest::from_request(
+            Request::get("/users/42")
+                .body(BufferedBody::Passthrough(Full::from("1")))
+                .unwrap(),
+        ))
+        .await
+        .expect_err("both extractors reject the request");
+    let (request, rejection) = rejected.into_parts();
+    let unread = matches!(
+        request.into_request().into_body(),
+        BufferedBody::Passthrough(_)
+    );
+    (rejection.source(), !unread)
+}
+
+#[tokio::test]
+async fn extractors_run_in_order() {
+    let path_first = check_extractors("extractors: [Path: '/orders/{id}', Body: {jq: '.[]'}]");
+    assert_eq!(path_first.await, ("path", false));
+    let body_first = check_extractors("extractors: [Body: {jq: '.[]'}, Path: '/orders/{id}']");
+    assert_eq!(body_first.await, ("body", true));
+}
+
 /// The parts of a key follow the list of extractors.
 #[tokio::test]
 async fn extractors_give_the_key_parts_in_order() {

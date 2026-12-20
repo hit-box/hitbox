@@ -102,8 +102,8 @@ where
         &self,
         subject: Self::Subject,
     ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let method = subject.parts().method.to_string();
         let mut parts = self.inner.get(subject).await?;
+        let method = parts.subject().parts().method.to_string();
         parts.push(KeyPart::new("method", Some(method)));
         Ok(parts)
     }

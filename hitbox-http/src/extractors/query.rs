@@ -249,25 +249,10 @@ fn extract_value(value: &[u8], extractor: &ValueExtractor) -> Option<KeyValue> {
     }
 }
 
-#[async_trait]
-impl<ReqBody, E> Extractor for Query<E>
-where
-    ReqBody: hyper::body::Body + Send + 'static,
-    ReqBody::Error: Send,
-    E: Extractor<Subject = CacheableHttpRequest<ReqBody>> + Send + Sync,
-{
-    type Subject = E::Subject;
-
-    async fn get(
-        &self,
-        subject: Self::Subject,
-    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
-        let params = subject
-            .parts()
-            .uri
-            .query()
-            .map(QueryParams::parse)
-            .unwrap_or_default();
+impl<E> Query<E> {
+    /// The key parts of the selected parameters of a query string.
+    fn select(&self, query: Option<&str>) -> Result<Vec<KeyPart>, ExtractorRejection> {
+        let params = query.map(QueryParams::parse).unwrap_or_default();
 
         let selected: Vec<(&[u8], &[u8])> = match &self.name_selector {
             NameSelector::Exact(name) => params
@@ -291,24 +276,18 @@ where
             // Values keep their bytes; names are text, and a name that is not
             // UTF-8 has no exact text
             let Ok(name) = str::from_utf8(name) else {
-                return Err(ExtractorRejected::new(
-                    subject,
-                    ExtractorRejection::new(
-                        "query",
-                        "a selected query parameter name is not UTF-8 after percent-decoding",
-                    ),
+                return Err(ExtractorRejection::new(
+                    "query",
+                    "a selected query parameter name is not UTF-8 after percent-decoding",
                 ));
             };
             // Dropping a value that the regex does not match would give
             // `v=v1` and `v=v1&v=beta` one key
             let Some(extracted) = extract_value(value, &self.value_extractor) else {
-                return Err(ExtractorRejected::new(
-                    subject,
-                    ExtractorRejection::new(
-                        "query",
-                        format!(
-                            "a value of the query parameter `{name}` does not match the regex of the extractor"
-                        ),
+                return Err(ExtractorRejection::new(
+                    "query",
+                    format!(
+                        "a value of the query parameter `{name}` does not match the regex of the extractor"
                     ),
                 ));
             };
@@ -316,8 +295,30 @@ where
             extracted_parts.push(KeyPart::new(name, Some(extracted)));
         }
 
+        Ok(extracted_parts)
+    }
+}
+
+#[async_trait]
+impl<ReqBody, E> Extractor for Query<E>
+where
+    ReqBody: hyper::body::Body + Send + 'static,
+    ReqBody::Error: Send,
+    E: Extractor<Subject = CacheableHttpRequest<ReqBody>> + Send + Sync,
+{
+    type Subject = E::Subject;
+
+    async fn get(
+        &self,
+        subject: Self::Subject,
+    ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
         let mut parts = self.inner.get(subject).await?;
-        parts.extend(extracted_parts);
-        Ok(parts)
+        match self.select(parts.subject().parts().uri.query()) {
+            Ok(extracted_parts) => {
+                parts.extend(extracted_parts);
+                Ok(parts)
+            }
+            Err(rejection) => Err(ExtractorRejected::new(parts.take_subject().0, rejection)),
+        }
     }
 }

@@ -6,6 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Added
+- `KeyParts::subject()`, `KeyParts::take_subject()` and `KeyParts::with_subject()`: an extractor can call the extractor it wraps first and then read the subject ([#369](https://github.com/hit-box/hitbox/pull/369))
 - `KeyParts::extend_with_tag_text()`, for key values that read differently in a tag ([#363](https://github.com/hit-box/hitbox/pull/363))
 - `CacheableResponse::is_error` (`false` by default), `check_error` and the `Never` predicate: a response that reports an error itself, or that the error predicates of a config match or cannot evaluate, is an upstream error ([#352](https://github.com/hit-box/hitbox/pull/352))
 - `PredicateFailed` and `PredicateFailure`, the error of `Predicate::check`; `NonCacheableReason::PredicateFailed` and `NonCacheableRequest::predicate_failed` ([#351](https://github.com/hit-box/hitbox/pull/351))

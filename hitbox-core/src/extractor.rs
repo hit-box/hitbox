@@ -53,6 +53,27 @@
 //! and `x=json` from the header plus `x=xml` from the query are different keys.
 //! Values are bytes ([`KeyValue`](crate::KeyValue)); names are text.
 //!
+//! ## Wrapping another extractor
+//!
+//! An extractor that wraps another calls it first, then reads
+//! [`KeyParts::subject`] and adds its own parts. So the extractors of a chain run
+//! in the order they were added, which is also the order of their parts in the key.
+//! An extractor that consumes the subject, such as one that reads a body, takes it
+//! out with [`KeyParts::take_subject`] and puts it back with
+//! [`KeyParts::with_subject`].
+//!
+//! ```ignore
+//! async fn get(
+//!     &self,
+//!     request: Self::Subject,
+//! ) -> Result<KeyParts<Self::Subject>, ExtractorRejected<Self::Subject>> {
+//!     let mut parts = self.inner.get(request).await?;
+//!     let method = parts.subject().method().to_string();
+//!     parts.push(KeyPart::new("method", Some(method)));
+//!     Ok(parts)
+//! }
+//! ```
+//!
 //! ## Rejecting the input
 //!
 //! An extractor that cannot build a correct key returns [`ExtractorRejected`] with the
@@ -61,9 +82,8 @@
 //! request. A predicate says that a request should not be cached; a rejection says
 //! that it cannot be.
 //!
-//! An extractor that wraps another passes a rejection of the inner one on with `?`.
-//! An extractor that rejects does not call its inner extractor, so the rest of the
-//! chain does no work.
+//! An extractor that wraps another passes a rejection of the inner one on with `?`
+//! and does no work of its own, so the first rejection ends the chain.
 //!
 //! Tag extractors return the same error ([`TagExtractor`](crate::tag::TagExtractor)): a
 //! request whose tags are rejected bypasses the cache, and a response whose tags are
