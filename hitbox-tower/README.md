@@ -46,7 +46,7 @@ use hitbox::policy::PolicyConfig;
 use hitbox_tower::Cache;
 use hitbox_moka::MokaBackend;
 use hitbox_http::extractors::{MethodConfig, MethodExtractor};
-use hitbox_http::request;
+use hitbox_http::{BufferedBody, request};
 use tower::{ServiceBuilder, service_fn};
 # use http_body_util::Full;
 # type Body = Full<bytes::Bytes>;
@@ -68,12 +68,21 @@ let cache_layer = Cache::builder()
     .config(config)
     .build();
 
-// 4. Apply to a Tower service
+// 4. Apply to a Tower service, which gets its request with a `BufferedBody`
 let service = ServiceBuilder::new()
     .layer(cache_layer)
-    .service(service_fn(|_req: http::Request<Body>| async {
+    .service(service_fn(|_req: http::Request<BufferedBody<Body>>| async {
         Ok::<_, std::convert::Infallible>(http::Response::new(Body::new("Hello".into())))
     }));
+# // The service takes plain requests, and the second one is a hit
+# use tower::ServiceExt;
+# tokio::runtime::Runtime::new().unwrap().block_on(async {
+#     for status in ["MISS", "HIT"] {
+#         let request = http::Request::new(Body::default());
+#         let response = service.clone().oneshot(request).await.unwrap();
+#         assert_eq!(response.headers()["x-cache-status"], status);
+#     }
+# });
 ```
 
 ## Several Layers on One Backend

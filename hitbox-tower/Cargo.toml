@@ -34,6 +34,8 @@ bytes = { workspace = true }
 [dev-dependencies]
 criterion = { workspace = true, features = ["async", "async_tokio"] }
 tokio = { workspace = true, features = ["rt-multi-thread"] }
+# The README example uses `tower::service_fn`, which needs the `util` feature.
+tower = { workspace = true, features = ["util"] }
 http-body-util = { workspace = true }
 hitbox-moka = { path = "../hitbox-moka", version = "0.2" }
 

@@ -150,6 +150,12 @@ jobs:
         run: cargo doc --workspace --all-features --no-deps
         env:
           RUSTDOCFLAGS: -D warnings
+      # nextest does not run documentation tests
+      - name: Documentation tests
+        run: cargo test --workspace --all-features --doc
+      # In a workspace build, another crate can enable a feature that this one misses
+      - name: Documentation tests of hitbox-tower alone
+        run: cargo test -p hitbox-tower --doc
 
   spellcheck:
     runs-on: ubuntu-latest
