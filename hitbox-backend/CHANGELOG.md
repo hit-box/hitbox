@@ -38,7 +38,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `BincodeFormat` and the `Bincode` variants of `FormatSerializer`, `FormatDeserializer` and `FormatTypeId`: bincode 2 is unmaintained (RUSTSEC-2025-0141), so 0.4 removes them. Use `MessagePackFormat` or `PostcardFormat` ([#323](https://github.com/hit-box/hitbox/pull/323))
 
 ### Fixed
-- Docs: `Backend::remove` and `CacheBackend::delete` do not stop a write in progress, which can store an older value after the removal; tags do not have this problem ([#372](https://github.com/hit-box/hitbox/pull/372))
+- Docs: `Backend::remove` and `CacheBackend::delete` do not stop a write in progress, which can store an older value after the removal; with tag checks on, the cache refuses such a value when one of its tags was invalidated after it was created ([#372](https://github.com/hit-box/hitbox/pull/372))
 - A `CompositionBackend` of two compositions no longer stores the first one's bytes in the second when their formats or compressors differ; a value written through `(a + b) + (c + d)` could be read back wrong from `c` or `d` ([#368](https://github.com/hit-box/hitbox/pull/368))
 - `RefillPolicy::Always` now refills behind a trait object, as `hitbox-configuration` builds layered backends, and each nested level follows its own policy, also when the layered backend is the first layer, as a chain of `compose` calls builds it; nested layers used directly no longer write the layer that provided the entry again ([#367](https://github.com/hit-box/hitbox/pull/367))
 - `ParallelReadPolicy` compares expire times, so an expired value is not preferred as one without expiry ([#364](https://github.com/hit-box/hitbox/pull/364))

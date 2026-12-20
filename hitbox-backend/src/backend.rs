@@ -125,8 +125,10 @@ pub trait Backend: Sync + Send {
     ///
     /// A write of this key that is in progress is not stopped, and can store an older
     /// value after the removal. When old data must not come back, invalidate a tag of
-    /// the entry ([`invalidate`](Self::invalidate)): an entry that is older than the
-    /// invalidation is a miss, also when it is stored later.
+    /// the entry ([`invalidate`](Self::invalidate)): with tag checks on, the cache takes
+    /// an entry that is older than the invalidation as a miss, also when it is stored
+    /// later, as long as the backend keeps the invalidation. A direct read of the
+    /// backend still returns the entry.
     async fn remove(&self, key: &CacheKey) -> BackendResult<DeleteStatus>;
 
     /// Backend label for metrics and source path composition.
