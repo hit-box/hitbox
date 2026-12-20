@@ -68,6 +68,11 @@ FeOxDB allows configuring resource limits for both disk and memory usage:
   When exceeded, writes fail with `OutOfMemory`. FeOxDB does not automatically
   evict entries from the main store (unlike Moka's LRU eviction).
 
+- **Key length**: A new database file takes encoded keys of up to 4,066 bytes, and
+  memory-only mode up to 102,400. This limit is fixed. A write with a longer key fails
+  with `BackendError::KeyTooLong`, so its response is served and not cached. Keep long
+  values, such as a whole query string or a token, out of the key.
+
 ```rust,no_run
 use hitbox_feoxdb::FeOxDbBackend;
 
