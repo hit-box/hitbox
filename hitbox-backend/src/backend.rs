@@ -122,6 +122,11 @@ pub trait Backend: Sync + Send {
     async fn write(&self, key: &CacheKey, value: CacheValue<Raw>) -> BackendResult<()>;
 
     /// Remove data from cache.
+    ///
+    /// A write of this key that is in progress is not stopped, and can store an older
+    /// value after the removal. When old data must not come back, invalidate a tag of
+    /// the entry ([`invalidate`](Self::invalidate)): an entry that is older than the
+    /// invalidation is a miss, also when it is stored later.
     async fn remove(&self, key: &CacheKey) -> BackendResult<DeleteStatus>;
 
     /// Backend label for metrics and source path composition.
@@ -523,7 +528,7 @@ pub trait CacheBackend: Backend {
 
     /// Delete a value from cache.
     ///
-    /// Delegates to [`Backend::remove`].
+    /// Delegates to [`Backend::remove`], which does not stop a write in progress.
     fn delete(
         &self,
         key: &CacheKey,
