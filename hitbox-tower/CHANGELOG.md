@@ -17,6 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Updated doc examples to hitbox-http 0.3 Config-based API ([#202](https://github.com/hit-box/hitbox/pull/202))
 
 ### Fixed
+- README example: the handler takes a `BufferedBody`, as the service could not be called before, and it compiles when the crate is tested alone ([#PR](https://github.com/hit-box/hitbox/pull/PR))
 - Redundant intra-doc link targets in the `service` and `upstream` module docs rejected by rustdoc ([#293](https://github.com/hit-box/hitbox/pull/293))
 
 ## [0.2.0] - 2026-01-27
