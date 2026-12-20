@@ -555,13 +555,8 @@ async fn the_stale_policy_applies_during_the_cache_write() {
     assert_eq!((response, context.status), (1, CacheStatus::Stale));
     assert_eq!(requests.refreshes.0.load(Ordering::SeqCst), 1);
 
-    let (requests, _leader) = stale(StalePolicy::Revalidate).await;
-    let late = requests.start().await;
-    assert!(!late.is_finished());
-    assert_eq!(requests.upstream.calls(), 2);
-    requests.upstream.answer(1, 2);
-    requests.backend.gate.add_permits(2);
-    assert_eq!(late.await.unwrap(), 2);
+    let (requests, leader) = stale(StalePolicy::Revalidate).await;
+    the_response_is_refused(requests, leader).await;
 }
 
 /// Starts a request after `end` ended the cache write of the request that leads.
@@ -589,4 +584,38 @@ async fn a_failed_cache_write_takes_the_response_away() {
         assert_eq!(leader.await.unwrap(), 1, "it is served nevertheless");
     })
     .await;
+}
+
+#[tokio::test]
+async fn the_limit_holds_when_a_stale_entry_is_revalidated() {
+    for limit in [1, 2] {
+        let mut requests = Requests::new(limit, stored());
+        requests.policy = Arc::new(
+            PolicyConfig::builder()
+                .concurrency(ConcurrencyLimit::new(limit).unwrap())
+                .ttl(Duration::from_secs(60))
+                .stale(Duration::ZERO)
+                .stale_policy(StalePolicy::Revalidate)
+                .build(),
+        );
+        let first = requests.start().await;
+        requests.upstream.answer(0, 1);
+        assert_eq!(first.await.unwrap(), 1);
+
+        let limit = usize::from(limit);
+        let mut waiters = Vec::new();
+        for _ in 0..limit + 3 {
+            waiters.push(requests.start().await);
+        }
+        let leaders: Vec<_> = waiters.drain(..limit).collect();
+        assert_eq!(requests.upstream.calls(), 1 + limit);
+
+        for call in 1..=limit {
+            requests.upstream.answer(call, 2);
+        }
+        for request in leaders.into_iter().chain(waiters) {
+            assert_eq!(request.await.unwrap(), 2, "no request gets the stale entry");
+        }
+        assert_eq!(requests.upstream.calls(), 1 + limit);
+    }
 }

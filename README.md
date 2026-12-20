@@ -257,6 +257,7 @@ Hitbox uses a configurable concurrency limit per cache key:
 - When one completes, all waiters receive its response without calling upstream. A response that is not cached is not shared: each waiter calls upstream
 - While the cache stores this response, it is a cache hit for a new request: its expiry, stale policy and tags apply
 - If the fetching requests are cancelled, for example by a client disconnect, waiters take over, up to the limit
+- The limit also covers a stale entry with the `Revalidate` policy. `OffloadRevalidate` refreshes in the background, where the `OffloadManager` runs one task per key by default
 
 The limit has one small gap: a request whose cache read misses just before the response is stored can still call upstream once more.
 
