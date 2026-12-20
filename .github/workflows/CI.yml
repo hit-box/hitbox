@@ -21,6 +21,9 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check
         run: cargo check --all --bins --tests --benches
+      # The rkyv feature needs the archive traits of the HTTP response types too
+      - name: Check the HTTP adapters with rkyv from the configuration
+        run: cargo check -p hitbox-configuration -p hitbox-tower -p hitbox-reqwest --lib --features hitbox-configuration/rkyv_format
 
   test:
     needs: check

@@ -39,7 +39,7 @@ feoxdb = ["hitbox-feoxdb"]
 redis = ["hitbox-redis"]
 gzip = ["hitbox-backend/gzip"]
 zstd = ["hitbox-backend/zstd"]
-rkyv_format = ["dep:rkyv", "hitbox-backend/rkyv_format"]
+rkyv_format = ["dep:rkyv", "hitbox-backend/rkyv_format", "hitbox-http/rkyv_format"]
 
 
 [dev-dependencies]
