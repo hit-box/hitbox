@@ -340,6 +340,15 @@ where
     }
 }
 
+/// The text of [`FeoxError::InvalidKeySize`] names the limit of a store in memory, which is
+/// wrong for a file store. An encoded key is never empty, so the key is too long.
+fn store_error(error: FeoxError, key: &[u8]) -> BackendError {
+    match error {
+        FeoxError::InvalidKeySize => BackendError::KeyTooLong { len: key.len() },
+        error => BackendError::InternalError(Box::new(error)),
+    }
+}
+
 #[async_trait]
 impl<S, C> Backend for FeOxDbBackend<S, C>
 where
@@ -364,7 +373,7 @@ where
                 Ok(Some(cache_value))
             }
             Err(FeoxError::KeyNotFound) => Ok(None),
-            Err(e) => Err(BackendError::InternalError(Box::new(e))),
+            Err(e) => Err(store_error(e, &key_bytes)),
         })
         .await
         .map_err(|e| BackendError::InternalError(Box::new(e)))?
@@ -389,7 +398,7 @@ where
             ttl_secs
                 .map(|ttl_secs| store.insert_with_ttl(&key_bytes, &value_bytes, ttl_secs))
                 .unwrap_or_else(|| store.insert(&key_bytes, &value_bytes))
-                .map_err(|e| BackendError::InternalError(Box::new(e)))?;
+                .map_err(|e| store_error(e, &key_bytes))?;
             Ok(())
         })
         .await
@@ -404,7 +413,7 @@ where
         tokio::task::spawn_blocking(move || match store.delete(&key_bytes) {
             Ok(()) => Ok(DeleteStatus::Deleted(1)),
             Err(FeoxError::KeyNotFound) => Ok(DeleteStatus::Missing),
-            Err(e) => Err(BackendError::InternalError(Box::new(e))),
+            Err(e) => Err(store_error(e, &key_bytes)),
         })
         .await
         .map_err(|e| BackendError::InternalError(Box::new(e)))?
@@ -705,6 +714,45 @@ mod tests {
             let stored = backend.key_format.serialize(&key).unwrap();
             let seconds = backend.store.get_ttl(&stored).unwrap();
             assert!(seconds >= Some(at_least), "{millis} ms: {seconds:?}");
+        }
+    }
+
+    /// A key whose encoded length is `len`. Bitcode packs a text with few different letters.
+    fn key_of_len(format: CacheKeyFormat, len: usize) -> CacheKey {
+        let text = |text_len| ('a'..='z').cycle().take(text_len).collect::<String>();
+        let key = |text_len| CacheKey::from_str("q", &text(text_len));
+        let overhead = format.serialize(&key(len)).unwrap().len() - len;
+        let key = key(len - overhead);
+        assert_eq!(format.serialize(&key).unwrap().len(), len);
+        key
+    }
+
+    /// The README names these limits.
+    #[tokio::test]
+    async fn test_a_key_over_the_limit_is_an_error() {
+        for format in [CacheKeyFormat::Bitcode, CacheKeyFormat::UrlEncoded] {
+            let dir = TempDir::new().unwrap();
+            let builder = || FeOxDbBackend::builder().key_format(format);
+            let file = builder().path(dir.path()).build().unwrap();
+            let memory = builder().build().unwrap();
+
+            for (backend, limit) in [(file, 4_066), (memory, 102_400)] {
+                let value = || CacheValue::new(Bytes::from_static(b"v"), None, None);
+                let longest = key_of_len(format, limit);
+                backend.write(&longest, value()).await.unwrap();
+                assert!(backend.read(&longest).await.unwrap().is_some());
+
+                let too_long = key_of_len(format, limit + 1);
+                let error = backend.write(&too_long, value()).await.unwrap_err();
+                assert!(
+                    matches!(error, BackendError::KeyTooLong { len } if len == limit + 1),
+                    "{error:?}"
+                );
+                assert!(
+                    !format!("{error} {error:?}").contains("abc"),
+                    "no key in {error:?}"
+                );
+            }
         }
     }
 
