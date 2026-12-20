@@ -49,7 +49,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `ValueSerialization::Bincode` (`format: Bincode`): 0.4 removes bincode support. Use `MessagePack` or `Postcard` ([#323](https://github.com/hit-box/hitbox/pull/323))
 
 ### Fixed
-- `rkyv_format` turns on the feature of hitbox-http too: hitbox-tower and hitbox-reqwest did not compile with it ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `rkyv_format` turns on the feature of hitbox-http too: hitbox-tower and hitbox-reqwest did not compile with it ([#374](https://github.com/hit-box/hitbox/pull/374))
 - `EndpointBuilder::error_predicate()` example no longer counts a body that is not JSON, a JSON array or an empty `errors` list as an error ([#358](https://github.com/hit-box/hitbox/pull/358))
 - `Path: {in: [...]}` in a predicate list, and `Or` and `Not` inside `And`, no longer drop the predicates listed next to them, which made the endpoint cache requests and responses that those predicates exclude ([#340](https://github.com/hit-box/hitbox/pull/340))
 - A malformed path pattern in a `Path` predicate, a `Path: {in: [...]}` list, a `Path` extractor or a `Path` tag is `ConfigError::InvalidPathPattern` with the pattern and the reason; `into_endpoint()` panicked on it. A trailing `*` (`Path: /api/*`), which matched no request, is rejected the same way ([#327](https://github.com/hit-box/hitbox/pull/327))
