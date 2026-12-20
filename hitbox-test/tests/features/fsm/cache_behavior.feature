@@ -389,16 +389,15 @@ Feature: Cache FSM Behavior
     Then upstream should be called 2 times
     And all responses should equal 100
     And FSM states for each request should be:
-      | Request 1                                    | Request 2                              |
-      | Initial                                      | Initial                                |
-      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                |
-      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = hit} |
-      | PollUpstream                                 | PollCache                              |
-      | CheckResponseCachePolicy                     | HandleStale                            |
-      | UpdateCache                                  | PollUpstream                           |
-      | Response                                     | CheckResponseCachePolicy               |
-      |                                              | UpdateCache                            |
-      |                                              | Response                               |
+      | Request 1                                    | Request 2                                  |
+      | Initial                                      | Initial                                    |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                    |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = hit}     |
+      | PollUpstream                                 | PollCache {concurrency.decision = proceed} |
+      | CheckResponseCachePolicy                     | PollUpstream                               |
+      | UpdateCache                                  | CheckResponseCachePolicy                   |
+      | Response                                     | UpdateCache                                |
+      |                                              | Response                                   |
 
   @fsm @miss @dogpile @expired @slow-write
   Scenario: Request during the cache write does not get an expired response
@@ -558,6 +557,32 @@ Feature: Cache FSM Behavior
       | PollCache               |
       | HandleStale             |
       | Response                |
+
+  # =============================================================================
+  # Cache Hit - Stale With Revalidation, Dogpile Prevention: Await OK
+  # =============================================================================
+
+  @fsm @hit @stale @dogpile @await @broadcast-ok
+  Scenario: Stale cache with concurrent revalidation via broadcast
+    Given cache policy is "Enabled"
+    And stale policy is "Revalidate"
+    And request is cacheable
+    And response is cacheable
+    And cache contains stale value 200
+    And concurrency limit is 1
+    When 3 requests are made with value 100
+    Then upstream should be called 1 time
+    And all responses should equal 100
+    And cache should contain value 100
+    And FSM states for each request should be:
+      | Request 1                                    | Request 2                                   | Request 3                                   |
+      | Initial                                      | Initial                                     | Initial                                     |
+      | CheckRequestCachePolicy                      | CheckRequestCachePolicy                     | CheckRequestCachePolicy                     |
+      | PollCache {concurrency.decision = proceed}   | PollCache {concurrency.decision = await}    | PollCache {concurrency.decision = await}    |
+      | PollUpstream                                 | AwaitResponse                               | AwaitResponse                               |
+      | CheckResponseCachePolicy                     | Response                                    | Response                                    |
+      | UpdateCache                                  |                                             |                                             |
+      | Response                                     |                                             |                                             |
 
   # =============================================================================
   # Cache Hit - Expired, No Dogpile Prevention

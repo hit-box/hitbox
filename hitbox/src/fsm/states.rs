@@ -1045,10 +1045,11 @@ impl<Req, U> PollCache<Req, U> {
     /// Transition from PollCache state after future completes.
     ///
     /// An entry whose tags were invalidated after its `created` timestamp is treated as
-    /// expired. Without an entry that the request can use, the concurrency manager says
-    /// how the request gets a response: it calls the upstream, waits for a request that
-    /// does, or uses a response that another request stores now. Such a response is
-    /// polled like an entry, so the same rules apply to it.
+    /// expired, and so is a stale one with [`StalePolicy::Revalidate`]. Without an entry
+    /// that the request can use, the concurrency manager says how the request gets a
+    /// response: it calls the upstream, waits for a request that does, or uses a response
+    /// that another request stores now. Such a response is polled like an entry, so the
+    /// same rules apply to it.
     pub fn transition<Res, B, C>(
         self,
         lookup: CacheLookup<Res::Cached>,
@@ -1081,7 +1082,12 @@ impl<Req, U> PollCache<Req, U> {
             let cache_state = if invalidated_by_tags(created, tag_invalidation) {
                 CacheState::Expired(cached_value)
             } else {
-                cached_value.cache_state()
+                match cached_value.cache_state() {
+                    CacheState::Stale(value) if revalidates_stale(policy) => {
+                        CacheState::Expired(value)
+                    }
+                    cache_state => cache_state,
+                }
             };
             ctx.set_status(CacheStatus::Hit);
 
@@ -1165,6 +1171,16 @@ impl<Req, U> PollCache<Req, U> {
             ctx,
             cache_key: self.cache_key,
         }
+    }
+}
+
+/// Whether a request waits for a new response when its entry is stale.
+fn revalidates_stale(policy: &PolicyConfig) -> bool {
+    match policy {
+        PolicyConfig::Enabled(EnabledCacheConfig { policy, .. }) => {
+            policy.stale == StalePolicy::Revalidate
+        }
+        PolicyConfig::Disabled => false,
     }
 }
 
@@ -1280,11 +1296,8 @@ pub struct OffloadData<Req, U> {
 }
 
 /// Result of HandleStale transition, including optional offload data.
-pub struct HandleStaleResult<Res, Req, U>
-where
-    U: Upstream<Req, Response = Res>,
-{
-    pub transition: HandleStaleTransition<Res, Req, U>,
+pub struct HandleStaleResult<Res, Req, U> {
+    pub transition: HandleStaleTransition<Res>,
     pub offload_data: Option<OffloadData<Req, U>>,
 }
 
@@ -1294,35 +1307,19 @@ impl<Req, U> HandleStale<Req, U> {
     /// Returns a result containing the transition and optional offload data.
     /// For `StalePolicy::OffloadRevalidate`, the caller is responsible for spawning
     /// the background revalidation using the returned `offload_data`.
+    /// `StalePolicy::Revalidate` does not get here: `PollCache` takes the entry as expired.
     pub fn transition<Res>(
         self,
         response: Res,
         mut ctx: BoxContext,
         policy: &PolicyConfig,
-    ) -> HandleStaleResult<Res, Req, U>
-    where
-        Res: CacheableResponse,
-        U: Upstream<Req, Response = Res>,
-    {
+    ) -> HandleStaleResult<Res, Req, U> {
         let stale_policy = match policy {
             PolicyConfig::Enabled(EnabledCacheConfig { policy, .. }) => policy.stale,
             PolicyConfig::Disabled => StalePolicy::Return,
         };
 
         match stale_policy {
-            StalePolicy::Revalidate => {
-                self.span.record("stale.policy", "revalidate");
-                ctx.set_status(CacheStatus::Miss);
-                let upstream_future = self.upstream.call(self.request);
-                HandleStaleResult {
-                    transition: HandleStaleTransition::Revalidate {
-                        upstream_future,
-                        ctx,
-                        cache_key: self.cache_key,
-                    },
-                    offload_data: None,
-                }
-            }
             StalePolicy::OffloadRevalidate => {
                 self.span.record("stale.policy", "offload");
                 ctx.set_status(CacheStatus::Stale);

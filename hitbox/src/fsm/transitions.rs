@@ -370,35 +370,20 @@ impl<Res> std::fmt::Debug for ConvertResponseTransition<Res> {
 // =============================================================================
 
 /// Transitions from HandleStale state.
-///
-/// Note: `Req` type parameter is needed for the `Upstream` trait bound, even though
-/// it's not directly used in the enum variants after removing `ResponseWithOffload`.
-pub enum HandleStaleTransition<Res, Req, U>
-where
-    U: Upstream<Req, Response = Res>,
-{
+pub enum HandleStaleTransition<Res> {
     /// Return stale response immediately (includes offload case - spawning handled in transition)
     Response(Response<Res>),
-    /// Revalidate synchronously - block and wait for fresh data
-    Revalidate {
-        upstream_future: U::Future,
-        ctx: BoxContext,
-        cache_key: CacheKey,
-    },
 }
 
-impl<Res, Req, U> HandleStaleTransition<Res, Req, U>
-where
-    Res: CacheableResponse,
-    U: Upstream<Req, Response = Res>,
-{
-    pub fn into_state<'req, ReqP, E, ReqTE>(
+impl<Res> HandleStaleTransition<Res> {
+    pub fn into_state<'req, Req, U, ReqP, E, ReqTE>(
         self,
         parent: &Span,
     ) -> State<'req, Res, Req, U, ReqP, E, ReqTE>
     where
+        Res: CacheableResponse,
         Req: CacheableRequest + 'req,
-        U: 'req,
+        U: Upstream<Req, Response = Res> + 'req,
         ReqP: Predicate<Subject = Req>,
         E: Extractor<Subject = Req>,
         ReqTE: TagExtractor<Subject = Req>,
@@ -407,30 +392,14 @@ where
             HandleStaleTransition::Response(s) => {
                 State::Response(Some(Response::new(s.response, s.ctx, parent)))
             }
-            HandleStaleTransition::Revalidate {
-                upstream_future,
-                ctx,
-                cache_key,
-            } => {
-                let (state, instrumented_future) =
-                    PollUpstream::with_future(None, ctx, Some(cache_key), upstream_future, parent);
-                State::PollUpstream {
-                    upstream_future: instrumented_future,
-                    state: Some(state),
-                }
-            }
         }
     }
 }
 
-impl<Res, Req, U> std::fmt::Debug for HandleStaleTransition<Res, Req, U>
-where
-    U: Upstream<Req, Response = Res>,
-{
+impl<Res> std::fmt::Debug for HandleStaleTransition<Res> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Response(_) => f.write_str("HandleStaleTransition::Response"),
-            Self::Revalidate { .. } => f.write_str("HandleStaleTransition::Revalidate"),
         }
     }
 }
