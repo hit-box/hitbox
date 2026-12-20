@@ -263,6 +263,7 @@ fn expired_by_tags(
 }
 
 #[cfg(test)]
+#[allow(clippy::items_after_test_module)]
 mod tag_expiry_tests {
     use super::*;
 

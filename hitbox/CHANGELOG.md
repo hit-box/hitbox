@@ -54,6 +54,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Redundant intra-doc link targets in the `context` module docs rejected by rustdoc ([#293](https://github.com/hit-box/hitbox/pull/293))
+- Clippy `unnecessary_box_pin` and `items_after_test_module` in the unit tests, rejected by Rust 1.101 ([#380](https://github.com/hit-box/hitbox/pull/380))
 
 ## [0.2.4] - 2026-02-17
 
