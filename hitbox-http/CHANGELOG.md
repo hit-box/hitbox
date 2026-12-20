@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** binary formats store a response as two byte strings, a postcard-encoded head (status, version, headers, trailers) and the body, so headers no longer pass through the outer format: a Moka read with 20 headers takes 1.3 µs instead of 2.2 µs, one with 6 headers 0.82 µs instead of 1.0 µs, and a 1 MB write 38 µs instead of 64 µs; JSON and RON keep their shape ([#317](https://github.com/hit-box/hitbox/pull/317))
 
 ### Fixed
+- README: `rkyv_format` is the feature to turn on with the HTTP adapters, and reads are not zero-copy ([#374](https://github.com/hit-box/hitbox/pull/374))
 - A tag from a jq string has no JSON quotes: `user_id=42`, not `user_id="42"`, so it equals the tag of the path extractor; keys do not change ([#363](https://github.com/hit-box/hitbox/pull/363))
 - A query or header value that the regex of a value extractor does not match rejects the key; the query extractor dropped such a value (`?v=v1` and `?v=v1&v=beta` shared a key) and the header extractor gave it a part without a value (every such value shared a key); a response whose header tag regex does not match is not stored ([#345](https://github.com/hit-box/hitbox/pull/345))
 - The header extractor and the response header tag extractor key every value of a repeated header with `NameSelector::Exact`; they keyed only the first, so `X-Format: json` and `X-Format: json` + `X-Format: xml` got one cache key ([#347](https://github.com/hit-box/hitbox/pull/347))
