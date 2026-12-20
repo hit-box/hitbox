@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** `FeOxDbError` drops the `Serialization` and `Deserialization` variants, which nothing returned and which exposed bincode error types; hitbox-feoxdb no longer depends on bincode ([#319](https://github.com/hit-box/hitbox/pull/319))
 
 ### Fixed
-- A write whose key is too long for the store fails with `BackendError::KeyTooLong` and the key's length; before, the error named a wrong limit for a file store. The README names the limits ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- A write whose key is too long for the store fails with `BackendError::KeyTooLong` and the key's length; before, the error named a wrong limit for a file store. The README names the limits ([#373](https://github.com/hit-box/hitbox/pull/373))
 - The store timeout is rounded up to whole seconds: FeOxDB dropped a value up to one second early, and never removed one with less than a second left ([#364](https://github.com/hit-box/hitbox/pull/364))
 - Deadlock when a write batch overflows `max_file_size`, caused by `feoxdb` 0.5.3+ re-locking its free-space map while still holding it ([#293](https://github.com/hit-box/hitbox/pull/293))
 
