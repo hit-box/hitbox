@@ -2,6 +2,7 @@
 
 use hitbox_http::predicates::request::HeaderPredicate;
 
+use crate::predicates::and_absent;
 use crate::predicates::header::{header_value_to_operation, parse_header_name};
 use crate::{RequestPredicate, error::ConfigError};
 
@@ -21,7 +22,11 @@ where
         inner,
         |inner, (header_name, header_value)| -> Result<RequestPredicate<ReqBody>, ConfigError> {
             let name = parse_header_name(&header_name)?;
+            let absent = header_value.is_absent();
             let operation = header_value_to_operation(name, header_value)?;
+            if absent {
+                return Ok(and_absent(inner, |present| present.header(operation)));
+            }
             Ok(Box::new(inner.header(operation)))
         },
     )

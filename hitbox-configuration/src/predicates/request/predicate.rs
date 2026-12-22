@@ -33,7 +33,7 @@ impl Predicate {
             Predicate::Path(path_operation) => path_operation.into_predicates(inner),
             Predicate::Query(query_operation) => query_operation.into_predicates(inner),
             Predicate::Header(header_operation) => header::into_predicates(header_operation, inner),
-            Predicate::Body(body_predicate) => Ok(Box::new(body_predicate.into_predicates(inner)?)),
+            Predicate::Body(body_predicate) => body_predicate.into_predicates(inner),
             Predicate::Version(version_operation) => Ok(Box::new(version::into_predicates(
                 version_operation,
                 inner,

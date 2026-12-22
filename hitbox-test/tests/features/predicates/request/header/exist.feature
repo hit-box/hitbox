@@ -120,3 +120,36 @@ Feature: Request Header Exist Predicate
     Then response status is 200
     And response header "X-Cache-Status" is "MISS"
     And cache has 1 records
+
+  @request @header @exist
+  Scenario: Header Exist false - header present - request not cached
+    Given request predicates
+      ```yaml
+      - Header:
+          Authorization:
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      Authorization: Bearer token
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
+
+  @request @header @exist
+  Scenario: Header Exist false - header missing - request cached
+    Given request predicates
+      ```yaml
+      - Header:
+          Authorization:
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records

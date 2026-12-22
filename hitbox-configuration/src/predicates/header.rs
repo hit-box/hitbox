@@ -22,7 +22,7 @@ use crate::error::ConfigError;
 /// X-Custom:
 ///   contains: "value"
 ///   regex: "pattern.*"
-///   exist: true
+///   exist: true                              # `false`: the header is absent
 /// ```
 #[derive(Serialize, Deserialize, Debug, Eq, PartialEq, Clone)]
 #[serde(untagged)]
@@ -47,19 +47,16 @@ pub enum HeaderValueOperation {
     Contains(String),
     /// Value matches regex pattern
     Regex(String),
-    /// Header exists (value is ignored)
-    #[serde(deserialize_with = "deserialize_exist")]
-    Exist,
+    /// `true`: the header is present, with any value. `false`: it is absent.
+    #[serde(deserialize_with = "crate::predicates::deserialize_exist")]
+    Exist(bool),
 }
 
-/// Custom deserializer for `Exist` variant that accepts any value.
-fn deserialize_exist<'de, D>(deserializer: D) -> Result<(), D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::de::IgnoredAny;
-    IgnoredAny::deserialize(deserializer)?;
-    Ok(())
+impl HeaderValue {
+    /// Whether this is `exist: false`: the header must be absent.
+    pub fn is_absent(&self) -> bool {
+        matches!(self, Self::Operation(HeaderValueOperation::Exist(false)))
+    }
 }
 
 /// Map of header names to their value operations.
@@ -84,6 +81,9 @@ pub fn parse_header_values(values: &[String]) -> Result<Vec<HttpHeaderValue>, Co
 }
 
 /// Convert a `HeaderValue` configuration into a predicate `Operation`.
+///
+/// There is no operation for an absent header: when [`HeaderValue::is_absent`] is true,
+/// the result matches a present header, and the caller negates it.
 pub fn header_value_to_operation(
     name: HeaderName,
     header_value: HeaderValue,
@@ -117,7 +117,7 @@ pub fn header_value_to_operation(
                     })?;
                 Ok(Operation::Regex(name, compiled_regex))
             }
-            HeaderValueOperation::Exist => Ok(Operation::Exist(name)),
+            HeaderValueOperation::Exist(_) => Ok(Operation::Exist(name)),
         },
     }
 }

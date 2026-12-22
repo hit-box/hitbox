@@ -5,6 +5,7 @@ use hitbox_http::predicates::request::query::Operation as QueryOp;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
+use crate::predicates::and_absent;
 use crate::{RequestPredicate, error::ConfigError};
 
 #[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -38,10 +39,17 @@ impl Display for QueryParamValue {
 #[serde(untagged)]
 enum ParamOperation {
     // Try explicit forms first (must be mappings)
-    ExplicitEq { eq: QueryParamValue },
-    ExplicitIn { r#in: Vec<QueryParamValue> },
-    // exists can be any value (or empty) - we ignore the value
-    ExplicitExists { exists: serde_json::Value },
+    ExplicitEq {
+        eq: QueryParamValue,
+    },
+    ExplicitIn {
+        r#in: Vec<QueryParamValue>,
+    },
+    // `true` or empty: the parameter is present; `false`: it is absent
+    ExplicitExists {
+        #[serde(deserialize_with = "crate::predicates::deserialize_exist")]
+        exists: bool,
+    },
 
     // Fallback to implicit shortcuts
     ImplicitIn(Vec<QueryParamValue>), // Array → In
@@ -61,7 +69,7 @@ impl ParamOperation {
             ParamOperation::ImplicitIn(r#in) => {
                 Operation::In(r#in.iter().map(|v| v.to_string()).collect())
             }
-            ParamOperation::ExplicitExists { .. } => Operation::Exists,
+            ParamOperation::ExplicitExists { exists } => Operation::Exists(*exists),
         }
     }
 }
@@ -71,7 +79,7 @@ impl ParamOperation {
 enum Operation {
     Eq(String),
     In(Vec<String>),
-    Exists,
+    Exists(bool),
 }
 
 impl QueryOperation {
@@ -92,7 +100,10 @@ impl QueryOperation {
                 match op {
                     Operation::Eq(value) => Box::new(inner.query(QueryOp::eq(key, value))),
                     Operation::In(values) => Box::new(inner.query(QueryOp::any(key, values))),
-                    Operation::Exists => Box::new(inner.query(QueryOp::exist(key))),
+                    Operation::Exists(true) => Box::new(inner.query(QueryOp::exist(key))),
+                    Operation::Exists(false) => {
+                        and_absent(inner, |present| present.query(QueryOp::exist(key)))
+                    }
                 }
             }))
     }

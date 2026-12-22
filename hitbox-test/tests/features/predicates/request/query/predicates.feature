@@ -241,3 +241,33 @@ Feature: Request Query Predicate Functionality
     Then response status is 200
     And response header "X-Cache-Status" is "MISS"
     And cache has 1 records
+
+  @request @query
+  Scenario: Query parameter that must be absent is present - not cached
+    Given request predicates
+      ```yaml
+      - Query:
+          nocache: { exists: false }
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books?nocache=1
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
+
+  @request @query
+  Scenario: Query parameter that must be absent is missing - cached
+    Given request predicates
+      ```yaml
+      - Query:
+          nocache: { exists: false }
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records
