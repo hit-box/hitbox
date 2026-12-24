@@ -9,6 +9,7 @@ use regex::bytes::Regex;
 ///
 /// - [`Eq`](Self::Eq): Exact match on header value
 /// - [`Exist`](Self::Exist): Header presence check (any value)
+/// - [`Absent`](Self::Absent): The header is not there
 /// - [`In`](Self::In): Match any of several values
 /// - [`Contains`](Self::Contains): Substring match within header value
 /// - [`Regex`](Self::Regex): Pattern match using regular expression
@@ -38,6 +39,9 @@ use regex::bytes::Regex;
 /// // Check header exists
 /// let op = Operation::Exist(CONTENT_TYPE);
 ///
+/// // Check header does not exist
+/// let op = Operation::Absent(CONTENT_TYPE);
+///
 /// // Match substring in header value
 /// let op = Operation::Contains(CONTENT_TYPE, "json".to_string());
 /// ```
@@ -66,6 +70,11 @@ pub enum Operation {
     ///
     /// Best for checking optional headers like `Authorization` or custom API headers.
     Exist(HeaderName),
+    /// Use when a header must not be there, the opposite of [`Exist`](Self::Exist).
+    ///
+    /// Best for skipping requests that have `Authorization`. A header with an empty value
+    /// is there.
+    Absent(HeaderName),
     /// Use when any of several values should trigger caching.
     ///
     /// Best for allowing multiple content types or API versions.
@@ -140,7 +149,8 @@ impl Operation {
                 .get_all(name)
                 .iter()
                 .any(|header_value| value.eq(header_value)),
-            Operation::Exist(name) => headers.get(name).is_some(),
+            Operation::Exist(name) => headers.contains_key(name),
+            Operation::Absent(name) => !headers.contains_key(name),
             Operation::In(name, values) => headers
                 .get_all(name)
                 .iter()

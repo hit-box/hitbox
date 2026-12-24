@@ -18,11 +18,10 @@ use crate::error::ConfigError;
 /// Content-Type: "application/json"           # Implicit Eq
 /// Accept: ["application/json", "text/html"]  # Implicit In
 ///
-/// # Explicit operation form
-/// X-Custom:
-///   contains: "value"
-///   regex: "pattern.*"
-///   exist: true                              # `false`: the header is absent
+/// # Explicit operation form, one operation for each header
+/// X-Custom: { contains: "value" }
+/// X-Client: { regex: "pattern.*" }
+/// X-Bypass: { exist: false }                 # `true`: present, `false`: absent
 /// ```
 #[derive(Serialize, Deserialize, Debug, Eq, PartialEq, Clone)]
 #[serde(untagged)]
@@ -52,13 +51,6 @@ pub enum HeaderValueOperation {
     Exist(bool),
 }
 
-impl HeaderValue {
-    /// Whether this is `exist: false`: the header must be absent.
-    pub fn is_absent(&self) -> bool {
-        matches!(self, Self::Operation(HeaderValueOperation::Exist(false)))
-    }
-}
-
 /// Map of header names to their value operations.
 pub type HeaderOperation = IndexMap<String, HeaderValue>;
 
@@ -81,9 +73,6 @@ pub fn parse_header_values(values: &[String]) -> Result<Vec<HttpHeaderValue>, Co
 }
 
 /// Convert a `HeaderValue` configuration into a predicate `Operation`.
-///
-/// There is no operation for an absent header: when [`HeaderValue::is_absent`] is true,
-/// the result matches a present header, and the caller negates it.
 pub fn header_value_to_operation(
     name: HeaderName,
     header_value: HeaderValue,
@@ -117,7 +106,25 @@ pub fn header_value_to_operation(
                     })?;
                 Ok(Operation::Regex(name, compiled_regex))
             }
-            HeaderValueOperation::Exist(_) => Ok(Operation::Exist(name)),
+            HeaderValueOperation::Exist(true) => Ok(Operation::Exist(name)),
+            HeaderValueOperation::Exist(false) => Ok(Operation::Absent(name)),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hitbox_http::predicates::header::Operation;
+    use http::header::AUTHORIZATION;
+
+    #[test]
+    fn the_conversion_keeps_exist_false() {
+        let operation = |yaml| {
+            let value: HeaderValue = serde_saphyr::from_str(yaml).unwrap();
+            header_value_to_operation(AUTHORIZATION, value).unwrap()
+        };
+        assert!(matches!(operation("{exist: true}"), Operation::Exist(_)));
+        assert!(matches!(operation("{exist: false}"), Operation::Absent(_)));
     }
 }

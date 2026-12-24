@@ -6,7 +6,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 ### Changed
-- **Breaking:** `exist: false` (headers, jq) and `exists: false` (query) match when the value is absent; they matched when it was present. For headers and query parameters, a value that is not a boolean is an error, and an empty one still means `true`. `HeaderValueOperation::Exist` has a `bool`, and `BodyOperationConfig::into_predicates` takes and returns a `BoxPredicate` ([#375](https://github.com/hit-box/hitbox/pull/375))
+- **Breaking:** `exist: false` (headers, jq) and `exists: false` (query) match when the value is absent; they matched when it was present. Give an affected endpoint a new `version`, so that entries stored under the old meaning are not served. For headers and query parameters, a value that is not a boolean is an error, and an empty one still means `true`. `HeaderValueOperation::Exist` has a `bool` ([#375](https://github.com/hit-box/hitbox/pull/375))
 - `extractors` run in the order they are written, as the other lists do: a `Body` extractor listed last reads the body only of a request that the others accept ([#369](https://github.com/hit-box/hitbox/pull/369))
 - **Breaking:** YAML lists run in the order they are written; most ran the last item first. Cache keys follow the order of `extractors` ([#357](https://github.com/hit-box/hitbox/pull/357))
 - A 5xx response is never stored, whatever the response predicates say; `Endpoint` gains `error_predicates` (`Never`, no YAML field yet) and `EndpointBuilder::error_predicate()` ([#352](https://github.com/hit-box/hitbox/pull/352))

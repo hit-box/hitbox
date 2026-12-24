@@ -1,12 +1,8 @@
 use crate::error::ConfigError;
-use crate::predicates::and_absent;
 use bytes::Bytes;
-use hitbox::config::BoxPredicate;
-use hitbox_http::CacheableSubject;
 use hitbox_http::predicates::body::{
-    BodyPredicate, JqExpression, JqOperation, Operation as BodyOperation, PlainOperation,
+    JqExpression, JqOperation, Operation as BodyOperation, PlainOperation,
 };
-use hyper::body::Body as HttpBody;
 use serde::{Deserialize, Serialize};
 use serde_json::Value as JsonValue;
 
@@ -32,7 +28,7 @@ pub enum JqConfig {
 #[serde(rename_all = "lowercase")]
 pub enum JqOperationConfig {
     Eq(JsonValue),
-    /// `true`: the expression gives a value. `false`: it gives none.
+    /// `true`: the expression gives a value. `false`: it gives none, or `null`.
     Exist(bool),
     In(Vec<JsonValue>),
 }
@@ -57,27 +53,17 @@ pub enum BodyOperationConfig {
 }
 
 impl BodyOperationConfig {
-    /// Adds this operation to a predicate chain of a request or a response.
-    pub fn into_predicates<S>(self, inner: BoxPredicate<S>) -> Result<BoxPredicate<S>, ConfigError>
+    /// Convert configuration into predicates using the BodyPredicate trait
+    /// Generic over any type P that implements hitbox_http's BodyPredicate trait
+    pub fn into_predicates<P>(
+        self,
+        inner: P,
+    ) -> Result<hitbox_http::predicates::body::Body<P>, ConfigError>
     where
-        S: CacheableSubject + Send + 'static,
-        S::Body: Send + Unpin + 'static,
-        S::Parts: Send,
-        <S::Body as HttpBody>::Error: Send,
-        <S::Body as HttpBody>::Data: Send,
+        P: hitbox_http::predicates::body::BodyPredicate,
     {
-        let absent = matches!(
-            self,
-            Self::Jq(JqConfig::Explicit {
-                operation: JqOperationConfig::Exist(false),
-                ..
-            })
-        );
         let operation = self.into_body_operation()?;
-        if absent {
-            return Ok(and_absent(inner, |present| present.body(operation)));
-        }
-        Ok(Box::new(inner.body(operation)))
+        Ok(inner.body(operation))
     }
 
     /// Convert configuration to hitbox_http body operation
@@ -117,7 +103,8 @@ impl BodyOperationConfig {
                         // Explicit syntax: convert operation config to JqOperation
                         let op = match operation {
                             JqOperationConfig::Eq(value) => JqOperation::Eq(value),
-                            JqOperationConfig::Exist(_) => JqOperation::Exist,
+                            JqOperationConfig::Exist(true) => JqOperation::Exist,
+                            JqOperationConfig::Exist(false) => JqOperation::Absent,
                             JqOperationConfig::In(values) => JqOperation::In(values),
                         };
                         (expression, op)

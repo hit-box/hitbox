@@ -13,6 +13,7 @@ use hitbox::predicate::{Predicate, PredicateFailed, PredicateResult};
 ///
 /// - [`Eq`](Self::Eq) — Parameter must equal a specific value
 /// - [`Exist`](Self::Exist) — Parameter must be present
+/// - [`Absent`](Self::Absent) — Parameter must not be present
 /// - [`In`](Self::In) — Parameter value must be one of the specified values
 ///
 /// # Repeated Parameters
@@ -39,6 +40,8 @@ pub enum Operation {
     Eq(String, String),
     /// Match if the parameter exists (regardless of value).
     Exist(String),
+    /// Match if the parameter does not exist. `?name` and `?name=` have the parameter.
+    Absent(String),
     /// Match if the parameter value is one of these values. Format: `(name, allowed_values)`.
     In(String, Vec<String>),
 }
@@ -52,6 +55,11 @@ impl Operation {
     /// Creates an operation matching the existence of a query parameter.
     pub fn exist(name: impl Into<String>) -> Self {
         Operation::Exist(name.into())
+    }
+
+    /// Creates an operation matching the absence of a query parameter.
+    pub fn absent(name: impl Into<String>) -> Self {
+        Operation::Absent(name.into())
     }
 
     /// Creates an operation matching a query parameter against multiple values.
@@ -163,6 +171,7 @@ where
                         .get_all(name)
                         .any(|value| value == expected.as_bytes()),
                     Operation::Exist(name) => params.get_all(name).next().is_some(),
+                    Operation::Absent(name) => params.get_all(name).next().is_none(),
                     Operation::In(name, expected) => params.get_all(name).any(|value| {
                         expected
                             .iter()

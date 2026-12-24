@@ -75,8 +75,24 @@ fn test_exist_takes_only_a_boolean() {
             parse("true").unwrap(),
             "{predicate}"
         );
-        for value in ["no-bool", "1", "[true]"] {
+        for value in ["no-bool", "1", "[true]", "'false'"] {
             assert!(parse(value).is_err(), "{predicate} with {value}");
+        }
+    }
+}
+
+#[test]
+fn jq_existence_requires_an_explicit_boolean_on_both_sides() {
+    for section in ["request", "response"] {
+        let parse = |flag: &str| {
+            let yaml = format!(
+                "{section}: [Body: {{jq: {{expression: '.error', exist: {flag}}}}}]\npolicy: {{Enabled: {{}}}}"
+            );
+            serde_saphyr::from_str::<ConfigEndpoint>(&yaml)
+        };
+        assert_ne!(parse("true").unwrap(), parse("false").unwrap());
+        for flag in ["", "null", "~", "1", "'false'", "[true]"] {
+            assert!(parse(flag).is_err(), "{section} with {flag:?}");
         }
     }
 }

@@ -69,9 +69,17 @@ that have a header:
 
 ```yaml
 request:
+  - Method: GET
   - Header:
       Authorization: { exist: false }
 ```
+
+A `request` list replaces the default check for `GET`, so the list names the
+method. For a jq expression, no output and `null` are absent, and `false` is a value.
+
+Predicates are not part of the cache key. After a change of a predicate, an entry
+stored before it can still be served. To leave such entries behind, give the
+endpoint a new `version`.
 
 Every list runs in the order it is written. Put cheap predicates, such as
 `Method` and `Path`, before a `Body` predicate: a `Body` predicate that cannot

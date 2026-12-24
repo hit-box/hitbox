@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- `Absent` for header, query and jq predicates, the opposite of `Exist`; `query::Operation::absent` ([#375](https://github.com/hit-box/hitbox/pull/375))
 - `PathConfig::regex` and `PathConfig::try_regex`: the path extractor takes a regular expression, and each named capture group becomes a key part; this replaces a 0.2 pattern with a segment regex such as `{id:\d+}`. A regex without a named group is `PathRegexError` ([#343](https://github.com/hit-box/hitbox/pull/343))
 - `jq_body` benchmark comparing jq predicates and extractors with 0.2 ([#294](https://github.com/hit-box/hitbox/pull/294))
 - `hitbox_http::path` with `PathPattern` and `PathPatternError`: a malformed path pattern is an error that names the pattern and the reason; `path::Operation::try_pattern` and `PathConfig::try_pattern` build the predicate and the extractor without panicking, and both take a `PathPattern` ([#327](https://github.com/hit-box/hitbox/pull/327))

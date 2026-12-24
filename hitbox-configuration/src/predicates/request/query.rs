@@ -5,7 +5,6 @@ use hitbox_http::predicates::request::query::Operation as QueryOp;
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 
-use crate::predicates::and_absent;
 use crate::{RequestPredicate, error::ConfigError};
 
 #[derive(Debug, Eq, PartialEq, Deserialize, Serialize)]
@@ -101,9 +100,7 @@ impl QueryOperation {
                     Operation::Eq(value) => Box::new(inner.query(QueryOp::eq(key, value))),
                     Operation::In(values) => Box::new(inner.query(QueryOp::any(key, values))),
                     Operation::Exists(true) => Box::new(inner.query(QueryOp::exist(key))),
-                    Operation::Exists(false) => {
-                        and_absent(inner, |present| present.query(QueryOp::exist(key)))
-                    }
+                    Operation::Exists(false) => Box::new(inner.query(QueryOp::absent(key))),
                 }
             }))
     }
