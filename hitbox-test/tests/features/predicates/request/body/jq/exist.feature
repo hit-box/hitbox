@@ -121,3 +121,41 @@ Feature: Request Body Jq Exist Predicate
       ```
     Then response status is 200
     And response header "X-Cache-Status" is "HIT"
+
+  @request @body @jq @exist
+  Scenario: Jq Exist false - field exists - request not cached
+    Given request predicates
+      ```yaml
+      - Body:
+          jq:
+            expression: ".error"
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      POST http://localhost/v1/authors/robert-sheckley/books/test-jq-exist-absent-1
+      Content-Type: application/json
+      {"title":"Test Book","description":"Test description","error":"e"}
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
+
+  @request @body @jq @exist
+  Scenario: Jq Exist false - field missing - request cached
+    Given request predicates
+      ```yaml
+      - Body:
+          jq:
+            expression: ".error"
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      POST http://localhost/v1/authors/robert-sheckley/books/test-jq-exist-absent-2
+      Content-Type: application/json
+      {"title":"Test Book","description":"Test description"}
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records

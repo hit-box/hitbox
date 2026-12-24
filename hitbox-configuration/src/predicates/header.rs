@@ -18,11 +18,10 @@ use crate::error::ConfigError;
 /// Content-Type: "application/json"           # Implicit Eq
 /// Accept: ["application/json", "text/html"]  # Implicit In
 ///
-/// # Explicit operation form
-/// X-Custom:
-///   contains: "value"
-///   regex: "pattern.*"
-///   exist: true
+/// # Explicit operation form, one operation for each header
+/// X-Custom: { contains: "value" }
+/// X-Client: { regex: "pattern.*" }
+/// X-Bypass: { exist: false }                 # `true`: present, `false`: absent
 /// ```
 #[derive(Serialize, Deserialize, Debug, Eq, PartialEq, Clone)]
 #[serde(untagged)]
@@ -47,19 +46,9 @@ pub enum HeaderValueOperation {
     Contains(String),
     /// Value matches regex pattern
     Regex(String),
-    /// Header exists (value is ignored)
-    #[serde(deserialize_with = "deserialize_exist")]
-    Exist,
-}
-
-/// Custom deserializer for `Exist` variant that accepts any value.
-fn deserialize_exist<'de, D>(deserializer: D) -> Result<(), D::Error>
-where
-    D: serde::Deserializer<'de>,
-{
-    use serde::de::IgnoredAny;
-    IgnoredAny::deserialize(deserializer)?;
-    Ok(())
+    /// `true`: the header is present, with any value. `false`: it is absent.
+    #[serde(deserialize_with = "crate::predicates::deserialize_exist")]
+    Exist(bool),
 }
 
 /// Map of header names to their value operations.
@@ -117,7 +106,25 @@ pub fn header_value_to_operation(
                     })?;
                 Ok(Operation::Regex(name, compiled_regex))
             }
-            HeaderValueOperation::Exist => Ok(Operation::Exist(name)),
+            HeaderValueOperation::Exist(true) => Ok(Operation::Exist(name)),
+            HeaderValueOperation::Exist(false) => Ok(Operation::Absent(name)),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hitbox_http::predicates::header::Operation;
+    use http::header::AUTHORIZATION;
+
+    #[test]
+    fn the_conversion_keeps_exist_false() {
+        let operation = |yaml| {
+            let value: HeaderValue = serde_saphyr::from_str(yaml).unwrap();
+            header_value_to_operation(AUTHORIZATION, value).unwrap()
+        };
+        assert!(matches!(operation("{exist: true}"), Operation::Exist(_)));
+        assert!(matches!(operation("{exist: false}"), Operation::Absent(_)));
     }
 }

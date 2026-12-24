@@ -4,6 +4,7 @@ use hitbox_http::predicates::NeutralRequestPredicate;
 use hitbox_http::predicates::request::HeaderPredicate;
 use hitbox_http::predicates::request::header::Operation;
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
+use http::header::AUTHORIZATION;
 use http::{HeaderName, HeaderValue, Request};
 use http_body_util::Empty;
 use regex::bytes::Regex;
@@ -162,6 +163,25 @@ mod exist_tests {
         let predicate = NeutralRequestPredicate::new().header(Operation::Exist(name));
         let prediction = predicate.check(request).await.unwrap();
         assert!(matches!(prediction, PredicateResult::NoMatch(_)));
+    }
+}
+
+#[tokio::test]
+async fn absent_matches_only_without_the_header() {
+    let absent = || NeutralRequestPredicate::new().header(Operation::Absent(AUTHORIZATION));
+
+    let result = absent()
+        .check(request_with_header_bytes("x-test", b"1"))
+        .await;
+    assert!(matches!(result, Ok(PredicateResult::Match(_))));
+
+    for value in [b"Bearer x".as_slice(), b""] {
+        let request = request_with_header_bytes("authorization", value);
+        let result = absent().check(request).await;
+        assert!(
+            matches!(result, Ok(PredicateResult::NoMatch(_))),
+            "{value:?}"
+        );
     }
 }
 
