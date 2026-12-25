@@ -78,6 +78,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - Clippy `result_large_err` on `BufferedBody::collect()` and query extractor tests rejected by `http` 1.5 ([#293](https://github.com/hit-box/hitbox/pull/293))
+- Redundant intra-doc link targets in the `tags` module docs rejected by rustdoc 1.101 ([#380](https://github.com/hit-box/hitbox/pull/380))
 
 ## [0.2.1] - 2026-02-09
 
