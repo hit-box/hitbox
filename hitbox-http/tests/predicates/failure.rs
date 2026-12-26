@@ -88,6 +88,27 @@ async fn jq_on_a_body_that_is_not_json_fails() {
     assert_eq!(body, Bytes::from_static(b"not json"));
 }
 
+/// A body nested deeper than the reader allows is not JSON. The reader had no
+/// limit and ran out of stack on such a body, which stopped the process.
+#[tokio::test(flavor = "multi_thread")]
+async fn jq_on_a_deeply_nested_body_fails() {
+    // 30000 arrays, one in the other, in a field that the filter does not read
+    let (open, close) = ("[".repeat(30_000), "]".repeat(30_000));
+    let body = format!(r#"{{"user":{{"id":7}},"filter":{open}{close}}}"#);
+    let request = CacheableHttpRequest::from_request(
+        Request::post("/search")
+            .body(BufferedBody::Passthrough(Full::new(Bytes::from(body))))
+            .unwrap(),
+    );
+    let predicate = NeutralRequestPredicate::new().body(jq(".user.id", JqOperation::Exist));
+
+    // The check runs on a worker thread of the runtime, as in a server
+    let check = tokio::spawn(async move { predicate.check(request).await });
+
+    let failed = check.await.unwrap().unwrap_err();
+    assert_eq!(failed.failure().message(), "the body is not JSON");
+}
+
 #[tokio::test]
 async fn not_jq_on_a_body_that_is_not_json_fails() {
     // With a "no" for the body, `Not` would make the request cacheable
