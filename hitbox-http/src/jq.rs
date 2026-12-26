@@ -13,13 +13,15 @@ use http::Extensions;
 use jaq_core::load::{Arena, Error as LoadError, Errors as LoadErrors, File, Loader};
 use jaq_core::native::{self, Fun, bome, v};
 use jaq_core::{Compiler, Ctx, DataT, Error, Exn, RunPtr, ValXs, Vars, data};
-use jaq_json::{Num, Rc, Val, read};
+use jaq_json::{Num, Rc, Val};
 use serde_json::{Number, Value};
 
 use hitbox::KeyValue;
 
 use crate::decimal::Decimal;
 use crate::extractors::transform::hash_bytes;
+
+mod json;
 
 /// Data the filters run on: plain values, no extra context.
 type JqData = data::JustLut<Val>;
@@ -30,6 +32,8 @@ type JqData = data::JustLut<Val>;
 /// share the compiled filter. Besides the jq standard library, expressions can
 /// call `hash`, which replaces a value with the hex SHA-256 of its JSON text: a
 /// string is digested with its quotes, so `"1"` and `1` get different hashes.
+///
+/// The HTTP-body parser rejects bodies with 128 or more nested arrays or objects.
 ///
 /// # Examples
 ///
@@ -393,7 +397,7 @@ impl ParsedBody {
         if let Some(ParsedBody(val)) = extensions.get::<Self>() {
             return val.clone();
         }
-        let val = read::parse_single(body).ok();
+        let val = json::read(body);
         extensions.insert(Self(val.clone()));
         val
     }
@@ -596,7 +600,7 @@ mod tests {
     }
 
     fn parse(json: &str) -> Val {
-        read::parse_single(json.as_bytes()).unwrap()
+        json::read(json.as_bytes()).unwrap()
     }
 
     #[test]

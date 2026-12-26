@@ -292,10 +292,12 @@ async fn test_body_extractor_regex_mode_named_groups() {
 // --- Bodies that are not UTF-8 ---
 
 async fn body_key(body: &'static [u8], config: impl IntoBodyExtraction) -> String {
+    body_key_bytes(Bytes::from_static(body), config).await
+}
+
+async fn body_key_bytes(body: Bytes, config: impl IntoBodyExtraction) -> String {
     let request = Request::builder()
-        .body(BufferedBody::Passthrough(Full::new(Bytes::from_static(
-            body,
-        ))))
+        .body(BufferedBody::Passthrough(Full::new(body)))
         .unwrap();
     let request = CacheableHttpRequest::from_request(request);
     let extractor = NeutralExtractor::new().body(config);
@@ -324,6 +326,22 @@ async fn test_body_hash_tells_binary_bodies_apart() {
 async fn test_jq_fallback_hash_tells_binary_bodies_apart() {
     let key = |body| body_key(body, BodyConfig::new().jq(".id").unwrap());
     assert_ne!(key(b"\xff").await, key(b"\xfe").await);
+}
+
+/// A body nested deeper than the reader allows is not JSON, so its key is the
+/// hash of the body too.
+#[tokio::test(flavor = "multi_thread")]
+async fn test_jq_fallback_hash_for_a_deeply_nested_body() {
+    let body = Bytes::from("[".repeat(30_000));
+    // On a worker thread of the runtime, as in a server
+    let jq = tokio::spawn(body_key_bytes(
+        body.clone(),
+        BodyConfig::new().jq(".id").unwrap(),
+    ));
+    assert_eq!(
+        jq.await.unwrap(),
+        body_key_bytes(body, BodyConfig::new().hash()).await
+    );
 }
 
 /// The value of the key part `name`, as bytes.
