@@ -1,6 +1,6 @@
 //! Future types for the cache service.
 //!
-//! This module provides [`CacheServiceFuture`](crate::future::CacheServiceFuture),
+//! This module provides [`CacheServiceFuture`],
 //! the future returned by [`CacheService::call`]. It wraps the inner cache future
 //! and adds cache status headers to responses.
 //!

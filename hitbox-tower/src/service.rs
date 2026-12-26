@@ -1,8 +1,8 @@
 //! Tower service implementation for HTTP caching.
 //!
-//! This module provides [`CacheService`](crate::service::CacheService), the Tower
+//! This module provides [`CacheService`], the Tower
 //! `Service` that performs the actual caching logic. Users typically don't construct
-//! this directly — it's created by the [`Cache`] layer.
+//! this directly — it's created by the [`Cache`](crate::Cache) layer.
 
 use hitbox::concurrency::ConcurrencyManager;
 use hitbox_core::{CacheConfigs, DisabledOffload, Offload};

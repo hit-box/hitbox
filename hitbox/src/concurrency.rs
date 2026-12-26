@@ -715,7 +715,7 @@ mod tests {
         drop(first);
 
         let _leader = lead(&in_flight, 1);
-        let mut waiter = Box::pin(wait(&in_flight, 1).outcome());
+        let mut waiter = std::pin::pin!(wait(&in_flight, 1).outcome());
         resolves.resolve(&value(1));
         drop(resolves);
         closes.close();
