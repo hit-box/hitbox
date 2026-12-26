@@ -12,7 +12,7 @@ use std::sync::Arc;
 use http::Extensions;
 use jaq_core::load::{Arena, Error as LoadError, Errors as LoadErrors, File, Loader};
 use jaq_core::native::{self, Fun, bome, v};
-use jaq_core::{Compiler, Ctx, DataT, Error, Exn, RunPtr, ValXs, Vars, data};
+use jaq_core::{Compiler, Ctx, Cv, DataT, Error, Exn, RunPtr, ValXs, Vars, data};
 use jaq_json::{Num, Rc, Val};
 use serde_json::{Number, Value};
 
@@ -89,7 +89,7 @@ impl JqExpression {
             .map_err(|errors| rejected(load_reason(&errors)))?;
         let funs = jaq_core::funs()
             .chain(jaq_std::funs())
-            .chain(jaq_json::funs())
+            .chain(jaq_json::funs().filter(|(name, ..)| *name != "fromjson"))
             .chain(hitbox_funs());
         let filter = Compiler::default()
             .with_funs(funs)
@@ -236,7 +236,35 @@ fn hitbox_funs<D: for<'a> DataT<V<'a> = Val>>() -> impl Iterator<Item = Fun<D>> 
                 .map_err(|NoDecimalValue| Error::str("cannot hash a number that is not finite")),
         )
     };
-    std::iter::once(native::run::<D>(("hash", v(0), hash)))
+    [
+        native::run::<D>(("hash", v(0), hash)),
+        native::run::<D>(("fromjson", v(0), fromjson::<D>)),
+    ]
+    .into_iter()
+}
+
+fn fromjson<D: for<'a> DataT<V<'a> = Val>>((_, input): Cv<'_, D>) -> ValXs<'_, Val> {
+    let text = match input.try_as_utf8_bytes_owned() {
+        Ok(text) => text,
+        Err(error) => return bome(Err(error)),
+    };
+    if !json::within_depth_limit(&text) {
+        return bome(Err(Error::str("JSON nesting exceeds the depth limit")));
+    }
+    let values = jaq_json::bytes_valrs(text, |text| {
+        let mut values = jaq_json::read::parse_many(text);
+        let mut failed = false;
+        Box::new(std::iter::from_fn(move || {
+            // The depth scan assumes parsing does not resume inside a malformed token.
+            if failed {
+                return None;
+            }
+            let value = values.next()?;
+            failed = value.is_err();
+            Some(value.map_err(|e| Error::str(format_args!("cannot parse {input} as JSON: {e}"))))
+        }))
+    });
+    Box::new(values.map(|value| value.map_err(Exn::from)))
 }
 
 /// The bytes `hash` digests: the JSON text of every value, `null` included
@@ -697,6 +725,47 @@ mod tests {
         ParsedBody::get_or_parse(&mut parts.extensions, b"{}");
         let response = CacheableHttpResponse::from_parts(parts, body).into_response();
         assert!(response.extensions().get::<ParsedBody>().is_none());
+    }
+
+    #[test]
+    fn fromjson_tonumber_and_toboolean_read_a_string() {
+        use serde_json::json;
+        let nested = |depth| format!("{}{}", "[".repeat(depth), "]".repeat(depth));
+        let cases = [
+            ("tonumber", json!("42"), Some(json!(42))),
+            ("tonumber", json!(" -1.5 "), Some(json!(-1.5))),
+            ("tonumber", json!("007"), Some(json!(7))),
+            ("tonumber", json!(" +5"), Some(json!(5))),
+            ("tonumber", json!(7), Some(json!(7))),
+            ("tonumber", json!("seven"), None),
+            ("tonumber", json!("1 2"), Some(json!([1, 2]))),
+            ("toboolean", json!("true"), Some(json!(true))),
+            ("toboolean", json!("true false"), Some(json!([true, false]))),
+            ("[fromjson]", json!(""), Some(json!([]))),
+            ("fromjson", json!("1 # comment\n2"), Some(json!([1, 2]))),
+            (
+                "fromjson | length",
+                json!("[NaN, Infinity]"),
+                Some(json!(2)),
+            ),
+            ("fromjson | .id", json!(r#"{"id": 7}"#), Some(json!(7))),
+            ("fromjson | length", json!(nested(127)), Some(json!(1))),
+            ("fromjson | length", json!(nested(128)), None),
+        ];
+        for (expression, input, expected) in cases {
+            let filter = JqExpression::compile(expression).unwrap();
+            let output = filter.apply(input.clone());
+            assert_eq!(output, expected, "{input} | {expression}");
+        }
+    }
+
+    #[test]
+    fn fromjson_stops_after_a_parse_error() {
+        let filter = JqExpression::compile("fromjson").unwrap();
+        let mut values = filter.run(Val::utf8_str(r#"1 "invalid escape: \q" 2"#));
+        assert!(matches!(values.next(), Some(Ok(Val::Num(Num::Int(1))))));
+        assert!(matches!(values.next(), Some(Err(_))));
+        assert!(values.next().is_none());
     }
 
     /// The public `apply` returns numbers as `serde_json` parses them.

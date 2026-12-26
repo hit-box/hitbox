@@ -109,6 +109,27 @@ async fn jq_on_a_deeply_nested_body_fails() {
     assert_eq!(failed.failure().message(), "the body is not JSON");
 }
 
+/// `tonumber`, `toboolean` and `fromjson` also use the body parser's depth limit.
+#[tokio::test(flavor = "multi_thread")]
+async fn jq_that_reads_a_string_of_brackets_fails() {
+    for function in ["tonumber", "toboolean", "fromjson"] {
+        let body = format!(r#"{{"user_id":"{}"}}"#, "[".repeat(30_000));
+        let request = CacheableHttpRequest::from_request(
+            Request::post("/search")
+                .body(BufferedBody::Passthrough(Full::new(Bytes::from(body))))
+                .unwrap(),
+        );
+        let expression = format!(".user_id | {function}");
+        let predicate = NeutralRequestPredicate::new().body(jq(&expression, JqOperation::Exist));
+
+        let check = tokio::spawn(async move { predicate.check(request).await });
+
+        let failed = check.await.unwrap().unwrap_err();
+        let message = format!("the jq expression `{expression}` failed at run time");
+        assert_eq!(failed.failure().message(), message);
+    }
+}
+
 #[tokio::test]
 async fn not_jq_on_a_body_that_is_not_json_fails() {
     // With a "no" for the body, `Not` would make the request cacheable
