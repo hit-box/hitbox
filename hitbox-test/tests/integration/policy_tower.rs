@@ -27,7 +27,8 @@ use hitbox_http::{CacheableHttpRequest, CacheableHttpResponse, DEFAULT_CACHE_STA
 use hitbox_test::mock_backend::MockBackend;
 use hitbox_tower::Cache;
 use http::{Request, StatusCode};
-use tower::ServiceExt;
+use tower::limit::ConcurrencyLimitLayer;
+use tower::{Service as _, ServiceBuilder, ServiceExt};
 
 /// The upstream: counts its calls and answers with the status and body that the
 /// test set last.
@@ -351,4 +352,23 @@ async fn an_endpoint_name_and_version_scope_the_stored_key() {
     assert_eq!(second.body, "first");
     assert_eq!(service.origin.calls(), 1);
     assert_eq!(service.backend.read_hit_count(), 1);
+}
+
+/// Tower allows a call only on the instance that `poll_ready` made ready, and a
+/// clone can be not ready: a clone of `ConcurrencyLimit` has no permit and panics.
+#[tokio::test]
+async fn the_upstream_instance_that_is_ready_gets_the_request() {
+    let cache = Cache::builder()
+        .backend(MockBackend::new())
+        .config(SelectiveConfig::new(vec![endpoint().build()]))
+        .build();
+    let mut service = ServiceBuilder::new()
+        .layer(cache)
+        .layer(ConcurrencyLimitLayer::new(1))
+        .service(Router::new().route("/items", any(|| async { "first" })));
+
+    for expected in ["MISS", "HIT"] {
+        let response = service.ready().await.unwrap().call(get()).await.unwrap();
+        assert_eq!(response.headers()[DEFAULT_CACHE_STATUS_HEADER], expected);
+    }
 }

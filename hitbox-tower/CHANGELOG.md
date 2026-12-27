@@ -20,6 +20,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - README example: the handler takes a `BufferedBody`, as the service could not be called before, and it compiles when the crate is tested alone ([#372](https://github.com/hit-box/hitbox/pull/372))
 - Redundant intra-doc link targets in the `service` and `upstream` module docs rejected by rustdoc ([#293](https://github.com/hit-box/hitbox/pull/293))
 - Intra-doc links in the `service` and `future` module docs rejected by rustdoc 1.101 ([#380](https://github.com/hit-box/hitbox/pull/380))
+- `CacheService` calls the upstream instance that `poll_ready` made ready, not a clone of it. A miss over `ConcurrencyLimit` or `Buffer` panicked, and over `LoadShed` it failed with "service overloaded" ([#385](https://github.com/hit-box/hitbox/pull/385))
 
 ## [0.2.0] - 2026-01-27
 ### Added
