@@ -377,6 +377,41 @@ fn write_json_string(bytes: &[u8], out: &mut Vec<u8>) {
     out.push(b'"');
 }
 
+/// The recursion limit of `serde_json`: a JSON text with so many arrays and
+/// objects, one in the other, is not read.
+const DEPTH_LIMIT: usize = 128;
+
+/// Says whether the nesting of `text` reaches [`DEPTH_LIMIT`].
+///
+/// The reader of jaq calls itself for each array and object and has no limit,
+/// so a deep text overflows the stack, and that aborts the process. Brackets in
+/// strings and in `#` comments do not count: that reader skips both.
+fn too_deep(text: &[u8]) -> bool {
+    let mut depth = 0usize;
+    let mut bytes = text.iter();
+    while let Some(byte) = bytes.next() {
+        match byte {
+            b'[' | b'{' => {
+                depth += 1;
+                if depth == DEPTH_LIMIT {
+                    return true;
+                }
+            }
+            b']' | b'}' => depth = depth.saturating_sub(1),
+            b'"' => loop {
+                match bytes.next() {
+                    Some(b'\\') => _ = bytes.next(),
+                    Some(b'"') | None => break,
+                    Some(_) => {}
+                }
+            },
+            b'#' => _ = bytes.find(|byte| **byte == b'\n'),
+            _ => {}
+        }
+    }
+    false
+}
+
 /// A subject's body parsed for jq, kept in its [`Extensions`].
 ///
 /// `None` records that the body is not JSON, so that is not re-checked either.
@@ -393,7 +428,11 @@ impl ParsedBody {
         if let Some(ParsedBody(val)) = extensions.get::<Self>() {
             return val.clone();
         }
-        let val = read::parse_single(body).ok();
+        let val = if too_deep(body) {
+            None
+        } else {
+            read::parse_single(body).ok()
+        };
         extensions.insert(Self(val.clone()));
         val
     }
@@ -649,6 +688,36 @@ mod tests {
         let mut extensions = Extensions::new();
         assert_eq!(ParsedBody::get_or_parse(&mut extensions, b"not json"), None);
         assert_eq!(ParsedBody::get_or_parse(&mut extensions, b"{}"), None);
+    }
+
+    /// The reader of jaq overflowed the stack on such a body, and the process
+    /// aborted.
+    #[test]
+    fn deeply_nested_body_is_not_json() {
+        let body = "[".repeat(30_000) + &"]".repeat(30_000);
+        let parsed = ParsedBody::get_or_parse(&mut Extensions::new(), body.as_bytes());
+        assert_eq!(parsed, None);
+    }
+
+    #[test]
+    fn too_deep_counts_what_the_reader_of_jaq_enters() {
+        let nested = |depth| "[".repeat(depth) + &"]".repeat(depth);
+        let deep = nested(128);
+        let siblings = ["[{}]"; 128].join(",");
+        for text in [
+            nested(127),
+            format!("[{siblings}]"),
+            format!(r#""\"{deep}""#), // an escaped quote does not end the string
+        ] {
+            assert!(!too_deep(text.as_bytes()), "{text}");
+        }
+        for text in [
+            r#"{"a":"#.repeat(128),
+            format!("# \"\n{deep}"), // a quote in a comment does not start a string
+            format!(r#"["\\",{deep}]"#), // an escaped backslash does not escape the quote
+        ] {
+            assert!(too_deep(text.as_bytes()), "{text}");
+        }
     }
 
     #[tokio::test]
