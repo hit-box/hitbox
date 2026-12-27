@@ -559,6 +559,23 @@ async fn jq_string_key_text_is_quoted_json() {
     }
 }
 
+/// jaq reads any value as the key of an object. As a string with its JSON, `1` was
+/// the same key as `"1"`, and a nested object doubled in size with each level. The
+/// name of a part is text, so such a field rejects the key.
+#[tokio::test]
+async fn jq_object_key_that_is_not_a_string_keeps_its_text() {
+    for value in ["{1:2}", r#"{"1":2}"#, "{{{}:1}:1}"] {
+        assert_eq!(
+            jq_key(".q", &format!(r#"{{"q":{{"a":{value}}}}}"#)).await,
+            Ok(vec![("a".to_owned(), Some(value.as_bytes().to_vec()))])
+        );
+    }
+    assert_eq!(
+        jq_key(".q", r#"{"q":{1:2}}"#).await,
+        Err("a key of the jq output is not a UTF-8 string".to_owned())
+    );
+}
+
 /// A filter that fails at run time gives no key: the outputs before the failure,
 /// or none at all, would give requests that differ one key.
 #[tokio::test]
