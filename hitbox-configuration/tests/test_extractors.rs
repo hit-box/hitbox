@@ -1,9 +1,14 @@
+use bytes::Bytes;
 use hitbox_configuration::{
-    ConfigEndpoint,
+    ConfigEndpoint, ConfigError, Endpoint,
     extractors::{Extractor, method::Method, path::Path, version::Version},
     types::MaybeUndefined,
 };
+use hitbox_http::{BufferedBody, CacheableHttpRequest};
+use http_body_util::Empty;
 use pretty_assertions::assert_eq;
+
+type Body = Empty<Bytes>;
 
 #[test]
 fn test_extractors_serialize() {
@@ -49,4 +54,41 @@ fn test_extractors_without_options_accept_null_and_empty_mapping() {
             Extractor::Version(Version::new()),
         ]
     );
+}
+
+fn with_header_prefix(prefix: &str) -> Result<Endpoint<Body, Body>, ConfigError> {
+    let yaml = format!(
+        "extractors: [Header: {{name: {{starts: '{prefix}'}}}}]\npolicy:\n  Enabled: {{}}\n"
+    );
+    serde_saphyr::from_str::<ConfigEndpoint>(&yaml)
+        .unwrap()
+        .into_endpoint()
+}
+
+#[tokio::test]
+async fn test_header_prefix_with_capital_letters_matches() {
+    let request = http::Request::get("/")
+        .header("X-API-Key", "acme")
+        .body(BufferedBody::Passthrough(Empty::new()))
+        .unwrap();
+    let (_request, key) = with_header_prefix("X-API-")
+        .unwrap()
+        .extractors
+        .get(CacheableHttpRequest::from_request(request))
+        .await
+        .unwrap()
+        .into_cache_key();
+    let names: Vec<_> = key.parts().map(|part| part.key()).collect();
+    assert_eq!(names, ["x-api-key"]);
+}
+
+#[test]
+fn test_header_prefix_that_is_not_a_header_name_is_an_error() {
+    for prefix in ["X-API-Key:", ""] {
+        let result = with_header_prefix(prefix);
+        assert!(
+            matches!(&result, Err(ConfigError::InvalidHeaderName(name, _)) if name == prefix),
+            "{prefix:?}"
+        );
+    }
 }

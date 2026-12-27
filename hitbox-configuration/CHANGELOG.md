@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 - `EndpointBuilder::error_predicate()` example no longer counts a body that is not JSON, a JSON array or an empty `errors` list as an error ([#358](https://github.com/hit-box/hitbox/pull/358))
+- `starts: "X-API-"` in a `Header` extractor or tag matches `X-API-Key`; a prefix with a capital letter matched no header, so requests that differ only in these headers shared a key. A prefix that is not a header name, an empty one included, is `ConfigError::InvalidHeaderName` ([#387](https://github.com/hit-box/hitbox/pull/387))
 - `Path: {in: [...]}` in a predicate list, and `Or` and `Not` inside `And`, no longer drop the predicates listed next to them, which made the endpoint cache requests and responses that those predicates exclude ([#340](https://github.com/hit-box/hitbox/pull/340))
 - A malformed path pattern in a `Path` predicate, a `Path: {in: [...]}` list, a `Path` extractor or a `Path` tag is `ConfigError::InvalidPathPattern` with the pattern and the reason; `into_endpoint()` panicked on it. A trailing `*` (`Path: /api/*`), which matched no request, is rejected the same way ([#327](https://github.com/hit-box/hitbox/pull/327))
 - README doctest missing type annotations for `Endpoint::builder()` ([#253](https://github.com/hit-box/hitbox/pull/253))
