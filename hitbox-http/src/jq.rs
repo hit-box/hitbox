@@ -13,7 +13,7 @@ use http::Extensions;
 use jaq_core::load::{Arena, Error as LoadError, Errors as LoadErrors, File, Loader};
 use jaq_core::native::{self, Fun, bome, v};
 use jaq_core::{Compiler, Ctx, DataT, Error, Exn, RunPtr, ValXs, Vars, data};
-use jaq_json::{Num, Rc, Val, read};
+use jaq_json::{Num, Rc, Val, bytes_valrs, read};
 use serde_json::{Number, Value};
 
 use hitbox::KeyValue;
@@ -85,7 +85,7 @@ impl JqExpression {
             .map_err(|errors| rejected(load_reason(&errors)))?;
         let funs = jaq_core::funs()
             .chain(jaq_std::funs())
-            .chain(jaq_json::funs())
+            .chain(jaq_json::funs().filter(|(name, ..)| *name != "fromjson"))
             .chain(hitbox_funs());
         let filter = Compiler::default()
             .with_funs(funs)
@@ -232,7 +232,25 @@ fn hitbox_funs<D: for<'a> DataT<V<'a> = Val>>() -> impl Iterator<Item = Fun<D>> 
                 .map_err(|NoDecimalValue| Error::str("cannot hash a number that is not finite")),
         )
     };
-    std::iter::once(native::run::<D>(("hash", v(0), hash)))
+    // fromjson: the function of jaq, with an error for a text that is too deep
+    let fromjson: RunPtr<D> = |(_, input)| {
+        let text = match input.try_as_utf8_bytes_owned() {
+            Ok(text) if too_deep(&text) => return bome(Err(Error::str("JSON is nested too deep"))),
+            Ok(text) => text,
+            Err(error) => return bome(Err(error)),
+        };
+        let values = bytes_valrs(text, |text| {
+            Box::new(read::parse_many(text).map(move |value| {
+                value.map_err(|e| Error::str(format_args!("cannot parse {input} as JSON: {e}")))
+            }))
+        });
+        Box::new(values.map(|value| value.map_err(Exn::from)))
+    };
+    [
+        native::run::<D>(("hash", v(0), hash)),
+        native::run::<D>(("fromjson", v(0), fromjson)),
+    ]
+    .into_iter()
 }
 
 /// The bytes `hash` digests: the JSON text of every value, `null` included
@@ -762,6 +780,26 @@ mod tests {
         ParsedBody::get_or_parse(&mut parts.extensions, b"{}");
         let response = CacheableHttpResponse::from_parts(parts, body).into_response();
         assert!(response.extensions().get::<ParsedBody>().is_none());
+    }
+
+    /// The reader of jaq overflowed the stack on such a string too. The brackets
+    /// after a bad escape are not counted, but the filter stops at the escape.
+    #[test]
+    fn string_of_brackets_is_an_error() {
+        let brackets = "[".repeat(30_000);
+        for text in [format!(r#""\q{brackets}"#), brackets] {
+            for filter in ["fromjson", "tonumber", "toboolean"] {
+                let filter = JqExpression::compile(filter).unwrap();
+                assert_eq!(filter.apply(text.as_str().into()), None);
+            }
+        }
+    }
+
+    #[test]
+    fn fromjson_gives_every_value_of_the_string() {
+        let filter = JqExpression::compile("fromjson").unwrap();
+        let values = filter.apply("1 [2]".into());
+        assert_eq!(values, Some(serde_json::json!([1, [2]])));
     }
 
     /// The public `apply` returns numbers as `serde_json` parses them.

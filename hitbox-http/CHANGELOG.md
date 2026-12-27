@@ -47,6 +47,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Breaking:** binary formats store a response as two byte strings, a postcard-encoded head (status, version, headers, trailers) and the body, so headers no longer pass through the outer format: a Moka read with 20 headers takes 1.3 µs instead of 2.2 µs, one with 6 headers 0.82 µs instead of 1.0 µs, and a 1 MB write 38 µs instead of 64 µs; JSON and RON keep their shape ([#317](https://github.com/hit-box/hitbox/pull/317))
 
 ### Fixed
+- A string of brackets does not abort the process when a jq filter reads it with `fromjson`, `tonumber` or `toboolean`: the limit on the nesting of a body applies to the string too ([#381](https://github.com/hit-box/hitbox/pull/381))
 - A deeply nested JSON body does not abort the process when a jq predicate or extractor reads it: a body with 128 or more nested arrays and objects is not JSON, as in 0.2 ([#378](https://github.com/hit-box/hitbox/pull/378))
 - A tag from a jq string has no JSON quotes: `user_id=42`, not `user_id="42"`, so it equals the tag of the path extractor; keys do not change ([#363](https://github.com/hit-box/hitbox/pull/363))
 - A query or header value that the regex of a value extractor does not match rejects the key; the query extractor dropped such a value (`?v=v1` and `?v=v1&v=beta` shared a key) and the header extractor gave it a part without a value (every such value shared a key); a response whose header tag regex does not match is not stored ([#345](https://github.com/hit-box/hitbox/pull/345))
