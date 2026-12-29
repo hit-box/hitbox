@@ -9,6 +9,7 @@ use thiserror::Error;
 /// This enum categorizes errors that can occur during cache backend interactions
 /// into distinct groups for appropriate handling.
 #[derive(Debug, Error)]
+#[non_exhaustive]
 pub enum BackendError {
     /// Internal backend error, state or computation error.
     ///
@@ -29,4 +30,13 @@ pub enum BackendError {
     /// Compression or decompression error.
     #[error(transparent)]
     CompressionError(#[from] CompressionError),
+
+    /// The encoded key is longer than the store accepts, so the store cannot hold the entry.
+    ///
+    /// It has no part of the key, because a key can hold user data.
+    #[error("the store does not accept a cache key of {len} bytes")]
+    KeyTooLong {
+        /// Length of the encoded key in bytes.
+        len: usize,
+    },
 }
