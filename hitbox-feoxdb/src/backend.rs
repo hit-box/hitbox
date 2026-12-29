@@ -756,6 +756,35 @@ mod tests {
         }
     }
 
+    /// FeOxDB checks a read and a removal against the limit of a store in memory, also for a
+    /// file store, which refuses such a key only when it is written.
+    #[tokio::test]
+    async fn test_read_and_remove_with_a_key_over_the_limit() {
+        for format in [CacheKeyFormat::Bitcode, CacheKeyFormat::UrlEncoded] {
+            let dir = TempDir::new().unwrap();
+            let builder = || FeOxDbBackend::builder().key_format(format);
+            let file = builder().path(dir.path()).build().unwrap();
+            let memory = builder().build().unwrap();
+
+            let never_stored = key_of_len(format, 4_067);
+            assert!(file.read(&never_stored).await.unwrap().is_none());
+            let status = file.remove(&never_stored).await.unwrap();
+            assert_eq!(status, DeleteStatus::Missing);
+
+            let too_long = key_of_len(format, 102_401);
+            for backend in [file, memory] {
+                assert!(matches!(
+                    backend.read(&too_long).await,
+                    Err(BackendError::KeyTooLong { len: 102_401 })
+                ));
+                assert!(matches!(
+                    backend.remove(&too_long).await,
+                    Err(BackendError::KeyTooLong { len: 102_401 })
+                ));
+            }
+        }
+    }
+
     #[tokio::test]
     async fn test_memory_limit_exceeded() {
         // Very small memory limit
