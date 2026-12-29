@@ -24,6 +24,7 @@ pub use crate::jq::{JqExpression, JqExpressionError};
 ///
 /// - [`Eq`](Self::Eq) — The jq result must equal the specified value
 /// - [`Exist`](Self::Exist) — The jq result must be non-null
+/// - [`Absent`](Self::Absent) — The jq result must be null or missing
 /// - [`In`](Self::In) — The jq result must be one of the specified values
 #[derive(Debug, Clone)]
 #[non_exhaustive]
@@ -40,6 +41,10 @@ pub enum JqOperation {
     Eq(Value),
     /// Match if the jq result is non-null (path exists).
     Exist,
+    /// Match if the expression gives no output or one `null`, the opposite of
+    /// [`Exist`](Self::Exist). `false` is a value, and so are two `null` outputs. A body
+    /// that is not JSON is a failure, not an absent value.
+    Absent,
     /// Match if the jq result is one of these values, compared as in
     /// [`Eq`](Self::Eq).
     In(Vec<Value>),
@@ -56,8 +61,8 @@ impl JqOperation {
     ///
     /// Returns [`Match`](PredicateResult::Match) if the operation is satisfied,
     /// [`NoMatch`](PredicateResult::NoMatch) otherwise. An empty body
-    /// has no value, as jq gives no output for no input, so it does not satisfy
-    /// an operation.
+    /// has no value, as jq gives no output for no input, so it satisfies only
+    /// [`Absent`](Self::Absent).
     ///
     /// # Errors
     ///
@@ -66,7 +71,7 @@ impl JqOperation {
     /// [`Eq`](Self::Eq) and [`In`](Self::In) also fail when the selected value
     /// holds a string that is not UTF-8, which a lossy copy could make equal to
     /// other text, or a number that is not finite (NaN or an infinity from a
-    /// computation). [`Exist`](Self::Exist) answers for any value.
+    /// computation). [`Exist`](Self::Exist) and [`Absent`](Self::Absent) answer for any value.
     ///
     /// The failure names the expression but not the values that it failed on,
     /// because failures are logged and the values come from the body.
@@ -116,7 +121,8 @@ impl JqOperation {
         };
 
         let matches = match self {
-            JqOperation::Exist => Ok(!matches!(outputs.as_slice(), [] | [Val::Null])),
+            JqOperation::Exist => Ok(!is_absent(&outputs)),
+            JqOperation::Absent => Ok(is_absent(&outputs)),
             JqOperation::Eq(expected) => equals_any(&outputs, slice::from_ref(expected)),
             JqOperation::In(values) => equals_any(&outputs, values),
         };
@@ -136,6 +142,11 @@ impl JqOperation {
             )),
         }
     }
+}
+
+/// Whether the outputs hold no value: there are none, or only one `null`.
+fn is_absent(outputs: &[Val]) -> bool {
+    matches!(outputs, [] | [Val::Null])
 }
 
 /// Whether the outputs equal one of `expected`, with numbers compared by exact

@@ -285,6 +285,26 @@ async fn jq_without_output_is_a_no() {
 }
 
 #[tokio::test]
+async fn jq_absent_is_no_output_or_one_null() {
+    for (expression, body, expected) in [
+        (".error", "{}", Some(true)),
+        (".error", r#"{"error": null}"#, Some(true)),
+        (".error", r#"{"error": false}"#, Some(false)),
+        (".error", " ", Some(true)),
+        (".[]", "[]", Some(true)),
+        (".[]", "[null, null]", Some(false)),
+        // A failure is not an absent value
+        (".error", "not JSON", None),
+        (".error", "[]", None),
+    ] {
+        let predicate = NeutralRequestPredicate::new().body(jq(expression, JqOperation::Absent));
+        let result = predicate.check(request(body)).await.ok();
+        let matched = result.map(|result| matches!(result, PredicateResult::Match(_)));
+        assert_eq!(matched, expected, "{expression} on {body}");
+    }
+}
+
+#[tokio::test]
 async fn jq_on_an_empty_body_is_a_no() {
     for body in ["", " \n\t"] {
         let exists = NeutralRequestPredicate::new().body(jq(".scope", JqOperation::Exist));

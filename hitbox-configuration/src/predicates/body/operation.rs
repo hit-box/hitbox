@@ -28,6 +28,7 @@ pub enum JqConfig {
 #[serde(rename_all = "lowercase")]
 pub enum JqOperationConfig {
     Eq(JsonValue),
+    /// `true`: the expression gives a value. `false`: it gives none, or `null`.
     Exist(bool),
     In(Vec<JsonValue>),
 }
@@ -102,7 +103,8 @@ impl BodyOperationConfig {
                         // Explicit syntax: convert operation config to JqOperation
                         let op = match operation {
                             JqOperationConfig::Eq(value) => JqOperation::Eq(value),
-                            JqOperationConfig::Exist(_) => JqOperation::Exist,
+                            JqOperationConfig::Exist(true) => JqOperation::Exist,
+                            JqOperationConfig::Exist(false) => JqOperation::Absent,
                             JqOperationConfig::In(values) => JqOperation::In(values),
                         };
                         (expression, op)

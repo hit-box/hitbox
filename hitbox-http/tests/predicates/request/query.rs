@@ -229,3 +229,30 @@ async fn test_request_query_predicate_under_not_still_declines_a_query_that_is_n
         .unwrap();
     assert!(matches!(prediction, PredicateResult::Match(_)));
 }
+
+#[tokio::test]
+async fn absent_matches_only_without_the_parameter() {
+    for (uri, matches) in [
+        ("/", true),
+        ("/?other=%FF", true),
+        ("/?nocache", false),
+        ("/?nocache=", false),
+        ("/?nocache=&nocache=x", false),
+        ("/?no%63ache", false),
+        ("/?nocache[]=", false),
+    ] {
+        let request = CacheableHttpRequest::from_request(
+            Request::builder()
+                .uri(uri)
+                .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
+                .unwrap(),
+        );
+        let predicate = NeutralRequestPredicate::new().query(query::Operation::absent("nocache"));
+        let result = predicate.check(request).await.unwrap();
+        assert_eq!(
+            matches!(result, PredicateResult::Match(_)),
+            matches,
+            "{uri}"
+        );
+    }
+}

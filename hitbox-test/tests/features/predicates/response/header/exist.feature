@@ -117,3 +117,35 @@ Feature: Response Header Exist Predicate
       ```
     Then response status is 200
     And response header "X-Cache-Status" is "HIT"
+
+  @response @header @exist
+  Scenario: Header Exist false - header present - response not cached
+    Given response predicates
+      ```yaml
+      - Header:
+          content-type:
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
+
+  @response @header @exist
+  Scenario: Header Exist false - header missing - response cached
+    Given response predicates
+      ```yaml
+      - Header:
+          x-custom-header:
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records

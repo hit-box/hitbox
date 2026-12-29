@@ -198,3 +198,125 @@ async fn extractors_give_the_key_parts_in_order() {
         assert_eq!(parts, expected, "{section}");
     }
 }
+
+#[tokio::test]
+async fn absence_applies_only_to_its_own_map_entry() {
+    // get_request() has x-tenant: acme and page=2, with no x-skip or nocache.
+    for (section, expected) in [
+        (
+            "request: [Header: {x-tenant: other, x-skip: {exist: false}}]",
+            Outcome::NoMatch,
+        ),
+        (
+            "request: [Header: {x-tenant: acme, x-skip: {exist: false}}]",
+            Outcome::Match,
+        ),
+        (
+            "request: [Header: {x-skip: {exist: false}, x-tenant: other}]",
+            Outcome::NoMatch,
+        ),
+        (
+            "request: [Header: {x-skip: {exist: false}, x-tenant: {exist: false}}]",
+            Outcome::NoMatch,
+        ),
+        (
+            "request: [Query: {page: '1', nocache: {exists: false}}]",
+            Outcome::NoMatch,
+        ),
+        (
+            "request: [Query: {page: '2', nocache: {exists: false}}]",
+            Outcome::Match,
+        ),
+        (
+            "request: [Query: {nocache: {exists: false}, page: '1'}]",
+            Outcome::NoMatch,
+        ),
+        (
+            "request: [Query: {nocache: {exists: false}, page: {exists: false}}]",
+            Outcome::NoMatch,
+        ),
+    ] {
+        assert_eq!(check_request(section).await, expected, "{section}");
+    }
+}
+
+#[tokio::test]
+async fn response_header_absence_respects_the_previous_header() {
+    for (tenant, skip, expected) in [
+        ("other", false, Outcome::NoMatch),
+        ("acme", false, Outcome::Match),
+        ("acme", true, Outcome::NoMatch),
+    ] {
+        let mut builder = Response::builder().header("x-tenant", tenant);
+        if skip {
+            builder = builder.header("x-skip", "");
+        }
+        let r = CacheableHttpResponse::from_response(
+            builder
+                .body(BufferedBody::Passthrough(Body::default()))
+                .unwrap(),
+        );
+        let cfg = endpoint("response: [Header: {x-tenant: acme, x-skip: {exist: false}}]");
+        let outcome: Outcome = cfg.response_predicates.check(r).await.into();
+        assert_eq!(outcome, expected, "tenant={tenant} skip={skip}");
+    }
+}
+
+#[tokio::test]
+async fn response_jq_absence_distinguishes_missing_values_from_errors() {
+    let cfg = endpoint("response: [Body: {jq: {expression: '.error', exist: false}}]");
+    for (body, expected) in [
+        ("{}", Outcome::Match),
+        (r#"{"error":null}"#, Outcome::Match),
+        (r#"{"error":false}"#, Outcome::NoMatch),
+        (r#"{"error":"retry"}"#, Outcome::NoMatch),
+        (NOT_JSON, Outcome::Failed),
+        ("[]", Outcome::Failed),
+    ] {
+        let r = CacheableHttpResponse::from_response(Response::new(BufferedBody::Passthrough(
+            Full::from(body),
+        )));
+        let outcome: Outcome = cfg.response_predicates.check(r).await.into();
+        assert_eq!(outcome, expected, "{body}");
+    }
+}
+
+#[tokio::test]
+async fn failed_absence_check_stops_or_before_the_fallback() {
+    let body = "Body: {jq: {expression: '.error', exist: false}}";
+    let req = format!("request: {{Or: [{{{body}}}, {{Method: GET}}]}}");
+    let res = format!("response: {{Or: [{{{body}}}, {{Status: 200}}]}}");
+    assert_eq!(check_request(&req).await, Outcome::Failed);
+    assert_eq!(check_response(&res).await, Outcome::Failed);
+}
+
+#[tokio::test]
+async fn status_mismatch_skips_jq_absence_without_reading_the_body() {
+    use http_body_util::BodyExt;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    let yaml = "response: [Status: 200, Body: {jq: {expression: '.error', exist: false}}]\npolicy: {Enabled: {}}";
+    for (status, expected, frames) in [(404, Outcome::NoMatch, 0), (200, Outcome::Failed, 1)] {
+        let count = Arc::new(AtomicUsize::new(0));
+        let observed = count.clone();
+        let body = Body::from(NOT_JSON).map_frame(move |frame| {
+            observed.fetch_add(1, Ordering::Relaxed);
+            frame
+        });
+        let r = CacheableHttpResponse::from_response(
+            Response::builder()
+                .status(status)
+                .body(BufferedBody::Passthrough(body))
+                .unwrap(),
+        );
+        let cfg = serde_saphyr::from_str::<ConfigEndpoint>(yaml)
+            .unwrap()
+            .into_endpoint::<Body, _>()
+            .unwrap();
+        let outcome: Outcome = cfg.response_predicates.check(r).await.into();
+        assert_eq!(outcome, expected, "status={status}");
+        assert_eq!(count.load(Ordering::Relaxed), frames, "status={status}");
+    }
+}

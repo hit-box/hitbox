@@ -171,7 +171,7 @@ response:
     let mut expected_headers = IndexMap::new();
     expected_headers.insert(
         "x-custom-header".to_string(),
-        header::HeaderValue::Operation(header::HeaderValueOperation::Exist),
+        header::HeaderValue::Operation(header::HeaderValueOperation::Exist(true)),
     );
 
     let expected = ConfigEndpoint {

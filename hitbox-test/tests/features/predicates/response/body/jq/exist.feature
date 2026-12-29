@@ -214,3 +214,37 @@ Feature: Response Body Jq Exist Predicate
     Then response status is 200
     And response header "X-Cache-Status" is "MISS"
     And cache has 0 records
+
+  @response @body @jq @exist
+  Scenario: Jq Exist - exist false, field missing - response cached
+    Given response predicates
+      ```yaml
+      - Body:
+          jq:
+            expression: ".non_existent_field"
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 1 records
+
+  @response @body @jq @exist
+  Scenario: Jq Exist - exist false, field exists - response not cached
+    Given response predicates
+      ```yaml
+      - Body:
+          jq:
+            expression: ".id"
+            exist: false
+      ```
+    When execute request
+      ```hurl
+      GET http://localhost/v1/authors/robert-sheckley/books/victim-prime
+      ```
+    Then response status is 200
+    And response header "X-Cache-Status" is "MISS"
+    And cache has 0 records
