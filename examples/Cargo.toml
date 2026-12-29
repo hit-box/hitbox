@@ -17,7 +17,7 @@ tracing = [
     "dep:tracing-opentelemetry",
 ]
 observability = ["tracing", "dep:metrics-exporter-prometheus"]
-rkyv_format = ["dep:rkyv", "hitbox/rkyv_format", "hitbox-fn/rkyv_format"]
+rkyv_format = ["dep:rkyv", "hitbox/rkyv_format", "hitbox-fn/rkyv_format", "hitbox-http/rkyv_format"]
 
 [dev-dependencies]
 hitbox = { path = "../hitbox", features = ["metrics"] }

@@ -156,7 +156,9 @@ let extractor = request::extractor::<Empty<Bytes>>()
 
 ## Feature Flags
 
-- `rkyv_format`: Enables zero-copy deserialization using [rkyv](https://docs.rs/rkyv).
+- `rkyv_format` derives the [rkyv](https://docs.rs/rkyv) traits for [`SerializableHttpResponse`]. Hitbox validates the stored bytes and reconstructs an owned response on each read.
+  Enable this feature for `RkyvFormat` with `hitbox-tower` or `hitbox-reqwest`. Enabling rkyv only in `hitbox` or `hitbox-backend` leaves the response without the required traits.
+  For `format: Rkyv` in YAML, enable `hitbox-configuration/rkyv_format`. It enables this feature too.
 
 [`Match`]: hitbox::predicate::PredicateResult::Match
 [`NoMatch`]: hitbox::predicate::PredicateResult::NoMatch
