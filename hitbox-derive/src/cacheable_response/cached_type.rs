@@ -8,9 +8,10 @@ use super::parser::Source;
 
 /// Generated cached type for types with skipped fields.
 ///
-/// All fields are included. Skipped fields get `#[serde(skip, default)]`
-/// so they are not serialized. A custom `Clone` impl ([`CloneImpl`])
-/// defaults skipped fields instead of cloning them.
+/// All fields are included. Skipped fields get `#[serde(skip, default)]`, and
+/// `rkyv::with::Skip` for the rkyv format, which doesn't use serde, so no format
+/// stores them. A custom `Clone` impl ([`CloneImpl`]) defaults skipped fields
+/// instead of cloning them.
 #[derive(Debug)]
 pub struct CachedType<'a> {
     source: &'a Source,
@@ -41,6 +42,7 @@ impl<'a> ToTokens for CachedType<'a> {
                 if f.skip {
                     quote! {
                         #[serde(skip, default)]
+                        #[cfg_attr(feature = "rkyv_format", rkyv(with = rkyv::with::Skip))]
                         #vis #ident: #ty
                     }
                 } else {

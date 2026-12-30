@@ -594,16 +594,106 @@ async fn test_skipped_response_field_default_on_hit() {
     );
 }
 
+// The rkyv format writes the generated cached type without serde, so
+// `#[serde(skip)]` alone doesn't keep a skipped field out of the storage.
+#[cfg(feature = "rkyv_format")]
+mod skipped_response_field_with_rkyv {
+    use super::*;
+    use hitbox::{CacheContext, CachePolicy, CacheableResponse};
+    use hitbox_backend::format::{FormatExt, RkyvFormat};
+
+    const TOKEN: &[u8] = b"secret-token";
+
+    struct Local(u64);
+
+    impl Default for Local {
+        fn default() -> Self {
+            Self(99)
+        }
+    }
+
+    // Neither field contributes bytes. Local only implements Default.
+    #[derive(CacheableResponse)]
+    struct OnlySkipped {
+        #[cacheable_response(skip)]
+        local: Local,
+        #[cacheable_response(skip)]
+        counter: u64,
+    }
+
+    #[tokio::test]
+    async fn all_fields_skipped_round_trip_with_custom_default() {
+        let response = OnlySkipped {
+            local: Local(8),
+            counter: 11,
+        };
+        let CachePolicy::Cacheable(cached) = response.into_cached().await else {
+            panic!("the response is cacheable");
+        };
+        let format = RkyvFormat::new();
+        let stored = format.serialize(&cached, &CacheContext::default()).unwrap();
+        assert!(stored.is_empty());
+        let decoded = format
+            .deserialize(&stored, &mut CacheContext::default().boxed())
+            .unwrap();
+        let hit = OnlySkipped::from_cached(decoded).await;
+        assert_eq!(hit.local.0, 99);
+        assert_eq!(hit.counter, 0);
+    }
+
+    #[tokio::test]
+    async fn test_skipped_response_field_default_on_hit() {
+        let cache = Cache::builder()
+            .backend(
+                MokaBackend::builder()
+                    .max_entries(100)
+                    .value_format(RkyvFormat::new())
+                    .build(),
+            )
+            .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
+            .build();
+
+        let (r1, c1) = authenticate(3).cache(&cache).with_context().await;
+        let (r2, c2) = authenticate(3).cache(&cache).with_context().await;
+
+        assert_eq!(c1.status, CacheStatus::Miss);
+        assert_eq!(c2.status, CacheStatus::Hit);
+        assert_eq!(r1.unwrap().access_token, Some("secret-token".into()));
+
+        let hit = r2.unwrap();
+        assert_eq!(hit.access_token, None);
+        assert_eq!(hit.user_id, 3);
+        assert_eq!(hit.permissions, vec!["read", "write"]);
+    }
+
+    #[tokio::test]
+    async fn test_skipped_response_field_not_in_stored_bytes() {
+        let response = AuthResult {
+            user_id: 1,
+            permissions: vec!["permission-in-the-bytes".into()],
+            access_token: Some("secret-token".into()),
+        };
+        let CachePolicy::Cacheable(cached) = response.into_cached().await else {
+            panic!("the response is cacheable");
+        };
+
+        let stored = RkyvFormat::new()
+            .serialize(&cached, &CacheContext::default())
+            .unwrap();
+
+        let contains = |needle: &[u8]| stored.windows(needle.len()).any(|part| part == needle);
+        assert!(contains(b"permission-in-the-bytes"));
+        assert!(!contains(TOKEN));
+    }
+}
+
 // =============================================================================
 // Skipped field does NOT require Clone
 // =============================================================================
 
-/// A type that implements Default but NOT Clone.
+/// A type that implements Default but NOT Clone, and not the rkyv traits: a
+/// skipped field is never archived.
 #[derive(Debug, Default, PartialEq, Serialize, Deserialize)]
-#[cfg_attr(
-    feature = "rkyv_format",
-    derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)
-)]
 pub struct NonCloneable {
     pub value: String,
 }

@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `#[cacheable_response(skip)]` keeps a field out of the rkyv format too: it was stored, and returned on a cache hit. The rkyv layout of such a type changes: flush its entries that an older build wrote, because a hit on one can return the skipped value in another field ([#388](https://github.com/hit-box/hitbox/pull/388))
+
 ### Changed
 - The generated impls match `PredicateResult::Match` and `NoMatch`, the new names in hitbox-core; no API change ([#353](https://github.com/hit-box/hitbox/pull/353))
 - Generated `CacheableResponse::cache_policy` impls take the error predicates and give `ResponseCachePolicy::Error` for an upstream error ([#352](https://github.com/hit-box/hitbox/pull/352))
