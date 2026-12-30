@@ -143,8 +143,10 @@ where
         let buffered_request = Request::from_parts(parts, BufferedBody::Passthrough(body));
         let cacheable_req = CacheableHttpRequest::from_request(buffered_request);
 
-        // Create upstream adapter that handles Tower service calls
-        let upstream = TowerUpstream::new(self.upstream.clone());
+        // Create upstream adapter that handles Tower service calls. It takes the
+        // instance that `poll_ready` made ready: a clone can be not ready
+        let clone = self.upstream.clone();
+        let upstream = TowerUpstream::new(std::mem::replace(&mut self.upstream, clone));
 
         // Delegate to SelectiveCacheFuture which handles single and multi-config
         let cache_future = SelectiveCacheFuture::new(
