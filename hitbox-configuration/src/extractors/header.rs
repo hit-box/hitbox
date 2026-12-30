@@ -41,6 +41,7 @@ use serde::{Deserialize, Serialize};
 use super::transform::{Transform, into_http_transforms};
 use crate::RequestExtractor;
 use crate::error::ConfigError;
+use crate::predicates::header::parse_header_name;
 
 /// Header name selector configuration.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Eq, Clone)]
@@ -126,7 +127,9 @@ impl HeaderOperation {
                     NameSelector::Exact(name) => HttpNameSelector::Exact(name),
                     NameSelector::Operation(op) => match op {
                         NameOperation::Eq(name) => HttpNameSelector::Exact(name),
-                        NameOperation::Starts(prefix) => HttpNameSelector::Starts(prefix),
+                        NameOperation::Starts(prefix) => {
+                            HttpNameSelector::Starts(parse_header_name(&prefix)?)
+                        }
                     },
                 };
 

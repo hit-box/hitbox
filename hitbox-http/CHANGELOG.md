@@ -14,6 +14,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `path::Operation::Regex` and `path::Operation::regex` match the request path against a regular expression ([#327](https://github.com/hit-box/hitbox/pull/327))
 
 ### Changed
+- **Breaking:** the header extractor's `NameSelector::Starts` holds an `http::HeaderName`, so the case of the prefix does not matter; a prefix with a capital letter matched no header ([#387](https://github.com/hit-box/hitbox/pull/387))
 - **Breaking:** extractors run in the order they are added; the last one ran first. A body extractor added last reads the body only of a request that the others accept; cache keys do not change ([#369](https://github.com/hit-box/hitbox/pull/369))
 - Predicate docs say "match" instead of "cacheable" ([#358](https://github.com/hit-box/hitbox/pull/358))
 - **Breaking:** predicates and their `check` methods return `PredicateResult::Match` and `NoMatch` (were `Cacheable` and `NonCacheable`) ([#353](https://github.com/hit-box/hitbox/pull/353))

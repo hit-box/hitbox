@@ -22,7 +22,7 @@
 
 use async_trait::async_trait;
 use hitbox::{Extractor, ExtractorRejected, ExtractorRejection, KeyPart, KeyParts, KeyValue};
-use http::HeaderValue;
+use http::{HeaderName, HeaderValue};
 use regex::bytes::Regex;
 
 pub use super::transform::Transform;
@@ -40,7 +40,7 @@ pub enum NameSelector {
     /// Match all headers starting with a prefix.
     ///
     /// Results are sorted by header name for deterministic cache keys.
-    Starts(String),
+    Starts(HeaderName),
 }
 
 impl NameSelector {
@@ -50,8 +50,8 @@ impl NameSelector {
     }
 
     /// Select by name prefix.
-    pub fn starts(prefix: impl Into<String>) -> Self {
-        NameSelector::Starts(prefix.into())
+    pub fn starts(prefix: HeaderName) -> Self {
+        NameSelector::Starts(prefix)
     }
 }
 

@@ -10,7 +10,7 @@ use hitbox_http::predicates::NeutralRequestPredicate;
 use hitbox_http::predicates::request::HeaderPredicate;
 use hitbox_http::predicates::request::header::Operation;
 use hitbox_http::{BufferedBody, CacheableHttpRequest};
-use http::{HeaderValue, Request};
+use http::{HeaderName, HeaderValue, Request};
 use http_body_util::Empty;
 use regex::bytes::Regex;
 
@@ -142,7 +142,7 @@ async fn test_request_header_extractor_regex_miss_rejects_the_key() {
         );
     }
 
-    let prefix = HeaderConfig::name(NameSelector::starts("x-v"))
+    let prefix = HeaderConfig::name(NameSelector::starts(HeaderName::from_static("x-v")))
         .value(ValueExtractor::Regex(Regex::new(r"^v(\d+)$").unwrap()));
     let rejection = rejection_of(&[("x-v1", "v1"), ("x-v2", "beta")], prefix).await;
     assert!(
@@ -203,7 +203,7 @@ async fn test_request_header_extractor_prefix_keeps_the_order_of_repeated_values
             ("x-custom-b", "1"),
             ("x-custom-a", "first"),
         ],
-        HeaderConfig::name(NameSelector::starts("x-custom")),
+        HeaderConfig::name(NameSelector::starts(HeaderName::from_static("x-custom"))),
     )
     .await;
     assert_eq!(
@@ -241,8 +241,8 @@ async fn test_request_header_extractor_starts_with() {
         .body(BufferedBody::Passthrough(Empty::<Bytes>::new()))
         .unwrap();
     let request = CacheableHttpRequest::from_request(request);
-    let extractor =
-        NeutralExtractor::new().header(HeaderConfig::name(NameSelector::starts("x-custom")));
+    let prefix = NameSelector::starts(HeaderName::from_static("x-custom"));
+    let extractor = NeutralExtractor::new().header(HeaderConfig::name(prefix));
     let parts = extractor.get(request).await.unwrap();
     let (_subject, cache_key) = parts.into_cache_key();
     let key_parts: Vec<_> = cache_key.parts().collect();
