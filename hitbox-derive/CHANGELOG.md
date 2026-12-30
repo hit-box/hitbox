@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `#[cacheable_response(skip)]` keeps a field out of the rkyv format too: it was stored, and returned on a cache hit ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `#[cacheable_response(skip)]` keeps a field out of the rkyv format too: it was stored, and returned on a cache hit ([#388](https://github.com/hit-box/hitbox/pull/388))
 
 ### Changed
 - The generated impls match `PredicateResult::Match` and `NoMatch`, the new names in hitbox-core; no API change ([#353](https://github.com/hit-box/hitbox/pull/353))
