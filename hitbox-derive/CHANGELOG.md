@@ -7,7 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- `#[cacheable_response(skip)]` keeps a field out of the rkyv format too: it was stored, and returned on a cache hit. Entries of 0.2.1 can still be read, without the skipped field, but they keep its value in the store until they expire or are deleted ([#PR](https://github.com/hit-box/hitbox/pull/PR))
+- `#[cacheable_response(skip)]` keeps a field out of the rkyv format too: it was stored, and returned on a cache hit. Entries of 0.2.1 can still be read, without the skipped field, but they keep its value in the store until they expire or are deleted ([#389](https://github.com/hit-box/hitbox/pull/389))
 
 ## [0.2.1] - 2026-02-17
 
