@@ -290,11 +290,11 @@ pub(crate) fn tag_text(val: &Val) -> Option<String> {
 }
 
 /// The key part name of an object field: the key as plain text, not quoted, or
-/// `None` for a key that is not UTF-8, because names are text.
+/// `None` for a key that is not a UTF-8 string, because names are text.
 pub(crate) fn key_name(key: &Val) -> Option<String> {
     match key {
         Val::TStr(s) | Val::BStr(s) => String::from_utf8(s.to_vec()).ok(),
-        other => String::from_utf8(json_text(other).ok()?).ok(),
+        _ => None,
     }
 }
 
@@ -333,15 +333,9 @@ fn write_json(val: &Val, out: &mut Vec<u8>) -> Result<(), NoDecimalValue> {
                 if i > 0 {
                     out.push(b',');
                 }
-                match key {
-                    Val::TStr(s) | Val::BStr(s) => write_json_string(s, out),
-                    // A key that is not a string becomes the text of its JSON
-                    other => {
-                        let mut text = Vec::new();
-                        write_json(other, &mut text)?;
-                        write_json_string(&text, out);
-                    }
-                }
+                // jaq reads any value as a key, not only a string. The JSON of a key
+                // in a string would double in size with each level of nesting
+                write_json(key, out)?;
                 out.push(b':');
                 write_json(value, out)?;
             }

@@ -485,9 +485,9 @@ fn push_jq_fields<'a>(
     fields: impl Iterator<Item = (&'a Val, &'a Val)>,
 ) -> Result<(), ExtractorRejection> {
     for (key, value) in fields {
-        // Names are text: a key that is not UTF-8 has no exact name
+        // Names are text: a key that is not a UTF-8 string has no exact name
         let name = jq::key_name(key).ok_or_else(|| {
-            ExtractorRejection::new("body", "a key of the jq output is not UTF-8")
+            ExtractorRejection::new("body", "a key of the jq output is not a UTF-8 string")
         })?;
         parts.push(jq_part(&name, value)?);
     }
