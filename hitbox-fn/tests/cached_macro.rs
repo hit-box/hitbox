@@ -604,6 +604,43 @@ mod skipped_response_field_with_rkyv {
 
     const TOKEN: &[u8] = b"secret-token";
 
+    struct Local(u64);
+
+    impl Default for Local {
+        fn default() -> Self {
+            Self(99)
+        }
+    }
+
+    // Neither field contributes bytes. Local only implements Default.
+    #[derive(CacheableResponse)]
+    struct OnlySkipped {
+        #[cacheable_response(skip)]
+        local: Local,
+        #[cacheable_response(skip)]
+        counter: u64,
+    }
+
+    #[tokio::test]
+    async fn all_fields_skipped_round_trip_with_custom_default() {
+        let response = OnlySkipped {
+            local: Local(8),
+            counter: 11,
+        };
+        let CachePolicy::Cacheable(cached) = response.into_cached().await else {
+            panic!("the response is cacheable");
+        };
+        let format = RkyvFormat::new();
+        let stored = format.serialize(&cached, &CacheContext::default()).unwrap();
+        assert!(stored.is_empty());
+        let decoded = format
+            .deserialize(&stored, &mut CacheContext::default().boxed())
+            .unwrap();
+        let hit = OnlySkipped::from_cached(decoded).await;
+        assert_eq!(hit.local.0, 99);
+        assert_eq!(hit.counter, 0);
+    }
+
     #[tokio::test]
     async fn test_skipped_response_field_default_on_hit() {
         let cache = Cache::builder()
