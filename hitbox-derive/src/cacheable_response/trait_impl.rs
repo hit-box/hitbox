@@ -136,7 +136,7 @@ impl<'a> CacheableResponseImpl<'a> {
 
         // All fields are copied through — Cached type has every field.
         // Skipped fields are handled by custom Clone (defaults on clone)
-        // and serde (skip on serialization).
+        // and by serde and rkyv (skip on serialization).
         let field_idents: Vec<_> = self
             .source
             .fields()
