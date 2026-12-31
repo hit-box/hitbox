@@ -19,8 +19,15 @@ help: the trait `Archive` is not implemented for `NoDefault`
             (T0, T1, T2, T3, T4, T5, T6)
             (T0, T1, T2, T3, T4, T5, T6, T7)
           and $N others
+note: required for `ResponseCachedRkyvSkip` to implement `ArchiveWith<NoDefault>`
+ --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48
+  |
+8 | #[derive(Debug, Clone, Serialize, Deserialize, CacheableResponse)]
+  |                                                ^^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced in this `derive` macro
+9 | pub struct Response {
+  |            ^^^^^^^^
   = help: see issue #48214
-  = note: this error originates in the derive macro `rkyv::Archive` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `rkyv::Archive` which comes from the expansion of the derive macro `CacheableResponse` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `NoDefault: Archive` is not satisfied
  --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48
@@ -43,8 +50,15 @@ help: the trait `Archive` is not implemented for `NoDefault`
             (T0, T1, T2, T3, T4, T5, T6)
             (T0, T1, T2, T3, T4, T5, T6, T7)
           and $N others
+note: required for `ResponseCachedRkyvSkip` to implement `ArchiveWith<NoDefault>`
+ --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48
+  |
+8 | #[derive(Debug, Clone, Serialize, Deserialize, CacheableResponse)]
+  |                                                ^^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced in this `derive` macro
+9 | pub struct Response {
+  |            ^^^^^^^^
   = help: see issue #48214
-  = note: this error originates in the derive macro `::rkyv::bytecheck::CheckBytes` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `::rkyv::bytecheck::CheckBytes` which comes from the expansion of the derive macro `CacheableResponse` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `NoDefault: Archive` is not satisfied
  --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48
@@ -67,8 +81,15 @@ help: the trait `Archive` is not implemented for `NoDefault`
             (T0, T1, T2, T3, T4, T5, T6)
             (T0, T1, T2, T3, T4, T5, T6, T7)
           and $N others
+note: required for `ResponseCachedRkyvSkip` to implement `ArchiveWith<NoDefault>`
+ --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48
+  |
+8 | #[derive(Debug, Clone, Serialize, Deserialize, CacheableResponse)]
+  |                                                ^^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced in this `derive` macro
+9 | pub struct Response {
+  |            ^^^^^^^^
   = help: see issue #48214
-  = note: this error originates in the derive macro `rkyv::Serialize` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `rkyv::Serialize` which comes from the expansion of the derive macro `CacheableResponse` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `NoDefault: Archive` is not satisfied
  --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48
@@ -91,8 +112,15 @@ help: the trait `Archive` is not implemented for `NoDefault`
             (T0, T1, T2, T3, T4, T5, T6)
             (T0, T1, T2, T3, T4, T5, T6, T7)
           and $N others
+note: required for `ResponseCachedRkyvSkip` to implement `ArchiveWith<NoDefault>`
+ --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48
+  |
+8 | #[derive(Debug, Clone, Serialize, Deserialize, CacheableResponse)]
+  |                                                ^^^^^^^^^^^^^^^^^ unsatisfied trait bound introduced in this `derive` macro
+9 | pub struct Response {
+  |            ^^^^^^^^
   = help: see issue #48214
-  = note: this error originates in the derive macro `rkyv::Deserialize` (in Nightly builds, run with -Z macro-backtrace for more info)
+  = note: this error originates in the derive macro `rkyv::Deserialize` which comes from the expansion of the derive macro `CacheableResponse` (in Nightly builds, run with -Z macro-backtrace for more info)
 
 error[E0277]: the trait bound `NoDefault: Default` is not satisfied
  --> tests/compile_fail/skip_field_no_default_rkyv.rs:8:48

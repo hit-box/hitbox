@@ -6,6 +6,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- `#[cacheable_response(skip)]` works with the rkyv format: the value of a skipped field was stored, and returned on a cache hit. Now its default value is stored, so use a default that is safe to store, and a hit always gives a new default value. Entries of 0.2.1 can still be read, but they keep the old value in the store until they expire or are deleted ([#389](https://github.com/hit-box/hitbox/pull/389))
+
 ## [0.2.1] - 2026-02-17
 
 ### Fixed

@@ -433,6 +433,178 @@ async fn test_skipped_response_field_default_on_hit() {
     );
 }
 
+// The rkyv format writes the generated cached type without serde, so
+// `#[serde(skip)]` alone doesn't keep a skipped field out of the storage.
+#[cfg(feature = "rkyv_format")]
+mod skipped_response_field_with_rkyv {
+    use super::*;
+    use hitbox::{CacheContext, CachePolicy, CacheableResponse};
+    use hitbox_backend::format::{FormatExt, RkyvFormat};
+
+    #[tokio::test]
+    async fn test_skipped_response_field_default_on_hit() {
+        let cache = Cache::builder()
+            .backend(
+                MokaBackend::builder()
+                    .max_entries(100)
+                    .value_format(RkyvFormat::new())
+                    .build(),
+            )
+            .policy(PolicyConfig::builder().ttl(Duration::from_secs(60)).build())
+            .build();
+
+        let (r1, c1) = authenticate(3).cache(&cache).with_context().await;
+        let (r2, c2) = authenticate(3).cache(&cache).with_context().await;
+
+        assert_eq!(c1.status, CacheStatus::Miss);
+        assert_eq!(c2.status, CacheStatus::Hit);
+        assert_eq!(r1.unwrap().access_token, Some("secret-token".into()));
+
+        let hit = r2.unwrap();
+        assert_eq!(hit.access_token, None);
+        assert_eq!(hit.user_id, 3);
+        assert_eq!(hit.permissions, vec!["read", "write"]);
+    }
+
+    #[tokio::test]
+    async fn test_skipped_response_field_not_in_stored_bytes() {
+        let response = AuthResult {
+            user_id: 1,
+            permissions: vec!["permission-in-the-bytes".into()],
+            access_token: Some("secret-token".into()),
+        };
+        let CachePolicy::Cacheable(cached) = response.into_cached().await else {
+            panic!("the response is cacheable");
+        };
+
+        let stored = RkyvFormat::new()
+            .serialize(&cached, &CacheContext::default())
+            .unwrap();
+
+        let contains = |needle: &[u8]| stored.windows(needle.len()).any(|part| part == needle);
+        assert!(contains(b"permission-in-the-bytes"));
+        assert!(!contains(b"secret-token"));
+    }
+
+    #[derive(Debug, PartialEq, CacheableResponse)]
+    struct Report {
+        amount: u64,
+        #[cacheable_response(skip)]
+        local: u64,
+    }
+
+    /// `Report { amount: 11, local: 77 }` as 0.2.1 stored it: the skipped field
+    /// is in the bytes. A new entry has the same layout, with the default value.
+    #[tokio::test]
+    async fn test_entry_of_0_2_1_is_read_without_its_skipped_field() {
+        let entry = |amount: u64, local: u64| [amount.to_le_bytes(), local.to_le_bytes()].concat();
+        let format = RkyvFormat::new();
+
+        let old = format
+            .deserialize(&entry(11, 77).into(), &mut CacheContext::default().boxed())
+            .unwrap();
+        assert_eq!(
+            Report::from_cached(old).await,
+            Report {
+                amount: 11,
+                local: 0
+            }
+        );
+
+        let response = Report {
+            amount: 11,
+            local: 77,
+        };
+        let CachePolicy::Cacheable(cached) = response.into_cached().await else {
+            panic!("the response is cacheable");
+        };
+        let stored = format.serialize(&cached, &CacheContext::default()).unwrap();
+        assert_eq!(&stored[..], entry(11, 0));
+    }
+
+    /// `AuthResult` as 0.2.1 stored it, with the token.
+    #[derive(rkyv::Archive, rkyv::Serialize)]
+    struct OldAuthResult {
+        user_id: u64,
+        permissions: Vec<String>,
+        access_token: Option<String>,
+    }
+
+    #[tokio::test]
+    async fn test_token_in_an_entry_of_0_2_1_is_not_returned() {
+        let entry = rkyv::to_bytes::<rkyv::rancor::Error>(&OldAuthResult {
+            user_id: 1,
+            permissions: vec!["permission-in-the-bytes".into()],
+            access_token: Some("secret-token".into()),
+        })
+        .unwrap();
+
+        let cached = RkyvFormat::new()
+            .deserialize(&entry.to_vec().into(), &mut CacheContext::default().boxed())
+            .unwrap();
+        let hit = AuthResult::from_cached(cached).await;
+        assert_eq!(hit.user_id, 1);
+        assert_eq!(hit.permissions, vec!["permission-in-the-bytes"]);
+        assert_eq!(hit.access_token, None);
+    }
+
+    // A changing, out-of-line default must survive both phases of rkyv serialization.
+    #[derive(Debug, PartialEq, rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+    struct Local(String);
+
+    impl Default for Local {
+        fn default() -> Self {
+            use std::sync::atomic::{AtomicUsize, Ordering};
+            static CALLS: AtomicUsize = AtomicUsize::new(0);
+            let call = CALLS.fetch_add(1, Ordering::Relaxed);
+            Self(format!("default for call {call}"))
+        }
+    }
+
+    #[derive(CacheableResponse)]
+    struct Reply {
+        before: u64,
+        #[cacheable_response(skip)]
+        local: Local,
+        after: Vec<u64>,
+    }
+
+    // The 0.2.1 archive kept all three fields in order.
+    #[derive(rkyv::Archive, rkyv::Serialize, rkyv::Deserialize)]
+    struct OldReply {
+        before: u64,
+        local: Local,
+        after: Vec<u64>,
+    }
+
+    #[tokio::test]
+    async fn old_reader_sees_the_default_and_new_reader_creates_a_fresh_one() {
+        let response = Reply {
+            before: 11,
+            local: Local("original local value".into()),
+            after: vec![19, 23],
+        };
+        let CachePolicy::Cacheable(cached) = response.into_cached().await else {
+            panic!("the response is cacheable");
+        };
+
+        let format = RkyvFormat::new();
+        let stored = format.serialize(&cached, &CacheContext::default()).unwrap();
+        let old = rkyv::from_bytes::<OldReply, rkyv::rancor::Error>(&stored).unwrap();
+        assert_eq!(old.before, 11);
+        assert_eq!(old.local.0, "default for call 0");
+        assert_eq!(old.after, [19, 23]);
+
+        let decoded = format
+            .deserialize(&stored, &mut CacheContext::default().boxed())
+            .unwrap();
+        let hit = Reply::from_cached(decoded).await;
+        assert_eq!(hit.before, 11);
+        assert_eq!(hit.local.0, "default for call 1");
+        assert_eq!(hit.after, [19, 23]);
+    }
+}
+
 // =============================================================================
 // Skipped field does NOT require Clone
 // =============================================================================
